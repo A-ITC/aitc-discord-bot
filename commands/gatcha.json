@@ -203,6 +203,17 @@
                   "value": 23
                 }
               ]
+            },
+            {
+              "type": 3,
+              "name": "server",
+              "description": "登録元サーバー（省略時はAITC）",
+              "choices": [
+                {
+                  "name": "AITC",
+                  "value": "aitc"
+                }
+              ]
             }
           ]
         },

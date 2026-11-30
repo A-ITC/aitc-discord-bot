@@ -1,12 +1,12 @@
 # AITC Discord Bot
 
-指定したDiscordサーバーの `/ping` と `/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。`/ping` は本人だけへの `Pong!`、`/gatcha draw` はAITCの登録作品の公開投稿です。prod一環境をCloudFormationとPowerShellで管理します。
+指定したDiscordサーバーの `/ping` と `/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。`/ping` は本人だけへの `Pong!`、`/gatcha draw` は選択した登録元の作品の公開投稿です。登録元の選択肢は現在AITCのみです。prod一環境をCloudFormationとPowerShellで管理します。
 
-[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名を検証して配信ジョブをSQSへ投入します。ワーカーはDynamoDBで作品・設定・独立した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
+[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名を検証して配信ジョブをSQSへ投入します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
 
 [gatchaの仕様・コマンド・導入手順](docs/gatcha.md) に、管理者ロール、登録元チャンネル、JSTの投稿枠、IAM認証のWeb逆引きAPI、失敗時の扱いをまとめています。
 
-[DynamoDBデータ設計](docs/data-tables.md) に、保存する7種類のデータ、キー・属性・JSON例、ジョブ状態、保持方針をまとめています。
+[DynamoDBデータ設計](docs/data-tables.md) に、保存する7種類のデータ、キー・属性・JSON例、履歴内の実行状態、保持方針をまとめています。
 
 ## システム構成
 

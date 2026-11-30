@@ -35,7 +35,7 @@ def aws():
         sdk_config = Config(connect_timeout=1, read_timeout=2, retries={"total_max_attempts": 2})
         session = boto3.Session()
         table = session.resource("dynamodb", config=sdk_config).Table(os.environ["GATCHA_TABLE_NAME"])
-        _aws_clients = (Store(table, session.client("dynamodb", config=sdk_config)),
+        _aws_clients = (Store(table),
                         session.client("sqs", config=sdk_config), session)
     return _aws_clients
 
@@ -76,7 +76,7 @@ def worker_handler(event, context):
                 raise ValueError("Expected SQS event")
             job = json.loads(record["body"])
             service.process(job)
-            state = store.get(f"JOB#{job['id']}", "STATE") or {}
+            state = store.get_job(job) or {}
             LOGGER.info("gatcha job=%s result=%s", job["id"], state.get("status", "UNKNOWN"))
         except Exception as error:
             # No bodies, tokens, HTTP paths or exception values in logs.
@@ -86,7 +86,7 @@ def worker_handler(event, context):
 
 
 def schedule_handler(event, context):
-    source, *_ = settings()
+    settings()
     store, queue, _ = aws()
     stamp = scheduled_timestamp(event.get("scheduled_time"))
     scheduled_at = int(stamp.timestamp())
@@ -102,6 +102,7 @@ def schedule_handler(event, context):
             continue
         job_id = hashlib.sha256(f"{timer['guild_id']}#{scheduled_at}".encode()).hexdigest()[:24]
         job = {"id": job_id, "action": "auto", "guild_id": timer["guild_id"], "channel_id": timer["channel_id"],
+               "source_guild_id": timer["source_guild_id"], "timestamp": scheduled_at * 1000,
                "created_at": scheduled_at, "deadline": scheduled_at + 300, "timer_version": timer["version"]}
         queue.send_message(QueueUrl=os.environ["GATCHA_QUEUE_URL"], MessageBody=json.dumps(job))
         queued += 1

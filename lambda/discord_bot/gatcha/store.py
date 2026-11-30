@@ -1,8 +1,7 @@
 """DynamoDB state. Tokens and message bodies are never stored here."""
-from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
-from .domain import Retryable
+from .domain import Retryable, history_key, job_metadata
 
 
 def conditional(error):
@@ -10,24 +9,38 @@ def conditional(error):
 
 
 class Store:
-    def __init__(self, table, client):
-        self.table, self.client = table, client
-        self.serializer = TypeSerializer()
+    def __init__(self, table):
+        self.table = table
 
     def get(self, pk, sk):
         return self.table.get_item(Key={"PK": pk, "SK": sk}, ConsistentRead=True).get("Item")
 
-    def query(self, pk, *, latest=None):
+    def get_job(self, job):
+        key = history_key(job)
+        return self.get(key["PK"], key["SK"])
+
+    def query(self, pk, *, latest=None, status=None, prefix=None):
         kwargs = {"KeyConditionExpression": "PK = :pk", "ExpressionAttributeValues": {":pk": pk}, "ConsistentRead": True}
+        if prefix is not None:
+            kwargs["KeyConditionExpression"] += " AND begins_with(SK, :prefix)"
+            kwargs["ExpressionAttributeValues"][":prefix"] = prefix
+        if status is not None:
+            kwargs.update(FilterExpression="#status = :status", ExpressionAttributeNames={"#status": "status"})
+            kwargs["ExpressionAttributeValues"][":status"] = status
         if latest is not None:
             kwargs.update(ScanIndexForward=False, Limit=latest)
         result = []
         while True:
             page = self.table.query(**kwargs)
             result.extend(page.get("Items", []))
-            if latest is not None or not page.get("LastEvaluatedKey"):
+            if latest is not None and len(result) >= latest:
+                return result[:latest]
+            if not page.get("LastEvaluatedKey"):
                 return result
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            if latest is not None:
+                # Limit counts evaluated items, including failures filtered out above.
+                kwargs["Limit"] = latest - len(result)
 
     def put(self, pk, sk, **values):
         self.table.put_item(Item={"PK": pk, "SK": sk, **values})
@@ -45,9 +58,9 @@ class Store:
                 return False
             raise
 
-    def disable_work(self, sk):
+    def disable_work(self, pk, sk):
         try:
-            self.table.update_item(Key={"PK": "WORKS", "SK": sk}, UpdateExpression="SET #active = :inactive",
+            self.table.update_item(Key={"PK": pk, "SK": sk}, UpdateExpression="SET #active = :inactive",
                                    ConditionExpression="attribute_exists(PK)",
                                    ExpressionAttributeNames={"#active": "active"},
                                    ExpressionAttributeValues={":inactive": False})
@@ -55,32 +68,34 @@ class Store:
             if not conditional(error):
                 raise
 
-    def update_job(self, job_id, **values):
+    def _job_update(self, job, **values):
+        values = {**job_metadata(job), **values}
         names = {f"#k{i}": key for i, key in enumerate(values)}
         expression_values = {f":v{i}": value for i, value in enumerate(values.values())}
-        self.table.update_item(Key={"PK": f"JOB#{job_id}", "SK": "STATE"},
-                               UpdateExpression="SET " + ", ".join(f"#k{i} = :v{i}" for i in range(len(values))),
-                               ExpressionAttributeNames=names, ExpressionAttributeValues=expression_values)
+        return dict(Key=history_key(job),
+                    UpdateExpression="SET " + ", ".join(f"#k{i} = :v{i}" for i in range(len(values))),
+                    ExpressionAttributeNames=names, ExpressionAttributeValues=expression_values)
 
-    def claim(self, job_id, now):
+    def update_job(self, job, **values):
+        self.table.update_item(**self._job_update(job, **values))
+
+    def claim(self, job, now):
         try:
-            response = self.table.update_item(
-                Key={"PK": f"JOB#{job_id}", "SK": "STATE"},
-                UpdateExpression="SET #s = :running, leaseUntil = :lease",
+            update = self._job_update(job, status="RUNNING", leaseUntil=now + 80)
+            update["ExpressionAttributeNames"]["#s"] = "status"
+            update["ExpressionAttributeValues"].update({":running": "RUNNING", ":retry": "RETRY", ":now": now})
+            response = self.table.update_item(**update,
                 ConditionExpression="attribute_not_exists(PK) OR #s = :retry OR (#s = :running AND leaseUntil < :now)",
-                ExpressionAttributeNames={"#s": "status"},
-                ExpressionAttributeValues={":running": "RUNNING", ":retry": "RETRY", ":now": now, ":lease": now + 80},
-                ReturnValues="ALL_NEW",
-            )
+                ReturnValues="ALL_NEW")
             return response["Attributes"]
         except ClientError as error:
             if not conditional(error):
                 raise
             return None
 
-    def lock(self, guild, mode, job_id, now):
+    def lock(self, guild, source_guild, mode, job_id, now):
         try:
-            self.table.put_item(Item={"PK": f"LOCK#{mode}#{guild}", "SK": "STATE", "owner": job_id, "until": now + 80},
+            self.table.put_item(Item={"PK": f"LOCK|{guild}|{source_guild}|{mode}", "SK": "STATE", "owner": job_id, "until": now + 80},
                                 ConditionExpression="attribute_not_exists(PK) OR #until < :now",
                                 ExpressionAttributeNames={"#until": "until"}, ExpressionAttributeValues={":now": now})
         except ClientError as error:
@@ -88,9 +103,9 @@ class Store:
                 raise Retryable("guild_busy") from None
             raise
 
-    def unlock(self, guild, mode, job_id):
+    def unlock(self, guild, source_guild, mode, job_id):
         try:
-            self.table.delete_item(Key={"PK": f"LOCK#{mode}#{guild}", "SK": "STATE"},
+            self.table.delete_item(Key={"PK": f"LOCK|{guild}|{source_guild}|{mode}", "SK": "STATE"},
                                    ConditionExpression="#owner = :owner", ExpressionAttributeNames={"#owner": "owner"},
                                    ExpressionAttributeValues={":owner": job_id})
         except ClientError as error:
@@ -109,13 +124,9 @@ class Store:
                 return False
             raise
 
-    def complete_delivery(self, job_id, history):
-        item = {"PK": f"HISTORY#{history['mode']}#{history['guild_id']}",
-                "SK": f"{int(history['timestamp_ms']):016d}#{job_id}", **history}
-        encode = lambda values: {key: self.serializer.serialize(value) for key, value in values.items()}
-        self.client.transact_write_items(TransactItems=[
-            {"Put": {"TableName": self.table.name, "Item": encode(item)}},
-            {"Update": {"TableName": self.table.name, "Key": encode({"PK": f"JOB#{job_id}", "SK": "STATE"}),
-                        "UpdateExpression": "SET #s = :done", "ExpressionAttributeNames": {"#s": "status"},
-                        "ExpressionAttributeValues": encode({":done": "SUCCESS"})}},
-        ])
+    def complete_delivery(self, job):
+        # State and delivery metadata now share one item; a single update is atomic.
+        self.table.update_item(Key=history_key(job), UpdateExpression="SET #s = :done",
+                               ConditionExpression="#s = :delivered OR #s = :done",
+                               ExpressionAttributeNames={"#s": "status"},
+                               ExpressionAttributeValues={":done": "SUCCESS", ":delivered": "DELIVERED"})

@@ -51,6 +51,41 @@ def option_map(values, allowed):
     return result
 
 
+def selected_source(options, source_guild):
+    server = options.get("server", {"type": 3, "value": "aitc"})
+    if server.get("type") != 3 or server.get("value") != "aitc":
+        raise InvalidCommand("登録元のサーバーはaitcを指定してください。")
+    return source_guild
+
+
+def history_partition(guild, source_guild, mode):
+    return f"HISTORY|{guild}|{source_guild}|{mode}"
+
+
+def history_key(job):
+    if job["action"] in ("draw", "auto"):
+        mode = "AUTO" if job["action"] == "auto" else "MANUAL"
+        pk = history_partition(job["guild_id"], job["source_guild_id"], mode)
+    else:
+        pk = f"HISTORY|MANAGEMENT|{job['guild_id']}"
+    return {"PK": pk, "SK": f"{int(job['timestamp']):016d}|{job['id']}"}
+
+
+def job_metadata(job):
+    metadata = {"job_id": job["id"], "action": job["action"], "timestamp": int(job["timestamp"]),
+                "guild_id": job["guild_id"], "channel_id": job["channel_id"],
+                "source_guild_id": job["source_guild_id"]}
+    if job["action"] in ("draw", "auto"):
+        metadata["mode"] = "AUTO" if job["action"] == "auto" else "MANUAL"
+    else:
+        # Store only known management fields, never the interaction token or job body.
+        for name, attribute in (("guild", "target_guild_id"), ("channel", "target_channel_id"),
+                                ("message_id", "target_message_id"), ("slots", "target_slots")):
+            if name in job["args"]:
+                metadata[attribute] = job["args"][name]
+    return metadata
+
+
 def command(interaction, source_guild, allowed_guilds, now):
     data = interaction["data"]
     args = {}
@@ -64,9 +99,7 @@ def command(interaction, source_guild, allowed_guilds, now):
         group, entry = next(iter(top.items()))
         if group == "draw" and entry.get("type") == 1:
             options = option_map(entry.get("options", []), {"server"})
-            server = options.get("server", {"type": 3, "value": "aitc"})
-            if server.get("type") != 3 or server.get("value") != "aitc":
-                raise InvalidCommand("登録元のサーバーはaitcを指定してください。")
+            source_guild = selected_source(options, source_guild)
             action = "draw"
         else:
             if entry.get("type") != 2 or group not in ("channel", "timer"):
@@ -80,7 +113,10 @@ def command(interaction, source_guild, allowed_guilds, now):
                 raise InvalidCommand("コマンド引数が不正です。")
             action = f"{group}_{child}"
             names = {"guild", "channel", "day", "hour"} if action == "timer_config" else {"guild"} if group == "timer" else set()
-            options = option_map(entry.get("options", []), names)
+            options = option_map(entry.get("options", []), names | ({"server"} if action == "timer_config" else set()))
+            if action == "timer_config":
+                source_guild = selected_source(options, source_guild)
+                options.pop("server", None)
             if set(options) != names:
                 raise InvalidCommand("必要な引数を指定してください。")
             for name, item in options.items():
@@ -104,11 +140,14 @@ def command(interaction, source_guild, allowed_guilds, now):
     token = interaction.get("token")
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,256}", token):
         raise InvalidCommand("Interaction Tokenが不正です。")
+    interaction_id = snowflake(interaction.get("id"))
     return {
-        "id": snowflake(interaction.get("id")), "action": action,
+        "id": interaction_id, "action": action, "source_guild_id": source_guild,
         "guild_id": snowflake(interaction["guild_id"]),
         "channel_id": snowflake(interaction.get("channel_id")),
         "token": token, "application_id": snowflake(interaction["application_id"]),
+        # Discord's interaction creation time is stable even when intake is retried.
+        "timestamp": (int(interaction_id) >> 22) + 1420070400000,
         "created_at": int(now), "deadline": int(now) + 840, "args": args,
     }
 

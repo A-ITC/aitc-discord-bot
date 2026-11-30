@@ -193,7 +193,7 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <rect x="1260" y="280" width="350" height="118" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
 <use xlink:href="#aws-dynamodb" x="1276" y="298" width="56" height="56"/>
 <text class="name" x="1348" y="315" style="font-size:21px">Amazon DynamoDB</text>
-<text class="code" x="1348" y="340">GatchaTable</text>
+<text class="code" x="1348" y="340">ObjectTable</text>
 <text class="detail" x="1278" y="380" style="font-size:15px">作品 / 投稿枠 / 履歴 / ジョブ状態</text>
 </g>
 <use xlink:href="#aws-iam" x="355" y="406" width="22" height="22"/>

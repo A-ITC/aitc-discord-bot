@@ -127,7 +127,7 @@ Resources:
           DISCORD_PUBLIC_KEY: !Ref DiscordPublicKey
           ALLOWED_GUILD_IDS: !Join [',', !Ref AllowedGuildIds]
           GATCHA_SOURCE_GUILD_ID: !Ref GatchaSourceGuildId
-          GATCHA_TABLE_NAME: !Ref GatchaTable
+          GATCHA_TABLE_NAME: !Ref ObjectTable
           GATCHA_QUEUE_URL: !Ref GatchaQueue
           BOT_TOKEN_PARAMETER_NAME: !Ref BotTokenParameterName
           WEB_LOOKUP_API_ID: !Ref WebLookupApiId
@@ -177,11 +177,12 @@ Resources:
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/POST/interactions'
 
 
-  GatchaTable:
+  ObjectTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
+      TableName: aitc-discord-bot-object-prod
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: PK
@@ -253,7 +254,7 @@ Resources:
                 Resource: !GetAtt WorkerLogGroup.Arn
               - Effect: Allow
                 Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
-                Resource: !GetAtt GatchaTable.Arn
+                Resource: !GetAtt ObjectTable.Arn
               - Effect: Allow
                 Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
                 Resource: !GetAtt GatchaQueue.Arn
@@ -291,7 +292,7 @@ Resources:
                 Resource: !GetAtt SchedulerLogGroup.Arn
               - Effect: Allow
                 Action: dynamodb:Query
-                Resource: !GetAtt GatchaTable.Arn
+                Resource: !GetAtt ObjectTable.Arn
               - Effect: Allow
                 Action: sqs:SendMessage
                 Resource: !GetAtt GatchaQueue.Arn
@@ -317,7 +318,7 @@ Resources:
           DISCORD_PUBLIC_KEY: !Ref DiscordPublicKey
           ALLOWED_GUILD_IDS: !Join [',', !Ref AllowedGuildIds]
           GATCHA_SOURCE_GUILD_ID: !Ref GatchaSourceGuildId
-          GATCHA_TABLE_NAME: !Ref GatchaTable
+          GATCHA_TABLE_NAME: !Ref ObjectTable
           GATCHA_QUEUE_URL: !Ref GatchaQueue
           BOT_TOKEN_PARAMETER_NAME: !Ref BotTokenParameterName
           WEB_LOOKUP_API_ID: !Ref WebLookupApiId
@@ -352,7 +353,7 @@ Resources:
           DISCORD_PUBLIC_KEY: !Ref DiscordPublicKey
           ALLOWED_GUILD_IDS: !Join [',', !Ref AllowedGuildIds]
           GATCHA_SOURCE_GUILD_ID: !Ref GatchaSourceGuildId
-          GATCHA_TABLE_NAME: !Ref GatchaTable
+          GATCHA_TABLE_NAME: !Ref ObjectTable
           GATCHA_QUEUE_URL: !Ref GatchaQueue
           BOT_TOKEN_PARAMETER_NAME: !Ref BotTokenParameterName
           WEB_LOOKUP_API_ID: !Ref WebLookupApiId
@@ -419,7 +420,7 @@ Outputs:
   AccessLogGroupName:
     Value: !Ref AccessLogGroup
   GatchaTableName:
-    Value: !Ref GatchaTable
+    Value: !Ref ObjectTable
   GatchaQueueUrl:
     Value: !Ref GatchaQueue
   GatchaDeadLetterQueueUrl:
