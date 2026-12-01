@@ -371,7 +371,7 @@ class DeliveryTests(unittest.TestCase):
         self.service.process(request)
         self.assertEqual(self.discord.reply.call_count, 1)
         record = self.store.get_job(request)
-        self.assertEqual(record['PK'], f'HISTORY|MANAGEMENT|{SOURCE}')
+        self.assertEqual(record['PK'], f'MANAGEMENT_HISTORY|{SOURCE}')
         self.assertEqual(record['action'], 'channel_add')
         self.assertEqual(record['status'], 'SUCCESS')
         self.assertNotIn('token', record)

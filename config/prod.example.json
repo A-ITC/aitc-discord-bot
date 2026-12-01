@@ -2,6 +2,7 @@
   "AwsProfile": "default",
   "AwsRegion": "ap-northeast-1",
   "StackName": "aitc-discord-bot-prod",
+  "StatefulStackName": "aitc-discord-bot-prod-stateful",
   "ArtifactBucket": "YOUR-EXISTING-ARTIFACT-BUCKET",
   "DiscordApplicationId": "111111111111111111",
   "DiscordPublicKey": "REPLACE_WITH_64_HEXADECIMAL_CHARACTERS",

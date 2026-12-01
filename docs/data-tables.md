@@ -2,7 +2,7 @@
 
 ## テーブルと共通ルール
 
-CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc-discord-bot-object-prod` です。`TableName` にこの固定名を指定しています。スタック出力 `GatchaTableName` とLambda環境変数 `GATCHA_TABLE_NAME` も、このテーブル名を参照します。
+CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc-discord-bot-object-prod` です。`stateful.template.yaml` でこの固定名を指定し、通常キュー・DLQと同じ独立スタックで管理します。アプリの `template.yaml` はstatefulスタック出力 `GatchaTableName` / `GatchaTableArn` をパラメーターで受け取り、Lambda環境変数 `GATCHA_TABLE_NAME` とIAM権限に使用します。アプリ側の同名出力 `GatchaTableName` もこの値を返します。
 
 | 項目 | 定義 |
 | --- | --- |
@@ -14,7 +14,7 @@ CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc
 | TTL | 未設定。履歴は全状態を期限なしで保持 |
 | スタック削除・テーブル置換 | `DeletionPolicy`、`UpdateReplacePolicy` ともに `Retain` |
 
-複数種類のアイテムを1つのテーブルに格納し、キーの接頭辞で識別します。登録元と作品は登録元ギルドごと、投稿履歴は投稿先ギルド・登録元ギルド・手動／自動ごとに分けます。登録元の選択リストは現在 `AITC`（値 `aitc`）のみで、その実IDは `GatchaSourceGuildId` から解決します。
+複数種類のアイテムを1つのテーブルに格納し、キーの接頭辞で識別します。登録元と作品は登録元ギルドごと、投稿履歴は投稿先ギルド・登録元ギルド・手動／自動ごとに分けます。投稿履歴は `HISTORY`、管理操作履歴は `MANAGEMENT_HISTORY` という別のキー種別で保存します。登録元の選択リストは現在 `AITC`（値 `aitc`）のみで、その実IDは `GatchaSourceGuildId` から解決します。
 
 DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX時刻のミリ秒、`leaseUntil`、`until`、`nextAt` は秒です。以下のJSON例はDynamoDBの型付き形式ではなく、通常のJSONで表します。
 
@@ -28,7 +28,7 @@ DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX�
 | 登録作品 | `WORKS\|<source-guild-id>` | `<channel-id>\|<message-id>` | 作品1件。手動・自動共用 |
 | 自動投稿設定 | `TIMERS` | `GUILD#<destination-guild-id>` | 投稿先ギルドごとに1設定 |
 | 投稿履歴・実行状態 | `HISTORY\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 投稿先・登録元・手動／自動 |
-| 管理操作履歴・実行状態 | `HISTORY\|MANAGEMENT\|<execution-guild-id>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 管理操作を実行したギルド |
+| 管理操作履歴・実行状態 | `MANAGEMENT_HISTORY\|<execution-guild-id>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 管理操作を実行したギルド |
 | 配信ロック | `LOCK\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `STATE` | 投稿履歴と同じ単位 |
 | クールダウン | `COOLDOWN#<destination-guild-id>` | `MANUAL` | 投稿先ギルド |
 
@@ -99,17 +99,17 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 `version` は設定操作のInteraction IDです。自動ジョブへ設定の世代と登録元を引き継ぎ、ワーカーは投稿先・登録元・世代・有効性を準備前と送信直前に照合します。`timer remove` は投稿先チャンネル・登録元・投稿枠を消し、`guild_id`、`active: false`、停止操作の `version` と `revision` を保持します。停止世代により古い設定ジョブからの復活を防ぎます。
 
-## 投稿履歴と管理操作履歴
+## 投稿履歴
 
-ジョブの実行状態と投稿情報を同じ履歴アイテムに保存します。処理権取得時や期限切れ判定時から記録し、成功のほか、処理中・再試行待ち・失敗・期限切れ・スキップ・送信結果不明も保持します。
+手動抽選と自動投稿の実行状態・投稿情報を `HISTORY|<destination-guild-id>|<source-guild-id>|<mode>` に保存します。処理権取得時や期限切れ判定時から記録し、成功のほか、処理中・再試行待ち・失敗・期限切れ・スキップ・送信結果不明も保持します。
 
 | 属性 | 内容 |
 | --- | --- |
-| `job_id` / `action` | ジョブIDと `draw`、`auto`、管理操作名 |
+| `job_id` / `action` | ジョブIDと `draw` または `auto` |
 | `timestamp` | キーと共通の固定生成時刻（epochミリ秒） |
-| `guild_id` / `channel_id` | 投稿ジョブでは投稿先、管理操作では実行場所 |
+| `guild_id` / `channel_id` | 投稿先ギルド・チャンネル |
 | `source_guild_id` | 登録元ギルド |
-| `mode` | 投稿ジョブのみ `MANUAL` / `AUTO` |
+| `mode` | `MANUAL` / `AUTO` |
 | `status` | 下記の実行状態 |
 | `leaseUntil` | 処理権取得時刻から80秒後。期限切れ判定のみの履歴にはない場合あり |
 | `skipped` | そのジョブでスキップした元投稿IDのリスト。必要時のみ |
@@ -117,9 +117,40 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 | `source_channel_id` / `message_id` / `source_url` | 送信しようとした元投稿。送信前に保存 |
 | `posted_message_id` | 送信成功応答で得た配信メッセージID |
 | `posted_timestamp_ms` / `posted_at` | 送信成功応答後に記録した時刻。epochミリ秒とUTC ISO文字列 |
-| `target_guild_id` / `target_channel_id` / `target_message_id` / `target_slots` | 管理操作の対象・投稿枠。該当する属性のみ |
 
 属性更新は `SET` で行うため、再抽選で選び直した作品の情報などは更新され、明示的に置き換えていない属性は残ります。成功として数えるかどうかは `status` で判定します。
+
+## 管理操作履歴
+
+チャンネル登録・解除、作品登録・解除、自動投稿設定・停止の実行状態を `MANAGEMENT_HISTORY|<execution-guild-id>` に保存します。投稿履歴とはPKの接頭辞から分離し、管理操作の成功を抽選の重複回避へ含めません。
+
+| 属性 | 内容 |
+| --- | --- |
+| `job_id` / `action` | Interaction IDと管理操作名 |
+| `timestamp` | 固定生成時刻（epochミリ秒）。SKは16桁ゼロ埋めした時刻とジョブIDを `\|` で連結 |
+| `guild_id` / `channel_id` | 管理操作の実行場所 |
+| `source_guild_id` | 登録元ギルド |
+| `status` / `leaseUntil` / `result` | 操作の実行状態・リース・結果。必要な属性のみ |
+| `target_guild_id` / `target_channel_id` / `target_message_id` / `target_slots` | 操作の対象・投稿枠。該当する属性のみ |
+
+```json
+{
+  "PK": "MANAGEMENT_HISTORY|222222222222222222",
+  "SK": "0001767225600000|777777777777777777",
+  "job_id": "777777777777777777",
+  "action": "channel_add",
+  "timestamp": 1767225600000,
+  "guild_id": "222222222222222222",
+  "channel_id": "333333333333333333",
+  "source_guild_id": "222222222222222222",
+  "status": "SUCCESS",
+  "leaseUntil": 1767225680
+}
+```
+
+同じ管理ジョブの再受信ではこのアイテムを参照し、成功済みの操作を再実行しません。管理対象の `revision` による古い操作の拒否も併用します。
+
+## 履歴共通の生成時刻と実行状態
 
 ### 生成時刻とジョブID
 

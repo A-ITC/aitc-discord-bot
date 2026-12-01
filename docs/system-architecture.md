@@ -4,7 +4,7 @@
 
 [SVGを開く](system-architecture.svg) ／ [PNG版](system-architecture.png)
 
-`template.yaml` と `lambda/discord_bot/gatcha/` のリポジトリ定義を図示しています。既定のBotリージョンは `ap-northeast-1`、環境はprodです。各LambdaはPython 3.13／arm64で、共通のZIPからデプロイします。
+`template.yaml`、`stateful.template.yaml` と `lambda/discord_bot/gatcha/` のリポジトリ定義を図示しています。既定のBotリージョンは `ap-northeast-1`、環境はprodです。各LambdaはPython 3.13／arm64で、共通のZIPからデプロイします。
 
 DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
 
@@ -13,11 +13,13 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名と必要なGuild・ロール・引数を検証します。`/ping` はその場で応答し、gatchaはSQSへの投入後に受付応答を返します。
 2. `GatchaQueueConsumer`（Lambdaのイベントソースマッピング）がSQSをポーリングして、`GatchaWorkerFunction` を起動します。図のSQSからワーカーへの矢印は、この連携を示します。ワーカーは最新の元投稿・添付をDiscord API／CDNから取得し、抽選して作品を公開します。
 3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、手動抽選と同じSQSへ投入します。
-4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの履歴を読み書きします。管理操作履歴は別のPKとし、ジョブの実行状態は各履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取だけ、受付LambdaはSQSへの送信だけを許可しています。
+4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`HISTORY|...`）を読み書きします。管理操作履歴は別のキー種別（`MANAGEMENT_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取だけ、受付LambdaはSQSへの送信だけを許可しています。
 5. ワーカーは既存のParameter Store SecureStringからBot Tokenを復号取得します。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。
 6. WebメンバーIDの逆引きには、別スタックのAPI Gatewayへ直接SigV4署名で `GET /members-only/members/discord?id=<discord-id>` を送ります。この経路はAWS IAM認証を使い、CloudFrontや部員用Bearer JWTは経由しません。
 
 ## CloudFormationが管理するリソース
+
+`stateful.template.yaml` は `ObjectTable`、`GatchaQueue`、`GatchaDeadLetterQueue` を独立したstatefulスタックで管理し、3リソースとも削除・置換時はRetainします。`template.yaml` は残りのアプリリソースを管理します。SQSトリガーの `GatchaQueueConsumer` とIAMロールはアプリ側です。ロググループもアプリ側に置き、Retainを維持します。
 
 | 図の要素 | 主な論理ID | 関係・役割 |
 | --- | --- | --- |
@@ -54,7 +56,7 @@ Schedulerによる起動失敗の再試行と、定時起動Lambdaの非同期�
 - **aitc-web-infra**：WebのAPI Gateway、Web API Lambda、コンテンツテーブルは別スタックです。Botは逆引きAPIのIDとリージョンを設定してアクセスします。
 - **Discord／CDNと運用端末**：AWS境界の外側です。図ではDiscordの受付側とREST API／CDN側を分けて表示しています。
 
-運用端末はZIPをS3へアップロードし、CloudFormationの変更セットを使ってBotスタックを更新します。コマンド登録は `sync-commands.ps1` による別の明示的操作です。
+運用端末は `deploy-stateful.ps1` でstateful側の変更セットを作成・適用し、その完了後に `deploy.ps1` でZIPのS3アップロードとアプリ側の更新を行います。スタック間の接続はstateful出力からアプリのパラメーターへ渡す方式で、IAM・環境変数・イベントソースARNを設定します。statefulスタック名は `StatefulStackName`（省略時は `<StackName>-stateful`）です。コマンド登録は `sync-commands.ps1` による別の明示的操作です。
 
 ## 図とアイコン
 

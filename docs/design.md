@@ -218,6 +218,7 @@ S3 配布バケットは同一リージョンの既存バケットを引数で�
 aitc-discord-bot/
   docs/design.md
   template.yaml
+  stateful.template.yaml
   requirements.txt
   config/prod.example.json
   lambda/
@@ -232,6 +233,7 @@ aitc-discord-bot/
   scripts/
     build.ps1
     deploy.ps1
+    deploy-stateful.ps1
     save-bot-token.ps1
     sync-commands.ps1
     migrate-commands.ps1

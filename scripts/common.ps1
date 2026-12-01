@@ -19,6 +19,8 @@ function Read-BotConfig {
     $config.AllowedGuildIds = @($config.AllowedGuildIds | Sort-Object -Unique)
     if ($config.AwsRegion -notmatch '^[a-z]{2}(-[a-z]+)+-[0-9]+$') { throw 'Invalid AwsRegion' }
     if ($config.StackName -notmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$') { throw 'Invalid StackName' }
+    if (-not $config.ContainsKey('StatefulStackName')) { $config.StatefulStackName = "$($config.StackName)-stateful" }
+    if ($config.StatefulStackName -isnot [string] -or $config.StatefulStackName -cnotmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$' -or $config.StatefulStackName -ceq $config.StackName) { throw 'StatefulStackName must be a valid stack name different from StackName' }
     if ($config.BotTokenParameterName -notmatch '^/[A-Za-z0-9_./-]+$') { throw 'Invalid BotTokenParameterName' }
     return $config
 }
@@ -31,6 +33,21 @@ function Invoke-AwsJson {
     if (-not [string]::IsNullOrWhiteSpace($text)) {
         return ConvertFrom-Json -InputObject $text -AsHashtable -Depth 100
     }
+}
+
+function Get-StatefulParameters {
+    param([hashtable]$Config)
+    $response = Invoke-AwsJson $Config @('cloudformation','describe-stacks','--stack-name',$Config.StatefulStackName)
+    if (@($response.Stacks).Count -ne 1 -or $response.Stacks[0].StackStatus -notin 'CREATE_COMPLETE','UPDATE_COMPLETE','UPDATE_ROLLBACK_COMPLETE','IMPORT_COMPLETE','IMPORT_ROLLBACK_COMPLETE') {
+        throw 'Stateful stack is not ready; deploy or import it before deploying the application'
+    }
+    $parameters = @{}
+    foreach ($name in 'GatchaTableName','GatchaTableArn','GatchaQueueUrl','GatchaQueueArn','GatchaDeadLetterQueueUrl') {
+        $output = @($response.Stacks[0].Outputs | Where-Object OutputKey -CEQ $name)
+        if ($output.Count -ne 1 -or $output[0].OutputValue -isnot [string] -or [string]::IsNullOrWhiteSpace($output[0].OutputValue)) { throw "Missing stateful stack output: $name" }
+        $parameters[$name] = $output[0].OutputValue
+    }
+    return $parameters
 }
 
 function Assert-AwsHistoryDisabled {

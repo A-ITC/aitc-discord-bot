@@ -25,6 +25,16 @@ try {
         $config = @{ AwsProfile='default'; AwsRegion='ap-northeast-1'; StackName='bot-prod'; ArtifactBucket='bucket'; BotTokenParameterName='/bot/token'; DiscordApplicationId='111111111111111111'; DiscordPublicKey=('a' * 64); AllowedGuildIds=@('222222222222222222','222222222222222222') }
         Write-AtomicJson $path $config
         Assert-True ((Read-BotConfig $path).AllowedGuildIds.Count -eq 1)
+        Assert-True ((Read-BotConfig $path).StatefulStackName -ceq 'bot-prod-stateful')
+        $config.StatefulStackName = 'persistent-bot-prod'
+        Write-AtomicJson $path $config
+        Assert-True ((Read-BotConfig $path).StatefulStackName -ceq 'persistent-bot-prod')
+        foreach ($invalid in 'bot-prod','invalid/name','',42) {
+            $config.StatefulStackName = $invalid
+            Write-AtomicJson $path $config
+            Assert-Throws { Read-BotConfig $path } 'StatefulStackName'
+        }
+        $config.Remove('StatefulStackName')
         $config.AllowedGuildIds = @([long]222222222222222222)
         Write-AtomicJson $path $config
         Assert-Throws { Read-BotConfig $path } 'snowflake strings'

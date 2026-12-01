@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Persistent DynamoDB and SQS resources for AITC Discord Bot.
+
+Resources:
+  ObjectTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: aitc-discord-bot-object-prod
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: service
+          Value: aitc-discord-bot
+
+  GatchaDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  GatchaQueue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 90
+      MessageRetentionPeriod: 900
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt GatchaDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+Outputs:
+  GatchaTableName:
+    Value: !Ref ObjectTable
+  GatchaTableArn:
+    Value: !GetAtt ObjectTable.Arn
+  GatchaQueueUrl:
+    Value: !Ref GatchaQueue
+  GatchaQueueArn:
+    Value: !GetAtt GatchaQueue.Arn
+  GatchaDeadLetterQueueUrl:
+    Value: !Ref GatchaDeadLetterQueue

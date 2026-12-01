@@ -43,7 +43,7 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 DynamoDBでは登録元を `SOURCES|<source-guild>` / `<channel-id>`、作品1件を `WORKS|<source-guild>` / `<channel-id>|<message-id>` に保存します。元投稿URLは各IDから配信時に構築します。自動投稿設定は `TIMERS` に登録元の `source_guild_id` を持ちます。
 
-投稿履歴のPKは `HISTORY|<destination-guild>|<source-guild>|<MANUALまたはAUTO>`、管理操作履歴は `HISTORY|MANAGEMENT|<execution-guild>` です。どちらもSKは16桁ゼロ埋めした生成時刻とジョブIDを `|` で結び、`timestamp` 属性にも同じepochミリ秒を保存します。手動・管理操作はInteraction IDから復元した生成時刻、自動投稿は予定時刻で固定し、再試行でもキーを変えません。独立したジョブ状態アイテムは作らず、全状態を履歴へ保存します。投稿成功応答後に実投稿時刻、元投稿ID・URL、投稿先メッセージIDも記録します。履歴にはTTLを設けず、テーブル削除をRetainし、暗号化とPITRを有効にします。詳細は [DynamoDBデータ設計](data-tables.md) を参照してください。
+投稿履歴のPKは `HISTORY|<destination-guild>|<source-guild>|<MANUALまたはAUTO>`、管理操作履歴は別のキー種別 `MANAGEMENT_HISTORY|<execution-guild>` です。どちらもSKは16桁ゼロ埋めした生成時刻とジョブIDを `|` で結び、`timestamp` 属性にも同じepochミリ秒を保存します。手動・管理操作はInteraction IDから復元した生成時刻、自動投稿は予定時刻で固定し、再試行でもキーを変えません。独立したジョブ状態アイテムは作らず、全状態をそれぞれの履歴へ保存します。投稿成功応答後に実投稿時刻、元投稿ID・URL、投稿先メッセージIDも記録します。履歴にはTTLを設けず、テーブル削除をRetainし、暗号化とPITRを有効にします。詳細は [DynamoDBデータ設計](data-tables.md) を参照してください。
 
 Interaction ID、または配信先と予定日時から作るIDで重複ジョブを識別します。同じ投稿先・登録元・実行種別の抽選をロックで直列化します。送信前に履歴を `SENDING` にし、成功応答後に投稿IDと `DELIVERED` を保存してから、同じ履歴アイテムの条件付きUpdateで `SUCCESS` を確定します。
 
@@ -59,11 +59,11 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 1. `aitc-web-infra` の逆引きAPIを先にデプロイします。メンバーCSVへ任意の `discordId` 列を追加し、既存の変換・インポートで取り込みます。ID未登録のメンバーはそのまま利用できます。
 2. Webスタック出力 `DiscordMemberLookupApiId` とリージョンをBot設定の `WebLookupApiId`／`WebLookupRegion` に設定します。同じAWSアカウントのAPI Gatewayへ直接IAM署名して呼びます。`GatchaSourceGuildId` はAITCサーバーIDで、`AllowedGuildIds` に含めます。`WebProfileBaseUrl` は既存WebサイトのHTTPS Originです。
 3. Discord Developer Portalで **MESSAGE CONTENT INTENT** を有効化します。Botに登録元の閲覧・メッセージ履歴の閲覧、配信先のメッセージ送信・ファイル添付・埋め込みリンクの権限を付けます。Botが必要な全サーバーに導入されていることを確認します。
-4. 既存のBot TokenをSecureStringに保存したうえで `scripts/test.ps1`、`scripts/build.ps1`、`scripts/deploy.ps1` を実行し、変更セットを確認して適用します。AWS SDKも `requirements.txt` の固定版をZIPへ含めます。通常デプロイではDiscordコマンドを変更しません。
+4. 既存のBot TokenをSecureStringに保存し、初回は `scripts/deploy-stateful.ps1` で `stateful.template.yaml` の変更セットを作成・適用してDynamoDB・SQSを準備します。その後 `scripts/deploy.ps1` でテスト・ビルドとアプリ側の変更セット作成・適用を行います。stateful出力はアプリのパラメーターへ自動で渡します。既存一体型スタックからの移管は [READMEの手順](../README.md#既存スタックからstatefulリソースを移管する場合) を参照してください。AWS SDKも `requirements.txt` の固定版をZIPへ含めます。通常デプロイではDiscordコマンドを変更しません。
 5. `scripts/sync-commands.ps1` を明示的に実行してコマンドを登録します。登録元・曜日・時刻の選択リストへの更新時も、Lambdaをデプロイした後にこの同期が必要です。`/ping` と同名upsertを使用し、無関係なコマンドを一括削除しません。
 6. AITCの作品チャンネルで `channel add` を実行し、投稿のアプリメニューから作品を登録します。手動抽選と、サーバーを指定した `timer config` を確認します。
 
-`design.md` とREADMEの旧Bot切り替えは初期 `/ping` 移行時の手順です。旧移行のRestoreは `/ping` だけを新コマンドとして扱うため、gatcha導入後の復旧には本書の手順を使用します。コードを戻す場合はまず `timer remove` で各自動投稿を停止し、キューの処理状態を確認してから、保持した前バージョンのテンプレートとZIPで変更セットを作成します。コマンドを戻す際は保存した定義を個別にupsertし、新コマンドの削除も明示的に行います。DynamoDBは保持し、旧テンプレートへ戻す変更セットにテーブル・キューの削除が含まれる場合は処理中のジョブを確認してください。
+`design.md` とREADMEの旧Bot切り替えは初期 `/ping` 移行時の手順です。旧移行のRestoreは `/ping` だけを新コマンドとして扱うため、gatcha導入後の復旧には本書の手順を使用します。コードを戻す場合はまず `timer remove` で各自動投稿を停止し、キューの処理状態を確認してから、保持した前バージョンのテンプレートとZIPで変更セットを作成します。コマンドを戻す際は保存した定義を個別にupsertし、新コマンドの削除も明示的に行います。DynamoDB・SQSはstatefulスタックで保持します。分離前の一体型テンプレートへ戻す場合は、同じテーブル・キューを重複作成しないよう、READMEのスタック間移管手順を確認してください。
 
 ## 受入確認
 

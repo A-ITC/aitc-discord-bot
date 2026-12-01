@@ -35,6 +35,8 @@ uv run --no-project --python 3.13 python .\tests\check_artifact.py <ZIPのパス
 
 `ArtifactBucket` は同一リージョンの既存 S3 バケットを指定します。`AllowedGuildIds` はコマンドの登録先と Lambda の許可先で共用します。旧 Bot の導入先のうち Bot の所属一覧から取得できないギルドがある場合は、追加設定 `LegacyGuildIds` に全 ID を列挙します。
 
+`StackName` はAPI・Lambda・Schedulerを管理するアプリスタック、`StatefulStackName` はDynamoDB・SQSを管理する独立スタックです。`StatefulStackName` を省略すると `<StackName>-stateful` を使います。両スタックは同じAWSアカウント・リージョンで、別の名前を指定します。
+
 AWS CLI の対象プロファイルでログインし、Token を扱う前に CLI 履歴を無効にします。
 
 ```powershell
@@ -48,7 +50,16 @@ Token は非表示入力で受け取り、アクセスを現在のユーザー�
 
 ## 手動デプロイ
 
-次の実行で、テスト・Linux arm64 ビルド・成果物のアップロード・変更セットの作成まで行います。AWS アカウント、リージョン、スタック、変更内容を表示します。
+`stateful.template.yaml` がDynamoDB・通常キュー・DLQを、`template.yaml` がAPI・Lambda・IAM・Scheduler・ログ・SQSトリガーを管理します。初回はstateful側の変更セットを作成し、内容を確認して適用します。
+
+```powershell
+.\scripts\deploy-stateful.ps1
+.\scripts\deploy-stateful.ps1 -ExecuteChangeSet <stateful側の変更セット名>
+```
+
+stateful側はテンプレートを検証して変更セットを作成し、LambdaのビルドやS3へのZIPアップロードは行いません。DynamoDBと両SQSキューは、スタック削除・リソース置換時にRetainします。既に旧アプリスタックで作成済みのリソースがある場合は、先に下記の移管手順を使います。
+
+statefulスタックの適用完了後、アプリ側のテスト・Linux arm64 ビルド・成果物のアップロード・変更セット作成を行います。AWS アカウント、リージョン、対象スタック、変更内容を表示します。
 
 ```powershell
 .\scripts\deploy.ps1
@@ -62,7 +73,20 @@ Token は非表示入力で受け取り、アクセスを現在のユーザー�
 
 完了まで待機して Outputs を表示します。初回作成用の変更セットはスタックを `REVIEW_IN_PROGRESS` の状態にするため、適用が終わるまでは同じ変更セットを使います。初回適用が失敗して `ROLLBACK_COMPLETE` になった場合は、スタックイベントを調べて復旧方針を決めます。
 
-通常のデプロイは Discord 側の Endpoint URL・コマンド・旧 Bot のプロセスを変更しません。更新時の旧テンプレートと旧パラメーターは `dist/deploy-<ID>/previous-*` に保存されます。以前の ZIP も保持するため、障害時はこれらを使って CloudFormation から前の構成へ戻します。ロググループはスタック削除後も保持します。
+アプリ側はstatefulスタックの `GatchaTableName`、`GatchaTableArn`、`GatchaQueueUrl`、`GatchaQueueArn`、`GatchaDeadLetterQueueUrl` を読み、CloudFormationパラメーターへ渡します。適用時も現在の出力と変更セットの値を照合します。statefulスタックが未適用・更新中、または必要な出力が不足している場合は停止します。通常のコード更新ではアプリ側だけをデプロイできます。
+
+通常のデプロイは Discord 側の Endpoint URL・コマンド・旧 Bot のプロセスを変更しません。更新時の旧テンプレートと旧パラメーターは、アプリ側が `dist/deploy-<ID>/previous-*`、stateful側が `dist/deploy-stateful-<ID>/previous-*` に保存します。以前の ZIP も保持するため、障害時はこれらを使って CloudFormation から前の構成へ戻します。ロググループはスタック削除後も保持します。
+
+### 既存スタックからstatefulリソースを移管する場合
+
+テンプレートを分けるだけでは、既存リソースの所属スタックは移りません。既存の固定名テーブルがある状態でstatefulスタックを通常のCREATEで作成すると名前が競合します。既存リソースを引き継ぐ場合は、[AWSのスタック間移動手順](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/refactor-stacks.html) に沿って移管します。
+
+1. 現在のテンプレート・パラメーター・物理ID・出力を保存し、移管元のDynamoDBと両SQSキューに `DeletionPolicy: Retain` と `UpdateReplacePolicy: Retain` を設定して先に適用します。旧テンプレートのSQSにはRetainがないため、この更新を省略しません。
+2. アプリ側の新テンプレートへ既存のテーブル名・ARN・キューURL・ARNを直接パラメーターとして指定し、CloudFormationの変更セットでリソースをRetainして移管元スタックから切り離します。この段階はstateful出力がまだ存在しないため、出力を必須とする `deploy.ps1` ではなくCloudFormation CLIまたはコンソールで行います。
+3. `stateful.template.yaml` と既存物理IDを使ったIMPORT変更セットで、切り離した3リソースをstatefulスタックへ取り込みます。リソースの識別項目は `cloudformation get-template-summary` で確認します。
+4. IMPORT完了後は、通常の `deploy.ps1` がstateful出力を取得してアプリを更新できます。
+
+これらのスクリプトは既存リソースの自動移管・削除を実行しません。旧一体型テンプレートへの切り戻しでも、stateful側が管理する同じリソースをアプリ側へ重複作成しないようにしてください。
 
 ## 旧 Bot の切り替え
 

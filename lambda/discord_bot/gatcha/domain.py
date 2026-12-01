@@ -67,7 +67,7 @@ def history_key(job):
         mode = "AUTO" if job["action"] == "auto" else "MANUAL"
         pk = history_partition(job["guild_id"], job["source_guild_id"], mode)
     else:
-        pk = f"HISTORY|MANAGEMENT|{job['guild_id']}"
+        pk = f"MANAGEMENT_HISTORY|{job['guild_id']}"
     return {"PK": pk, "SK": f"{int(job['timestamp']):016d}|{job['id']}"}
 
 
