@@ -4,6 +4,7 @@ import logging
 import os
 
 from discord_bot.gatcha import runtime
+from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 
 LOGGER = logging.getLogger("discord_bot.gatcha")
 LOGGER.setLevel(logging.INFO)
@@ -30,7 +31,7 @@ def lambda_handler(event, context):
             job = json.loads(record["body"])
             service.process(job)
             state = repositories.history_for(job).find_by_job(job) or {}
-            LOGGER.info("gatcha job=%s result=%s", job["id"], state.get("status", "UNKNOWN"))
+            LOGGER.info("gatcha job=%s result=%s", job["id"], state.get("status", HistoryStatus.UNKNOWN))
         except Exception as error:
             # No bodies, tokens, HTTP paths or exception values in logs.
             LOGGER.error("gatcha record=%s exception_type=%s", record["messageId"], type(error).__name__)

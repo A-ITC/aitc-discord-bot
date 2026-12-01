@@ -1,11 +1,19 @@
 """Common execution state operations for separate delivery and management histories."""
 from botocore.exceptions import ClientError
 
+from ..valueobjects.history_status import HistoryStatus
 from .dynamo_repository import DynamoRepository, conditional
 
 
 class JobHistoryRepository(DynamoRepository):
     _UPDATE_FIELDS = frozenset(("status", "leaseUntil", "result"))
+
+    @staticmethod
+    def _data(item):
+        data = DynamoRepository._data(item)
+        if "status" in data:
+            data["status"] = HistoryStatus(data["status"])
+        return data
 
     def _partition(self, job):
         raise NotImplementedError
@@ -26,6 +34,10 @@ class JobHistoryRepository(DynamoRepository):
     def _update_request(self, job, **values):
         if values.keys() - self._UPDATE_FIELDS:
             raise ValueError("Unsupported history attributes")
+        if "status" in values:
+            if not isinstance(values["status"], HistoryStatus):
+                raise TypeError("status must be a HistoryStatus")
+            values["status"] = values["status"].value
         values = {**self._metadata(job), **values}
         return dict(Key=self._key(job),
                     UpdateExpression="SET " + ", ".join(f"#k{i} = :v{i}" for i in range(len(values))),
@@ -37,9 +49,10 @@ class JobHistoryRepository(DynamoRepository):
 
     def claim(self, job, now):
         try:
-            update = self._update_request(job, status="RUNNING", leaseUntil=now + 80)
+            update = self._update_request(job, status=HistoryStatus.RUNNING, leaseUntil=now + 80)
             update["ExpressionAttributeNames"]["#s"] = "status"
-            update["ExpressionAttributeValues"].update({":running": "RUNNING", ":retry": "RETRY", ":now": now})
+            update["ExpressionAttributeValues"].update({":running": HistoryStatus.RUNNING.value,
+                                                       ":retry": HistoryStatus.RETRY.value, ":now": now})
             response = self._table.update_item(**update,
                 ConditionExpression="attribute_not_exists(PK) OR #s = :retry OR (#s = :running AND leaseUntil < :now)",
                 ReturnValues="ALL_NEW")

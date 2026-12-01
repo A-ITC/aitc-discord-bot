@@ -15,6 +15,7 @@ import gatcha_worker_handler as worker
 from discord_bot.config import Config
 from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, command, source_url
 from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
+from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 from discord_bot.gatcha.service import Service
 from discord_bot.gatcha.repositories import GatchaRepositories, ManagementHistoryRepository, PostingHistoryRepository, WorkRepository
 from discord_bot.gatcha.transport import Discord, DiscordError, MemberLookup
@@ -393,7 +394,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn('posted_message_id', record)
 
     def test_worker_interrupted_during_send_becomes_unknown_after_lease(self):
-        self.store.update_job(job(), status='SENDING', leaseUntil=NOW - 1)
+        self.store.update_job(job(), status=HistoryStatus.SENDING, leaseUntil=NOW - 1)
         self.service.process(job())
         self.assertEqual(self.state(), 'UNKNOWN')
         self.discord.reply.assert_not_called()
@@ -531,7 +532,8 @@ class ProtocolTests(unittest.TestCase):
             {'Items': successes[:3], 'LastEvaluatedKey': second_key},
             {'Items': successes[3:], 'LastEvaluatedKey': {'PK': pk, 'SK': '10'}},
         ]
-        self.assertEqual(PostingHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'), successes)
+        self.assertEqual(PostingHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'),
+                         [{**item, 'status': HistoryStatus.SUCCESS} for item in successes])
         calls = [call.kwargs for call in table.query.call_args_list]
         self.assertEqual([call['Limit'] for call in calls], [10, 10, 7])
         self.assertEqual(calls[1]['ExclusiveStartKey'], first_key)
@@ -569,7 +571,7 @@ class ProtocolTests(unittest.TestCase):
         repository = ManagementHistoryRepository(table=table)
         request = job('timer_config', guild=SOURCE,
                       args={'guild': DEST, 'channel': CHANNEL, 'slots': [{'day': 0, 'hour': 9}]})
-        self.assertEqual(repository.claim(request, NOW), {'status': 'RUNNING'})
+        self.assertEqual(repository.claim(request, NOW), {'status': HistoryStatus.RUNNING})
         update = table.update_item.call_args.kwargs
         self.assertEqual(update['Key'], history_key(request))
         fields = {update['ExpressionAttributeNames'][name]: update['ExpressionAttributeValues'][value]
@@ -579,7 +581,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(fields['leaseUntil'], NOW + 80)
         self.assertNotIn('token', fields)
         self.assertNotIn('test-token', str(update))
-        repository.update(request, status='EXPIRED')
+        repository.update(request, status=HistoryStatus.EXPIRED)
         self.assertEqual(table.update_item.call_args.kwargs['Key'], update['Key'])
 
     def test_file_and_image_components_reference_uploaded_files(self):

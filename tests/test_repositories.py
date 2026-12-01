@@ -8,6 +8,7 @@ from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 from discord_bot.gatcha.errors import Retryable
+from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 from discord_bot.gatcha.repositories import GatchaRepositories
 from discord_bot.gatcha import runtime
 from fake_dynamodb import MemoryTable
@@ -76,11 +77,11 @@ class RepositoryTests(unittest.TestCase):
         self.assertIs(self.repositories.history_for(management), self.repositories.management_history)
         self.repositories.posting_history.claim(posting, 100)
         self.repositories.management_history.claim(management, 100)
-        self.repositories.management_history.update(management, status='SUCCESS')
-        self.assertEqual(self.repositories.posting_history.find_by_job(posting)['status'], 'RUNNING')
+        self.repositories.management_history.update(management, status=HistoryStatus.SUCCESS)
+        self.assertEqual(self.repositories.posting_history.find_by_job(posting)['status'], HistoryStatus.RUNNING)
         saved = self.repositories.management_history.find_by_job(management)
         self.assertEqual(saved['target_message_id'], 'message')
-        self.assertEqual(saved['status'], 'SUCCESS')
+        self.assertEqual(saved['status'], HistoryStatus.SUCCESS)
         self.assertNotIn('token', str(self.table.items))
         with self.assertRaises(ValueError):
             self.repositories.posting_history.claim(management, 100)
@@ -89,22 +90,53 @@ class RepositoryTests(unittest.TestCase):
 
     def test_history_leases_retry_and_atomic_success_use_the_same_record(self):
         history, request = self.repositories.posting_history, job()
-        self.assertEqual(history.claim(request, 100)['status'], 'RUNNING')
+        self.assertEqual(history.claim(request, 100)['status'], HistoryStatus.RUNNING)
         self.assertIsNone(history.claim(request, 180))
         self.assertEqual(history.claim(request, 181)['leaseUntil'], 261)
-        history.update(request, status='RETRY', skipped=['message'])
+        history.update(request, status=HistoryStatus.RETRY, skipped=['message'])
         self.assertEqual(history.claim(request, 182)['skipped'], ['message'])
         with self.assertRaises(ClientError):
             history.complete_delivery(request)
-        history.update(request, status='DELIVERED', posted_message_id='posted', message_id='message')
+        history.update(request, status=HistoryStatus.DELIVERED, posted_message_id='posted', message_id='message')
         history.complete_delivery(request)
         history.complete_delivery(request)
         self.assertIsNone(history.claim(request, 300))
         saved = history.find_by_job(request)
-        self.assertEqual(saved['status'], 'SUCCESS')
+        self.assertEqual(saved['status'], HistoryStatus.SUCCESS)
         self.assertEqual(saved['posted_message_id'], 'posted')
         self.assertEqual(saved['timestamp'], request['timestamp'])
         self.assertEqual(len(self.table.items), 1)
+
+    def test_history_status_round_trips_as_a_string_in_dynamodb_and_a_value_object_in_repositories(self):
+        for request in (job(), job('register')):
+            history = self.repositories.history_for(request)
+            for status in HistoryStatus:
+                with self.subTest(action=request['action'], status=status):
+                    history.update(request, status=status)
+                    self.assertIs(history.find_by_job(request)['status'], status)
+                    self.assertEqual(self.table.get_job(request)['status'], status.value)
+                    self.assertIs(type(self.table.get_job(request)['status']), str)
+        request = job()
+        history = self.repositories.posting_history
+        history.update(request, status=HistoryStatus.SUCCESS, message_id='message')
+        self.assertIs(history.list_recent_successes('destination', 'source', 'MANUAL')[0]['status'],
+                      HistoryStatus.SUCCESS)
+
+    def test_history_updates_require_a_status_value_object_before_writing(self):
+        for request in (job(), job('register')):
+            for value in ('SUCCESS', 'INVALID', None, 1, {}, []):
+                with self.subTest(action=request['action'], status=value), self.assertRaises(TypeError):
+                    self.repositories.history_for(request).update(request, status=value)
+        self.assertEqual(self.table.items, {})
+
+    def test_unknown_persisted_status_is_rejected_when_loading_history(self):
+        for request in (job(), job('register')):
+            history = self.repositories.history_for(request)
+            history.claim(request, 100)
+            saved = self.table.get_job(request)
+            self.table.items[saved['PK'], saved['SK']]['status'] = 'INVALID'
+            with self.subTest(action=request['action']), self.assertRaises(ValueError):
+                history.find_by_job(request)
 
     def test_history_updates_reject_tokens_and_changes_to_job_identity(self):
         for history, request in ((self.repositories.posting_history, job()),

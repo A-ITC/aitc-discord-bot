@@ -5,7 +5,7 @@ import re
 
 from ..config import SNOWFLAKE
 from .errors import InvalidCommand
-from .weekday import Weekday
+from .valueobjects.weekday import Weekday
 
 ADMIN_ROLE_ID = "840827308251283456"
 JST = timezone(timedelta(hours=9))

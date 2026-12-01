@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 from discord_bot.gatcha.errors import InvalidCommand
-from discord_bot.gatcha.weekday import Weekday
+from discord_bot.gatcha.valueobjects.weekday import Weekday
 
 
 class WeekdayTests(unittest.TestCase):

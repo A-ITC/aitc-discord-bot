@@ -5,11 +5,11 @@ import time
 
 from .domain import candidates, choose, source_url
 from .errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
+from .valueobjects.history_status import HistoryStatus
 from .render import payload
 from .transport import DiscordError
 
 LOGGER = logging.getLogger("discord_bot.gatcha")
-TERMINAL = {"SUCCESS", "FAILED", "UNKNOWN", "EXPIRED", "SKIPPED"}
 
 
 class Service:
@@ -23,23 +23,24 @@ class Service:
         history = self.repositories.history_for(job)
         record = history.find_by_job(job) or {}
         state = record.get("status")
-        if state in TERMINAL:
+        if state is not None and state.is_terminal:
             return
-        if state == "DELIVERED":
+        if state == HistoryStatus.DELIVERED:
             self.repositories.posting_history.complete_delivery(job)
             return
-        if state == "SENDING":
+        if state == HistoryStatus.SENDING:
             if now <= record["leaseUntil"]:
                 raise Retryable("delivery_in_progress")
-            history.update(job, status="UNKNOWN", result="worker_interrupted_during_send")
+            history.update(job, status=HistoryStatus.UNKNOWN, result="worker_interrupted_during_send")
             return
         if now > job["deadline"]:
-            history.update(job, status="EXPIRED", result="deadline_exceeded")
+            history.update(job, status=HistoryStatus.EXPIRED, result="deadline_exceeded")
             return
         record = history.claim(job, now)
         if record is None:
             current = history.find_by_job(job) or {}
-            if current.get("status") not in TERMINAL:
+            state = current.get("status")
+            if state is None or not state.is_terminal:
                 raise Retryable("job_busy")
             return
         try:
@@ -48,12 +49,12 @@ class Service:
             else:
                 self.manage(job)
         except UnknownDelivery:
-            history.update(job, status="UNKNOWN", result="discord_delivery_unknown")
+            history.update(job, status=HistoryStatus.UNKNOWN, result="discord_delivery_unknown")
             LOGGER.error("gatcha job=%s result=UNKNOWN", job["id"])
         except Retryable:
             current = history.find_by_job(job) or {}
-            if current.get("status") != "DELIVERED":
-                history.update(job, status="RETRY")
+            if current.get("status") != HistoryStatus.DELIVERED:
+                history.update(job, status=HistoryStatus.RETRY)
             raise
         except (DiscordError, InvalidCommand) as error:
             # Only controlled text is returned; HTTP exception details are never echoed.
@@ -61,16 +62,17 @@ class Service:
             self.fail(job, text)
         except Exception:
             current = history.find_by_job(job) or {}
-            if current.get("status") == "SENDING":
-                history.update(job, status="UNKNOWN", result="storage_or_worker_failure_after_send_started")
+            if current.get("status") == HistoryStatus.SENDING:
+                history.update(job, status=HistoryStatus.UNKNOWN, result="storage_or_worker_failure_after_send_started")
                 LOGGER.error("gatcha job=%s result=UNKNOWN", job["id"])
                 return
-            if current.get("status") not in TERMINAL | {"DELIVERED"}:
-                history.update(job, status="RETRY")
+            state = current.get("status")
+            if state != HistoryStatus.DELIVERED and (state is None or not state.is_terminal):
+                history.update(job, status=HistoryStatus.RETRY)
             raise
 
     def fail(self, job, text):
-        self.repositories.history_for(job).update(job, status="FAILED", result="not_delivered")
+        self.repositories.history_for(job).update(job, status=HistoryStatus.FAILED, result="not_delivered")
         if job["action"] != "auto":
             self.discord.reply(job, {"content": text, "allowed_mentions": {"parse": []}})
 
@@ -131,7 +133,7 @@ class Service:
         else:
             raise InvalidCommand("未対応の操作です。")
         self.discord.reply(job, {"content": text, "allowed_mentions": {"parse": []}})
-        self.repositories.management_history.update(job, status="SUCCESS")
+        self.repositories.management_history.update(job, status=HistoryStatus.SUCCESS)
 
     def timer_matches(self, job):
         timer = self.repositories.timers.find_by_guild(job["guild_id"])
@@ -144,10 +146,10 @@ class Service:
         source_guild = job["source_guild_id"]
         history = self.repositories.posting_history
         if guild not in self.guild_ids:
-            history.update(job, status="SKIPPED", result="guild_not_allowed")
+            history.update(job, status=HistoryStatus.SKIPPED, result="guild_not_allowed")
             return
         if mode == "AUTO" and not self.timer_matches(job):
-            history.update(job, status="SKIPPED", result="timer_changed")
+            history.update(job, status=HistoryStatus.SKIPPED, result="timer_changed")
             return
         self.repositories.delivery_locks.acquire(guild, source_guild, mode, job_id, int(self.clock()))
         try:
@@ -198,23 +200,23 @@ class Service:
                     skipped.add(work["message_id"])
                     continue
                 if mode == "AUTO" and not self.timer_matches(job):
-                    history.update(job, status="SKIPPED", result="timer_changed")
+                    history.update(job, status=HistoryStatus.SKIPPED, result="timer_changed")
                     return
                 if int(self.clock()) > job["deadline"]:
-                    history.update(job, status="EXPIRED")
+                    history.update(job, status=HistoryStatus.EXPIRED)
                     return
                 delivery = {"source_channel_id": work["channel_id"], "message_id": work["message_id"],
                             "source_url": source_url(source_guild, work["channel_id"], work["message_id"])}
                 # This durable boundary precedes every write that could publish a work.
-                history.update(job, status="SENDING", **delivery)
+                history.update(job, status=HistoryStatus.SENDING, **delivery)
                 try:
                     sent = self.discord.post(job, outgoing, files) if mode == "AUTO" else self.discord.reply(job, outgoing, files)
                 except TooLarge:
                     skipped.add(work["message_id"])
-                    history.update(job, status="RUNNING", skipped=sorted(skipped))
+                    history.update(job, status=HistoryStatus.RUNNING, skipped=sorted(skipped))
                     continue
                 posted_at = self.clock()
-                history.update(job, status="DELIVERED", posted_message_id=sent["id"],
+                history.update(job, status=HistoryStatus.DELIVERED, posted_message_id=sent["id"],
                                posted_timestamp_ms=int(posted_at * 1000),
                                posted_at=datetime.fromtimestamp(posted_at, timezone.utc).isoformat())
                 history.complete_delivery(job)

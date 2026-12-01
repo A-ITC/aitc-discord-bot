@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .errors import InvalidCommand
+from ..errors import InvalidCommand
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,3 +1,4 @@
+from ..valueobjects.history_status import HistoryStatus
 from .job_history_repository import JobHistoryRepository
 
 
@@ -21,11 +22,13 @@ class PostingHistoryRepository(JobHistoryRepository):
         return {**super()._metadata(job), "mode": "AUTO" if job["action"] == "auto" else "MANUAL"}
 
     def list_recent_successes(self, guild_id, source_guild_id, mode, *, limit=10):
-        return self._query(self._history_partition(guild_id, source_guild_id, mode), latest=limit, status="SUCCESS")
+        return self._query(self._history_partition(guild_id, source_guild_id, mode),
+                           latest=limit, status=HistoryStatus.SUCCESS.value)
 
     def complete_delivery(self, job):
         # Metadata and execution state share an item; a single update is atomic.
         self._table.update_item(Key=self._key(job), UpdateExpression="SET #s = :done",
                                 ConditionExpression="#s = :delivered OR #s = :done",
                                 ExpressionAttributeNames={"#s": "status"},
-                                ExpressionAttributeValues={":done": "SUCCESS", ":delivered": "DELIVERED"})
+                                ExpressionAttributeValues={":done": HistoryStatus.SUCCESS.value,
+                                                           ":delivered": HistoryStatus.DELIVERED.value})
