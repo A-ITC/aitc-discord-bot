@@ -42,34 +42,6 @@ def selected_source(options, source_guild):
     return source_guild
 
 
-def history_partition(guild, source_guild, mode):
-    return f"HISTORY|{guild}|{source_guild}|{mode}"
-
-
-def history_key(job):
-    if job["action"] in ("draw", "auto"):
-        mode = "AUTO" if job["action"] == "auto" else "MANUAL"
-        pk = history_partition(job["guild_id"], job["source_guild_id"], mode)
-    else:
-        pk = f"MANAGEMENT_HISTORY|{job['guild_id']}"
-    return {"PK": pk, "SK": f"{int(job['timestamp']):016d}|{job['id']}"}
-
-
-def job_metadata(job):
-    metadata = {"job_id": job["id"], "action": job["action"], "timestamp": int(job["timestamp"]),
-                "guild_id": job["guild_id"], "channel_id": job["channel_id"],
-                "source_guild_id": job["source_guild_id"]}
-    if job["action"] in ("draw", "auto"):
-        metadata["mode"] = "AUTO" if job["action"] == "auto" else "MANUAL"
-    else:
-        # Store only known management fields, never the interaction token or job body.
-        for name, attribute in (("guild", "target_guild_id"), ("channel", "target_channel_id"),
-                                ("message_id", "target_message_id"), ("slots", "target_slots")):
-            if name in job["args"]:
-                metadata[attribute] = job["args"][name]
-    return metadata
-
-
 def command(interaction, source_guild, allowed_guilds, now):
     data = interaction["data"]
     args = {}

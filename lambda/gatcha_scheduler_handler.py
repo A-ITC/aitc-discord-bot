@@ -10,7 +10,7 @@ from discord_bot.gatcha.domain import JST, scheduled_timestamp
 
 def lambda_handler(event, context):
     runtime.settings()
-    store, queue, _ = runtime.aws()
+    repositories, queue, _ = runtime.aws()
     stamp = scheduled_timestamp(event.get("scheduled_time"))
     scheduled_at = int(stamp.timestamp())
     now = int(time.time())
@@ -19,8 +19,8 @@ def lambda_handler(event, context):
     local = stamp.astimezone(JST)
     queued = 0
     allowed = set(os.environ["ALLOWED_GUILD_IDS"].split(","))
-    for timer in store.query("TIMERS"):
-        if (not timer.get("active", True) or timer["guild_id"] not in allowed
+    for timer in repositories.timers.list_active():
+        if (timer["guild_id"] not in allowed
                 or {"day": local.weekday(), "hour": local.hour} not in timer["slots"]):
             continue
         job_id = hashlib.sha256(f"{timer['guild_id']}#{scheduled_at}".encode()).hexdigest()[:24]

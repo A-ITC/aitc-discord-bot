@@ -29,11 +29,11 @@ def aws():
     if _aws_clients is None:
         import boto3
         from botocore.config import Config
-        from .store import Store
+        from .repositories import GatchaRepositories
         sdk_config = Config(connect_timeout=1, read_timeout=2, retries={"total_max_attempts": 2})
         session = boto3.Session()
         table = session.resource("dynamodb", config=sdk_config).Table(os.environ["GATCHA_TABLE_NAME"])
-        _aws_clients = (Store(table),
+        _aws_clients = (GatchaRepositories(table=table),
                         session.client("sqs", config=sdk_config), session)
     return _aws_clients
 

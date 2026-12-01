@@ -1,0 +1,55 @@
+"""Shared DynamoDB operations; concrete repositories own keys and item schemas."""
+from botocore.exceptions import ClientError
+
+
+def conditional(error):
+    return isinstance(error, ClientError) and error.response["Error"]["Code"] == "ConditionalCheckFailedException"
+
+
+class DynamoRepository:
+    def __init__(self, *, table):
+        self._table = table
+
+    @staticmethod
+    def _data(item):
+        return {name: value for name, value in item.items() if name not in ("PK", "SK")}
+
+    def _get(self, pk, sk):
+        item = self._table.get_item(Key={"PK": pk, "SK": sk}, ConsistentRead=True).get("Item")
+        return self._data(item) if item is not None else None
+
+    def _query(self, pk, *, prefix=None, latest=None, status=None):
+        kwargs = {"KeyConditionExpression": "PK = :pk", "ExpressionAttributeValues": {":pk": pk}, "ConsistentRead": True}
+        if prefix is not None:
+            kwargs["KeyConditionExpression"] += " AND begins_with(SK, :prefix)"
+            kwargs["ExpressionAttributeValues"][":prefix"] = prefix
+        if status is not None:
+            kwargs.update(FilterExpression="#status = :status", ExpressionAttributeNames={"#status": "status"})
+            kwargs["ExpressionAttributeValues"][":status"] = status
+        if latest is not None:
+            kwargs.update(ScanIndexForward=False, Limit=latest)
+        result = []
+        while True:
+            page = self._table.query(**kwargs)
+            result.extend(self._data(item) for item in page.get("Items", []))
+            if latest is not None and len(result) >= latest:
+                return result[:latest]
+            if not page.get("LastEvaluatedKey"):
+                return result
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            if latest is not None:
+                # Limit counts evaluated items, including failures filtered out above.
+                kwargs["Limit"] = latest - len(result)
+
+    def _save_revision(self, pk, sk, revision, **values):
+        revision = str(revision).zfill(20)
+        try:
+            self._table.put_item(Item={"PK": pk, "SK": sk, **values, "revision": revision},
+                                 ConditionExpression="attribute_not_exists(#revision) OR #revision <= :revision",
+                                 ExpressionAttributeNames={"#revision": "revision"},
+                                 ExpressionAttributeValues={":revision": revision})
+            return True
+        except ClientError as error:
+            if conditional(error):
+                return False
+            raise

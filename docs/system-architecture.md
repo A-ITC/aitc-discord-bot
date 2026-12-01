@@ -16,6 +16,8 @@ Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPの�
 
 設定・AWSクライアント生成は `discord_bot/gatcha/runtime.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
 
+DynamoDBアクセスは `discord_bot/gatcha/repositories/` の7種のRepositoryへ集約し、ワーカーの `Service` と定時起動handlerに `GatchaRepositories` を渡します。各Repositoryがキーと条件式を管理し、実行処理はデータのIDと状態を使って操作します。
+
 DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-${Environment}` です。stateful側の `Environment` は `dev` / `prod` を受け取り、既定値は `prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
 
 ## 実行時の経路

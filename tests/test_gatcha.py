@@ -13,14 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 import gatcha_scheduler_handler as scheduler
 import gatcha_worker_handler as worker
 from discord_bot.config import Config
-from discord_bot.gatcha.domain import (ADMIN_ROLE_ID, candidates, command, history_key,
-                                       history_partition, job_metadata, source_url)
+from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, command, source_url
 from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from discord_bot.gatcha.service import Service
-from discord_bot.gatcha.store import Store
+from discord_bot.gatcha.repositories import GatchaRepositories, ManagementHistoryRepository, PostingHistoryRepository, WorkRepository
 from discord_bot.gatcha.transport import Discord, DiscordError, MemberLookup
 from discord_bot.gatcha.render import payload
 from discord_bot.gatcha import runtime
+from fake_dynamodb import MemoryTable
 
 SOURCE = '222222222222222222'
 DEST = '222222222222222223'
@@ -31,70 +31,14 @@ SENT = '666666666666666666'
 NOW = 1000000
 
 
-class MemoryStore:
-    def __init__(self):
-        self.items, self.locks, self.cooldowns = {}, {}, {}
-        self.table = Mock()
-        self.table.delete_item.side_effect = lambda Key: self.items.pop((Key['PK'], Key['SK']), None)
+def history_partition(guild, source_guild, mode):
+    return f'HISTORY|{guild}|{source_guild}|{mode}'
 
-    def put(self, pk, sk, **values):
-        self.items[pk, sk] = copy.deepcopy(dict(PK=pk, SK=sk, **values))
 
-    def get(self, pk, sk):
-        return copy.deepcopy(self.items.get((pk, sk)))
-
-    def put_revision(self, pk, sk, revision, **values):
-        revision = str(revision).zfill(20)
-        old = self.items.get((pk, sk), {})
-        if old.get('revision', '') > revision:
-            return False
-        self.put(pk, sk, **{**values, 'revision': revision})
-        return True
-
-    def disable_work(self, pk, sk):
-        self.items[pk, sk]['active'] = False
-
-    def query(self, pk, *, latest=None, status=None, prefix=None):
-        values = [copy.deepcopy(value) for (key, sk), value in self.items.items()
-                  if key == pk and (status is None or value.get('status') == status)
-                  and (prefix is None or sk.startswith(prefix))]
-        values.sort(key=lambda value: value['SK'], reverse=latest is not None)
-        return values[:latest] if latest is not None else values
-
-    def get_job(self, job):
-        key = history_key(job)
-        return self.get(key['PK'], key['SK'])
-
-    def update_job(self, job, **values):
-        key = history_key(job)
-        self.items.setdefault((key['PK'], key['SK']), dict(key)).update(copy.deepcopy({**job_metadata(job), **values}))
-
-    def claim(self, job, now):
-        record = self.get_job(job) or {}
-        if record.get('status') not in (None, 'RETRY') and not (
-                record.get('status') == 'RUNNING' and record['leaseUntil'] < now):
-            return None
-        self.update_job(job, status='RUNNING', leaseUntil=now + 80)
-        return self.get_job(job)
-
-    def lock(self, guild, source_guild, mode, job_id, now):
-        if (guild, source_guild, mode) in self.locks:
-            raise Retryable('busy')
-        self.locks[guild, source_guild, mode] = job_id
-
-    def unlock(self, guild, source_guild, mode, job_id):
-        self.locks.pop((guild, source_guild, mode), None)
-
-    def cooldown(self, guild, job_id, now):
-        until, owner = self.cooldowns.get(guild, (0, None))
-        if until > now and owner != job_id:
-            return False
-        self.cooldowns[guild] = (now + 30, job_id)
-        return True
-
-    def complete_delivery(self, job):
-        assert self.get_job(job)['status'] in ('DELIVERED', 'SUCCESS')
-        self.update_job(job, status='SUCCESS')
+def history_key(job):
+    pk = (history_partition(job['guild_id'], job['source_guild_id'], 'AUTO' if job['action'] == 'auto' else 'MANUAL')
+          if job['action'] in ('draw', 'auto') else f"MANAGEMENT_HISTORY|{job['guild_id']}")
+    return {'PK': pk, 'SK': f"{job['timestamp']:016d}|{job['id']}"}
 
 
 def interaction(name='gatcha', options=None, *, guild=SOURCE, roles=()):
@@ -268,7 +212,8 @@ class CommandTests(unittest.TestCase):
 
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
-        self.store = MemoryStore()
+        self.store = MemoryTable()
+        self.repositories = GatchaRepositories(table=self.store)
         self.store.put(f'SOURCES|{SOURCE}', CHANNEL, channel_id=CHANNEL, active=True)
         self.discord, self.lookup = Mock(), Mock()
         self.discord.channel.side_effect = lambda channel: {'id': channel, 'guild_id': SOURCE, 'type': 0}
@@ -278,7 +223,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.attachments.return_value = []
         self.discord.reply.return_value = self.discord.post.return_value = {'id': SENT}
         self.lookup.resolve.return_value = 'alice'
-        self.service = Service(self.store, self.discord, self.lookup, SOURCE, {SOURCE, DEST}, 'https://a-i-t-c.com', clock=lambda: NOW)
+        self.service = Service(self.repositories, self.discord, self.lookup, SOURCE, {SOURCE, DEST}, 'https://a-i-t-c.com', clock=lambda: NOW)
         self.selection = patch('discord_bot.gatcha.service.choose', side_effect=lambda values: values[0])
         self.selection.start()
         self.addCleanup(self.selection.stop)
@@ -290,7 +235,7 @@ class DeliveryTests(unittest.TestCase):
         return records[0]['status']
 
     def history(self, mode='MANUAL', guild=DEST, source=SOURCE):
-        return self.store.query(history_partition(guild, source, mode), latest=10, status='SUCCESS')
+        return self.store.query_items(history_partition(guild, source, mode), latest=10, status='SUCCESS')
 
     def timer(self, version='v1'):
         self.store.put('TIMERS', f'GUILD#{DEST}', guild_id=DEST, channel_id=CHANNEL,
@@ -385,7 +330,7 @@ class DeliveryTests(unittest.TestCase):
         session.client.return_value.get_parameter.return_value = {'Parameter': {'Type': 'SecureString', 'Value': 'bot-token'}}
         event = {'Records': [{'messageId': 'sqs-id', 'eventSource': 'aws:sqs', 'body': json.dumps(job())}]}
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'api', 'ap-northeast-1', 'https://a-i-t-c.com')), \
-             patch.object(runtime, 'aws', return_value=(self.store, None, session)), \
+             patch.object(runtime, 'aws', return_value=(self.repositories, None, session)), \
              patch('discord_bot.gatcha.transport.Discord', return_value=self.discord), \
              patch('discord_bot.gatcha.transport.MemberLookup', return_value=self.lookup), \
              patch('discord_bot.gatcha.service.Service', side_effect=lambda *args: Service(*args, clock=lambda: NOW)), \
@@ -455,13 +400,13 @@ class DeliveryTests(unittest.TestCase):
 
     def test_completed_send_recovers_history_after_storage_failure_without_resend(self):
         add_work(self.store)
-        complete = self.store.complete_delivery
-        self.store.complete_delivery = Mock(side_effect=[Retryable(), None])
+        complete = self.repositories.posting_history.complete_delivery
+        self.repositories.posting_history.complete_delivery = Mock(side_effect=[Retryable(), None])
         with self.assertRaises(Retryable):
             self.service.process(job())
         # DELIVERED is recoverable and must never be changed back to RETRY.
         self.assertEqual(self.state(), 'DELIVERED')
-        self.store.complete_delivery = complete
+        self.repositories.posting_history.complete_delivery = complete
         self.service.process(job())
         self.assertEqual(self.discord.reply.call_count, 1)
         self.assertEqual(len(self.history()), 1)
@@ -533,11 +478,11 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.state('denied'), 'FAILED')
 
     def test_busy_guild_is_retried_before_consuming_cooldown(self):
-        self.store.locks[DEST, SOURCE, 'MANUAL'] = 'another-job'
+        self.repositories.delivery_locks.acquire(DEST, SOURCE, 'MANUAL', 'another-job', NOW)
         with self.assertRaises(Retryable):
             self.service.process(job())
         self.assertEqual(self.state(), 'RETRY')
-        self.assertEqual(self.store.cooldowns, {})
+        self.assertIsNone(self.store.get(f'COOLDOWN#{DEST}', 'MANUAL'))
         self.discord.reply.assert_not_called()
 
     def test_temporary_read_failure_retries_without_disabling_work(self):
@@ -586,7 +531,7 @@ class ProtocolTests(unittest.TestCase):
             {'Items': successes[:3], 'LastEvaluatedKey': second_key},
             {'Items': successes[3:], 'LastEvaluatedKey': {'PK': pk, 'SK': '10'}},
         ]
-        self.assertEqual(Store(table).query(pk, latest=10, status='SUCCESS'), successes)
+        self.assertEqual(PostingHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'), successes)
         calls = [call.kwargs for call in table.query.call_args_list]
         self.assertEqual([call['Limit'] for call in calls], [10, 10, 7])
         self.assertEqual(calls[1]['ExclusiveStartKey'], first_key)
@@ -602,15 +547,17 @@ class ProtocolTests(unittest.TestCase):
             {'Items': [{'message_id': 'work'}], 'LastEvaluatedKey': {'PK': pk, 'SK': '20'}},
             {'Items': []},
         ]
-        self.assertEqual(Store(table).query(pk, latest=10, status='SUCCESS'), [{'message_id': 'work'}])
+        self.assertEqual(PostingHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'), [{'message_id': 'work'}])
         self.assertEqual(table.query.call_count, 2)
 
     def test_active_channel_work_queries_keep_prefix_across_pages(self):
         table = Mock()
         pk, prefix = f'WORKS|{SOURCE}', f'{CHANNEL}|'
         key = {'PK': pk, 'SK': prefix + '1'}
-        table.query.side_effect = [{'Items': [key], 'LastEvaluatedKey': key}, {'Items': []}]
-        self.assertEqual(Store(table).query(pk, prefix=prefix), [key])
+        work = {**key, 'message_id': '1', 'channel_id': CHANNEL, 'active': True}
+        table.query.side_effect = [{'Items': [work], 'LastEvaluatedKey': key}, {'Items': []}]
+        self.assertEqual(WorkRepository(table=table).list_by_channel(SOURCE, CHANNEL),
+                         [{'message_id': '1', 'channel_id': CHANNEL, 'active': True}])
         calls = [call.kwargs for call in table.query.call_args_list]
         self.assertEqual(calls[0]['ExpressionAttributeValues'][':prefix'], prefix)
         self.assertIn('begins_with(SK, :prefix)', calls[0]['KeyConditionExpression'])
@@ -619,10 +566,10 @@ class ProtocolTests(unittest.TestCase):
     def test_claim_and_status_updates_use_history_key_and_safe_metadata(self):
         table = Mock()
         table.update_item.return_value = {'Attributes': {'status': 'RUNNING'}}
-        store = Store(table)
+        repository = ManagementHistoryRepository(table=table)
         request = job('timer_config', guild=SOURCE,
                       args={'guild': DEST, 'channel': CHANNEL, 'slots': [{'day': 0, 'hour': 9}]})
-        self.assertEqual(store.claim(request, NOW), {'status': 'RUNNING'})
+        self.assertEqual(repository.claim(request, NOW), {'status': 'RUNNING'})
         update = table.update_item.call_args.kwargs
         self.assertEqual(update['Key'], history_key(request))
         fields = {update['ExpressionAttributeNames'][name]: update['ExpressionAttributeValues'][value]
@@ -632,7 +579,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(fields['leaseUntil'], NOW + 80)
         self.assertNotIn('token', fields)
         self.assertNotIn('test-token', str(update))
-        store.update_job(request, status='EXPIRED')
+        repository.update(request, status='EXPIRED')
         self.assertEqual(table.update_item.call_args.kwargs['Key'], update['Key'])
 
     def test_file_and_image_components_reference_uploaded_files(self):
@@ -667,8 +614,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_history_terminal_state_is_an_atomic_update_of_the_same_item(self):
         table = Mock()
-        store = Store(table)
-        store.complete_delivery(job())
+        repository = PostingHistoryRepository(table=table)
+        repository.complete_delivery(job())
         update = table.update_item.call_args.kwargs
         self.assertEqual(update['Key'], history_key(job()))
         self.assertEqual(update['ExpressionAttributeValues'][':done'], 'SUCCESS')
@@ -677,11 +624,13 @@ class ProtocolTests(unittest.TestCase):
 
     def test_scheduler_uses_jst_and_deterministic_job_ids(self):
         stamp = datetime(2026, 11, 22, 15, tzinfo=timezone.utc)
-        store, queue = MemoryStore(), Mock()
+        store, queue = MemoryTable(), Mock()
+        repositories = GatchaRepositories(table=store)
         store.put('TIMERS', f'GUILD#{DEST}', guild_id=DEST, channel_id=CHANNEL,
                   source_guild_id=SOURCE, slots=[{'day': 0, 'hour': 0}], version='v1')
+        store.put('TIMERS', f'GUILD#{SOURCE}', guild_id=SOURCE, active=False, version='stopped')
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'api', 'ap-northeast-1', 'https://a-i-t-c.com')), \
-             patch.object(runtime, 'aws', return_value=(store, queue, None)), \
+             patch.object(runtime, 'aws', return_value=(repositories, queue, None)), \
              patch.object(scheduler.time, 'time', return_value=stamp.timestamp() + 30), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', GATCHA_QUEUE_URL='queue'):
             for _ in range(2):
@@ -695,10 +644,10 @@ class ProtocolTests(unittest.TestCase):
     def test_only_conditional_conflicts_are_treated_as_duplicate_claims(self):
         table = Mock()
         table.update_item.side_effect = ClientError({'Error': {'Code': 'ConditionalCheckFailedException'}}, 'UpdateItem')
-        self.assertIsNone(Store(table).claim(job(), NOW))
+        self.assertIsNone(PostingHistoryRepository(table=table).claim(job(), NOW))
         table.update_item.side_effect = ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'UpdateItem')
         with self.assertRaises(ClientError):
-            Store(table).claim(job(), NOW)
+            PostingHistoryRepository(table=table).claim(job(), NOW)
 
     def test_lookup_is_sigv4_signed_and_only_404_omits_profile(self):
         session = Mock()

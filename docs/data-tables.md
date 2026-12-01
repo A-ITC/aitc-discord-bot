@@ -218,8 +218,26 @@ JSON例の時刻とIDは説明用です。Discord送信とDynamoDB更新は一�
 
 ## 主なアクセスパターンと保持
 
-`Store.get` と `Store.query` は強い整合性で読み取ります。通常のQueryもページングします。Scanやインデックスは使いません。ワーカーは作品・設定・履歴を読み書きし、定時起動Lambdaは `TIMERS` のQuery、受付LambdaはSQS送信のみを行います。
+`repositories/DynamoRepository` の共通処理が強い整合性の読み取り、Queryのページング、管理世代を比較した保存を担当します。Scanやインデックスは使いません。ワーカーは種別別Repositoryを通じて作品・設定・履歴を読み書きし、定時起動Lambdaは `TimerRepository.list_active`、受付LambdaはSQS送信のみを行います。
 
 TTLや定期削除はありません。登録元・作品の解除は無効化、タイマー停止は停止世代の保存です。ロックは解放時に削除し、履歴とクールダウンは処理後も残ります。`leaseUntil`、`until`、`nextAt` はアプリケーション上の判定時刻です。
 
 元投稿本文、添付本体、署名付きCDN URL、投稿者名・アイコンは配信時に取得し、DynamoDBへ保存しません。Interaction Token、アプリケーションID、受付時刻・期限はSQSで引き継ぎます。履歴へは上記の必要なメタデータと既知の管理操作対象だけを保存し、Tokenやジョブ本文全体は保存しません。Bot TokenはParameter StoreのSecureString、DiscordとWebのメンバー対応は `aitc-web-infra` 側で管理します。
+
+## Repositoryの分担
+
+`lambda/discord_bot/gatcha/repositories/` にデータ種別ごとのRepositoryを定義します。`aitc-web-infra/aitc_dynamodb/repositories/` と同様に共通の `DynamoRepository` を継承し、キー生成・保存形式・DynamoDB条件式を内部へ集約します。呼出側はギルドID・チャンネルID・メッセージIDなどを渡し、戻り値のデータには `PK` / `SK` を含めません。
+
+| 種別 | Repository | 主な操作 |
+| --- | --- | --- |
+| 登録元チャンネル | `SourceChannelRepository` | `find_by_id`、`list_active`、`save` |
+| 登録作品 | `WorkRepository` | `find_by_id`、`list_by_channel`、`save`、`disable` |
+| 自動投稿設定 | `TimerRepository` | `find_by_guild`、`list_active`、`save`、`stop` |
+| 投稿履歴・実行状態 | `PostingHistoryRepository` | `find_by_job`、`claim`、`update`、`list_recent_successes`、`complete_delivery` |
+| 管理操作履歴・実行状態 | `ManagementHistoryRepository` | `find_by_job`、`claim`、`update` |
+| 配信ロック | `DeliveryLockRepository` | `acquire`、`release` |
+| クールダウン | `CooldownRepository` | `try_acquire` |
+
+履歴2種は `JobHistoryRepository` を共通の親とし、生成時刻で固定したキー、リース取得、更新可能属性の検証を共有します。投稿先・登録元・実行種別の履歴区分と管理操作用区分は、それぞれの具体Repositoryが決めます。履歴の更新ではTokenやジョブID・生成時刻の書き換えを受け付けません。
+
+`runtime.aws()` は同じDynamoDBテーブルを使う `GatchaRepositories` を遅延生成・再利用します。`Service` と各handlerはこのRepository群を受け取り、DynamoDB SDKやキーを直接扱いません。条件付き更新の競合は、管理操作なら未適用、処理権取得なら取得不可、ロック取得なら再試行として返し、それ以外のDynamoDB例外は伝播させます。
