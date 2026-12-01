@@ -12,7 +12,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $stackName = if ($Stateful) { $config.StatefulStackName } else { $config.StackName }
 $templateName = if ($Stateful) { 'stateful.template.yaml' } else { 'template.yaml' }
 $deployScript = if ($Stateful) { 'deploy-stateful.ps1' } else { 'deploy.ps1' }
-$expected = @{}
+$expected = @{ Environment = $config.Environment }
 if (-not $Stateful) {
     $expected = Get-StatefulParameters $config
     $expected.DiscordApplicationId = $config.DiscordApplicationId
@@ -44,6 +44,7 @@ if ($ExecuteChangeSet) {
 
 $parameters = @()
 if ($Stateful) {
+    $parameters = @(@{ ParameterKey = 'Environment'; ParameterValue = $config.Environment })
     & uv run --no-project --python 3.13 --with-requirements (Join-Path $projectRoot 'requirements-dev.txt') cfn-lint (Join-Path $projectRoot $templateName)
     if ($LASTEXITCODE -ne 0) { throw 'Stateful CloudFormation lint failed' }
 } else {

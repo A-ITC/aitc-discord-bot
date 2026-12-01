@@ -1,4 +1,5 @@
 """Deployment contracts between the application and persistent infrastructure."""
+import ast
 from pathlib import Path
 import unittest
 
@@ -18,6 +19,21 @@ class InfrastructureTests(unittest.TestCase):
         if errors:
             raise AssertionError(errors)
 
+    def test_lambda_handlers_have_separate_source_modules(self):
+        functions = {name: resource['Properties']['Handler']
+                     for name, resource in self.application['Resources'].items()
+                     if resource['Type'] == 'AWS::Lambda::Function'}
+        modules = set()
+        for name, handler in functions.items():
+            with self.subTest(function=name):
+                module, function = handler.rsplit('.', 1)
+                self.assertNotIn(module, modules)
+                modules.add(module)
+                source = ROOT / 'lambda' / (module.replace('.', '/') + '.py')
+                tree = ast.parse(source.read_text(encoding='utf-8'))
+                entry = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == function)
+                self.assertEqual([arg.arg for arg in entry.args.args], ['event', 'context'])
+
     def test_persistent_resources_are_owned_only_by_the_stateful_stack(self):
         resources = self.stateful['Resources']
         self.assertEqual({name: value['Type'] for name, value in resources.items()}, {
@@ -32,7 +48,10 @@ class InfrastructureTests(unittest.TestCase):
                 self.assertEqual(resource['DeletionPolicy'], 'Retain')
                 self.assertEqual(resource['UpdateReplacePolicy'], 'Retain')
         table = resources['ObjectTable']['Properties']
-        self.assertEqual(table['TableName'], 'aitc-discord-bot-object-prod')
+        environment = self.stateful['Parameters']['Environment']
+        self.assertEqual(environment['AllowedValues'], ['dev', 'prod'])
+        self.assertEqual(environment['Default'], 'prod')
+        self.assertEqual(table['TableName'], {'Fn::Sub': 'aitc-discord-bot-object-${Environment}'})
         self.assertTrue(table['PointInTimeRecoverySpecification']['PointInTimeRecoveryEnabled'])
         self.assertTrue(table['SSESpecification']['SSEEnabled'])
 

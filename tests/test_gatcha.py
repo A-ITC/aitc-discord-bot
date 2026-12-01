@@ -10,10 +10,12 @@ from botocore.credentials import Credentials
 from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
+import gatcha_scheduler_handler as scheduler
+import gatcha_worker_handler as worker
 from discord_bot.config import Config
-from discord_bot.gatcha.domain import (ADMIN_ROLE_ID, InvalidCommand, Retryable, TooLarge,
-                                       UnknownDelivery, candidates, command, history_key,
+from discord_bot.gatcha.domain import (ADMIN_ROLE_ID, candidates, command, history_key,
                                        history_partition, job_metadata, source_url)
+from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from discord_bot.gatcha.service import Service
 from discord_bot.gatcha.store import Store
 from discord_bot.gatcha.transport import Discord, DiscordError, MemberLookup
@@ -253,12 +255,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(queue.send_message.call_args.kwargs['DelaySeconds'], 3)
 
     def test_signed_http_gatcha_call_reaches_queue(self):
-        from test_interactions import app, event_for
+        from test_interactions import interactions, event_for
         queue = Mock()
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'api123', 'ap-northeast-1', 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(None, queue, None)), patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
-            response = app.lambda_handler(event_for(request), Mock(aws_request_id='request'))
+            response = interactions.lambda_handler(event_for(request), Mock(aws_request_id='request'))
         self.assertEqual(response['statusCode'], 200)
         self.assertEqual(json.loads(response['body'])['type'], 5)
         self.assertEqual(queue.send_message.call_count, 1)
@@ -389,7 +391,7 @@ class DeliveryTests(unittest.TestCase):
              patch('discord_bot.gatcha.service.Service', side_effect=lambda *args: Service(*args, clock=lambda: NOW)), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', BOT_TOKEN_PARAMETER_NAME='/bot/token'):
             for _ in range(2):
-                self.assertEqual(runtime.worker_handler(event, None), {'batchItemFailures': []})
+                self.assertEqual(worker.lambda_handler(event, None), {'batchItemFailures': []})
         self.assertEqual(self.discord.reply.call_count, 1)
         self.assertEqual(self.store.get_job(job())['status'], 'SUCCESS')
 
@@ -680,10 +682,10 @@ class ProtocolTests(unittest.TestCase):
                   source_guild_id=SOURCE, slots=[{'day': 0, 'hour': 0}], version='v1')
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'api', 'ap-northeast-1', 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(store, queue, None)), \
-             patch.object(runtime.time, 'time', return_value=stamp.timestamp() + 30), \
+             patch.object(scheduler.time, 'time', return_value=stamp.timestamp() + 30), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', GATCHA_QUEUE_URL='queue'):
             for _ in range(2):
-                self.assertEqual(runtime.schedule_handler({'scheduled_time': stamp.isoformat()}, None)['queued'], 1)
+                self.assertEqual(scheduler.lambda_handler({'scheduled_time': stamp.isoformat()}, None)['queued'], 1)
         jobs = [json.loads(call.kwargs['MessageBody']) for call in queue.send_message.call_args_list]
         self.assertEqual(jobs[0]['id'], jobs[1]['id'])
         self.assertEqual(jobs[0]['deadline'], int(stamp.timestamp()) + 300)

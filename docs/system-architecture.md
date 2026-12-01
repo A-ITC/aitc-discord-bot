@@ -6,7 +6,17 @@
 
 `template.yaml`、`stateful.template.yaml` と `lambda/discord_bot/gatcha/` のリポジトリ定義を図示しています。既定のBotリージョンは `ap-northeast-1`、環境はprodです。各LambdaはPython 3.13／arm64で、共通のZIPからデプロイします。
 
-DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
+Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPのルートへ次の3ファイルを配置します。
+
+| Lambda | Handler | 役割 |
+| --- | --- | --- |
+| `InteractionsFunction` | `interactions_handler.lambda_handler` | HTTP署名検証とDiscordコマンド受付 |
+| `GatchaWorkerFunction` | `gatcha_worker_handler.lambda_handler` | SQSジョブによる配信・管理操作 |
+| `GatchaSchedulerFunction` | `gatcha_scheduler_handler.lambda_handler` | 毎正時の対象判定とSQS投入 |
+
+設定・AWSクライアント生成は `discord_bot/gatcha/runtime.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
+
+DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-${Environment}` です。stateful側の `Environment` は `dev` / `prod` を受け取り、既定値は `prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
 
 ## 実行時の経路
 

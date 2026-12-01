@@ -1,13 +1,19 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Persistent DynamoDB and SQS resources for AITC Discord Bot.
 
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, prod]
+
 Resources:
   ObjectTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      TableName: aitc-discord-bot-object-prod
+      TableName: !Sub 'aitc-discord-bot-object-${Environment}'
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: PK

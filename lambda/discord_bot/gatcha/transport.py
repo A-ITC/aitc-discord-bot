@@ -8,7 +8,8 @@ from urllib.parse import urlsplit, urlencode
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 
-from .domain import Retryable, UnknownDelivery, TooLarge, snowflake
+from .domain import snowflake
+from .errors import Retryable, UnknownDelivery, TooLarge
 
 MAX_UPLOAD = 24 * 1024 * 1024
 

@@ -4,26 +4,11 @@ import random
 import re
 
 from ..config import SNOWFLAKE
+from .errors import InvalidCommand
+from .weekday import Weekday
 
 ADMIN_ROLE_ID = "840827308251283456"
 JST = timezone(timedelta(hours=9))
-DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
-
-
-class InvalidCommand(ValueError):
-    pass
-
-
-class Retryable(Exception):
-    pass
-
-
-class UnknownDelivery(Exception):
-    """A write may have reached Discord; it must not be sent again."""
-
-
-class TooLarge(Exception):
-    pass
 
 
 def snowflake(value):
@@ -33,11 +18,10 @@ def snowflake(value):
 
 
 def schedule(day, hour):
-    if not isinstance(day, str) or day not in DAYS:
-        raise InvalidCommand("曜日は月曜〜日曜の選択肢から指定してください。")
+    weekday = Weekday(day)
     if type(hour) is not int or not 0 <= hour <= 23:
         raise InvalidCommand("時刻は00:00〜23:00の選択肢から指定してください。")
-    return [{"day": DAYS.index(day), "hour": hour}]
+    return [{"day": weekday.index, "hour": hour}]
 
 
 def option_map(values, allowed):

@@ -3,8 +3,8 @@ from datetime import datetime, timezone
 import logging
 import time
 
-from .domain import (InvalidCommand, Retryable, TooLarge, UnknownDelivery, candidates,
-                     choose, history_partition, source_url)
+from .domain import candidates, choose, history_partition, source_url
+from .errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from .render import payload
 from .transport import DiscordError
 

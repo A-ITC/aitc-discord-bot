@@ -1,7 +1,8 @@
 """DynamoDB state. Tokens and message bodies are never stored here."""
 from botocore.exceptions import ClientError
 
-from .domain import Retryable, history_key, job_metadata
+from .domain import history_key, job_metadata
+from .errors import Retryable
 
 
 def conditional(error):

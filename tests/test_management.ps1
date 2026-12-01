@@ -35,6 +35,17 @@ try {
             Assert-Throws { Read-BotConfig $path } 'StatefulStackName'
         }
         $config.Remove('StatefulStackName')
+        Write-AtomicJson $path $config
+        Assert-True ((Read-BotConfig $path).Environment -ceq 'prod')
+        $config.Environment = 'dev'
+        Write-AtomicJson $path $config
+        Assert-True ((Read-BotConfig $path).Environment -ceq 'dev')
+        foreach ($invalid in 'staging','DEV','',42) {
+            $config.Environment = $invalid
+            Write-AtomicJson $path $config
+            Assert-Throws { Read-BotConfig $path } 'Environment'
+        }
+        $config.Remove('Environment')
         $config.AllowedGuildIds = @([long]222222222222222222)
         Write-AtomicJson $path $config
         Assert-Throws { Read-BotConfig $path } 'snowflake strings'

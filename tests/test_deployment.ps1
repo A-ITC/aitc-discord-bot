@@ -19,7 +19,7 @@ $global:aitcDeployTestState = @{
         GatchaQueueArn='arn:aws:sqs:ap-northeast-1:123456789012:gatcha'
         GatchaDeadLetterQueueUrl='https://sqs.ap-northeast-1.amazonaws.com/123456789012/gatcha-dlq'
     }
-    WrongStatefulOutput=$false;Existing=$false;LintCalls=0;TestCalls=0;BuildCalls=0;FailLint=$false;NoChanges=$false
+    WrongStatefulOutput=$false;ReviewedEnvironment='prod';Existing=$false;LintCalls=0;TestCalls=0;BuildCalls=0;FailLint=$false;NoChanges=$false
     CreatedParameters=@();CreatedArguments=@()
 }
 function aws {
@@ -29,7 +29,7 @@ function aws {
     $value = switch ("$($args[0]) $($args[1])") {
         'sts get-caller-identity' { @{Account='123456789012'} }
         'cloudformation describe-change-set' {
-            $parameters = if ($args[3] -eq 'bot-prod-stateful') { @() } else { @(
+            $parameters = if ($args[3] -eq 'bot-prod-stateful') { @(@{ParameterKey='Environment';ParameterValue=$state.ReviewedEnvironment}) } else { @(
                 @{ParameterKey='DiscordApplicationId';ParameterValue=$(if ($state.WrongApplication) {'999999999999999999'} else {'111111111111111111'})},
                 @{ParameterKey='DiscordPublicKey';ParameterValue=('a'*64)},
                 @{ParameterKey='AllowedGuildIds';ParameterValue='222222222222222222'},
@@ -60,9 +60,9 @@ function aws {
         'cloudformation create-change-set' {
             $state.CreatedArguments = @($args)
             $parameterIndex = [Array]::IndexOf($args, '--parameters')
-            $state.CreatedParameters = if ($parameterIndex -ge 0) {
-                @(Get-Content -LiteralPath $args[$parameterIndex + 1].Substring(7) -Raw | ConvertFrom-Json -AsHashtable)
-            } else { @() }
+            $state.CreatedParameters = @(if ($parameterIndex -ge 0) {
+                Get-Content -LiteralPath $args[$parameterIndex + 1].Substring(7) -Raw | ConvertFrom-Json -AsHashtable
+            })
             @{}
         }
         default { throw 'Unexpected native command in execution test' }
@@ -92,6 +92,17 @@ try {
         if (@($global:aitcDeployTestState.Requests | Where-Object { $_ -like 's3api *' -or $_ -like '*--stack-name bot-prod --*' }).Count) { throw 'Stateful execution touched the application stack or artifacts' }
     }
     $global:aitcDeployTestState.StatefulStatus = 'CREATE_COMPLETE'
+    $config.Environment = 'dev'
+    [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
+    $global:aitcDeployTestState.Requests = @()
+    $caught = $false
+    try { & (Join-Path $projectRoot 'scripts/deploy-stateful.ps1') -ConfigPath $configPath -ExecuteChangeSet 'wrong-environment' } catch { $caught = $true }
+    if (-not $caught -or @($global:aitcDeployTestState.Requests | Where-Object { $_ -like 'cloudformation execute*' }).Count) { throw 'Mismatched stateful environment must stop execution' }
+    $global:aitcDeployTestState.ReviewedEnvironment = 'dev'
+    & (Join-Path $projectRoot 'scripts/deploy-stateful.ps1') -ConfigPath $configPath -ExecuteChangeSet 'reviewed-dev'
+    $global:aitcDeployTestState.ReviewedEnvironment = 'prod'
+    $config.Remove('Environment')
+    [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
     foreach ($failure in 'WrongStatefulOutput','MissingStatefulOutput','StatefulNotReady') {
         $global:aitcDeployTestState.Requests = @()
         if ($failure -eq 'WrongStatefulOutput') { $global:aitcDeployTestState.WrongStatefulOutput = $true }
@@ -126,16 +137,24 @@ try {
     [IO.File]::WriteAllText((Join-Path $fixtureScripts 'build.ps1'), '$global:aitcDeployTestState.BuildCalls++; Write-Output $global:aitcDeployTestState.Artifact')
     $global:aitcDeployTestState.Artifact = Join-Path $temporaryDirectory 'lambda-test.zip'
     [IO.File]::WriteAllText($global:aitcDeployTestState.Artifact, 'mock ZIP')
-    foreach ($existing in $false,$true) {
+    foreach ($environment in 'prod','dev') {
+      $config.Environment = $environment
+      [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
+      foreach ($existing in $false,$true) {
         $global:aitcDeployTestState.Existing = $existing
         $global:aitcDeployTestState.Requests = @()
         & (Join-Path $fixtureScripts 'deploy-stateful.ps1') -ConfigPath $configPath
         $arguments = $global:aitcDeployTestState.CreatedArguments
         $expectedType = if ($existing) { 'UPDATE' } else { 'CREATE' }
         if ($arguments[[Array]::IndexOf($arguments, '--change-set-type') + 1] -ne $expectedType -or $arguments[3] -ne 'bot-prod-stateful') { throw "Stateful change set has wrong type or stack (expected $expectedType): $($arguments -join ' ')" }
-        if ('--parameters' -in $arguments -or '--capabilities' -in $arguments -or @($global:aitcDeployTestState.Requests | Where-Object { $_ -like 's3api *' -or $_ -like 'cloudformation execute*' }).Count) { throw 'Stateful preparation must only prepare infrastructure' }
+        $prepared = $global:aitcDeployTestState.CreatedParameters
+        if ($prepared.Count -ne 1 -or $prepared[0].ParameterKey -cne 'Environment' -or $prepared[0].ParameterValue -cne $environment) { throw 'Stateful preparation must pass the configured environment' }
+        if ('--capabilities' -in $arguments -or @($global:aitcDeployTestState.Requests | Where-Object { $_ -like 's3api *' -or $_ -like 'cloudformation execute*' }).Count) { throw 'Stateful preparation must only prepare infrastructure' }
         if ($global:aitcDeployTestState.BuildCalls -or $global:aitcDeployTestState.TestCalls) { throw 'Stateful preparation must not build Lambda or run the application pipeline' }
+      }
     }
+    $config.Remove('Environment')
+    [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
     foreach ($existing in $false,$true) {
         $global:aitcDeployTestState.Existing = $existing
         $global:aitcDeployTestState.Requests = @()

@@ -1,15 +1,13 @@
-"""Lazy AWS wiring: /ping still imports no SDK and performs no I/O."""
-import hashlib
+"""Shared settings and lazy AWS wiring for gatcha intake and background Lambdas."""
 import json
-import logging
 import os
 import re
 import time
 from urllib.parse import urlsplit
 
-from .domain import InvalidCommand, JST, command, scheduled_timestamp, snowflake
+from .domain import command, snowflake
+from .errors import InvalidCommand
 
-LOGGER = logging.getLogger("discord_bot.gatcha")
 _aws_clients = None
 
 
@@ -55,55 +53,3 @@ def accept(interaction, config):
     # Give Discord time to persist the initial deferred response before PATCHing it.
     queue.send_message(QueueUrl=os.environ["GATCHA_QUEUE_URL"], MessageBody=json.dumps(job), DelaySeconds=3)
     return {"type": 5, "data": {"flags": 0 if job["action"] == "draw" else 64}}
-
-
-def worker_handler(event, context):
-    from .service import Service
-    from .transport import Discord, MemberLookup
-    source, api_id, region, profile = settings()
-    store, _, session = aws()
-    from botocore.config import Config
-    token = session.client("ssm", config=Config(connect_timeout=1, read_timeout=2, retries={"total_max_attempts": 2})).get_parameter(
-        Name=os.environ["BOT_TOKEN_PARAMETER_NAME"], WithDecryption=True)["Parameter"]
-    if token.get("Type") != "SecureString" or not token.get("Value"):
-        raise ValueError("Bot token must be SecureString")
-    service = Service(store, Discord(token["Value"]), MemberLookup(session, api_id, region), source,
-                      set(os.environ["ALLOWED_GUILD_IDS"].split(",")), profile)
-    failures = []
-    for record in event["Records"]:
-        try:
-            if record.get("eventSource") != "aws:sqs":
-                raise ValueError("Expected SQS event")
-            job = json.loads(record["body"])
-            service.process(job)
-            state = store.get_job(job) or {}
-            LOGGER.info("gatcha job=%s result=%s", job["id"], state.get("status", "UNKNOWN"))
-        except Exception as error:
-            # No bodies, tokens, HTTP paths or exception values in logs.
-            LOGGER.error("gatcha record=%s exception_type=%s", record["messageId"], type(error).__name__)
-            failures.append({"itemIdentifier": record["messageId"]})
-    return {"batchItemFailures": failures}
-
-
-def schedule_handler(event, context):
-    settings()
-    store, queue, _ = aws()
-    stamp = scheduled_timestamp(event.get("scheduled_time"))
-    scheduled_at = int(stamp.timestamp())
-    now = int(time.time())
-    if now < scheduled_at or now > scheduled_at + 300:
-        return {"queued": 0, "result": "outside_window"}
-    local = stamp.astimezone(JST)
-    queued = 0
-    allowed = set(os.environ["ALLOWED_GUILD_IDS"].split(","))
-    for timer in store.query("TIMERS"):
-        if (not timer.get("active", True) or timer["guild_id"] not in allowed
-                or {"day": local.weekday(), "hour": local.hour} not in timer["slots"]):
-            continue
-        job_id = hashlib.sha256(f"{timer['guild_id']}#{scheduled_at}".encode()).hexdigest()[:24]
-        job = {"id": job_id, "action": "auto", "guild_id": timer["guild_id"], "channel_id": timer["channel_id"],
-               "source_guild_id": timer["source_guild_id"], "timestamp": scheduled_at * 1000,
-               "created_at": scheduled_at, "deadline": scheduled_at + 300, "timer_version": timer["version"]}
-        queue.send_message(QueueUrl=os.environ["GATCHA_QUEUE_URL"], MessageBody=json.dumps(job))
-        queued += 1
-    return {"queued": queued}

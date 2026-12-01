@@ -2,7 +2,7 @@
 
 ## テーブルと共通ルール
 
-CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc-discord-bot-object-prod` です。`stateful.template.yaml` でこの固定名を指定し、通常キュー・DLQと同じ独立スタックで管理します。アプリの `template.yaml` はstatefulスタック出力 `GatchaTableName` / `GatchaTableArn` をパラメーターで受け取り、Lambda環境変数 `GATCHA_TABLE_NAME` とIAM権限に使用します。アプリ側の同名出力 `GatchaTableName` もこの値を返します。
+CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc-discord-bot-object-${Environment}` です。`stateful.template.yaml` の `Environment` パラメーターは `dev` / `prod` を受け取り、既定値は `prod` です。通常キュー・DLQと同じ独立スタックで管理します。アプリの `template.yaml` はstatefulスタック出力 `GatchaTableName` / `GatchaTableArn` をパラメーターで受け取り、Lambda環境変数 `GATCHA_TABLE_NAME` とIAM権限に使用します。アプリ側の同名出力 `GatchaTableName` もこの値を返します。
 
 | 項目 | 定義 |
 | --- | --- |

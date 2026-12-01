@@ -1,6 +1,6 @@
 # AITC Discord Bot
 
-指定したDiscordサーバーの `/ping` と `/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。`/ping` は本人だけへの `Pong!`、`/gatcha draw` は選択した登録元の作品の公開投稿です。登録元の選択肢は現在AITCのみです。prod一環境をCloudFormationとPowerShellで管理します。
+指定したDiscordサーバーの `/ping` と `/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。`/ping` は本人だけへの `Pong!`、`/gatcha draw` は選択した登録元の作品の公開投稿です。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
 [設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名を検証して配信ジョブをSQSへ投入します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
 
@@ -13,6 +13,8 @@
 ![AITC Discord Bot システム構成図](docs/system-architecture.svg)
 
 [AWSリソースの関係と管理範囲](docs/system-architecture.md) ／ [PNG版](docs/system-architecture.png)
+
+Lambdaのhandlerは `interactions_handler.py`（HTTP受付）、`gatcha_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルと共通の `discord_bot/` パッケージを同じZIPへ梱包します。
 
 ## ローカル検証
 
@@ -36,6 +38,8 @@ uv run --no-project --python 3.13 python .\tests\check_artifact.py <ZIPのパス
 `ArtifactBucket` は同一リージョンの既存 S3 バケットを指定します。`AllowedGuildIds` はコマンドの登録先と Lambda の許可先で共用します。旧 Bot の導入先のうち Bot の所属一覧から取得できないギルドがある場合は、追加設定 `LegacyGuildIds` に全 ID を列挙します。
 
 `StackName` はAPI・Lambda・Schedulerを管理するアプリスタック、`StatefulStackName` はDynamoDB・SQSを管理する独立スタックです。`StatefulStackName` を省略すると `<StackName>-stateful` を使います。両スタックは同じAWSアカウント・リージョンで、別の名前を指定します。
+
+`Environment` は `dev` または `prod` を指定します。省略時は `prod` です。statefulデプロイ時に同名のCloudFormationパラメーターへ渡し、テーブル名を `aitc-discord-bot-object-dev` / `aitc-discord-bot-object-prod` に切り替えます。dev環境を用意する場合は別の設定ファイルを作り、`Environment: dev` と専用の `StackName` / `StatefulStackName` を指定します。
 
 AWS CLI の対象プロファイルでログインし、Token を扱う前に CLI 履歴を無効にします。
 

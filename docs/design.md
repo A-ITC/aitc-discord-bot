@@ -152,7 +152,7 @@ PING はギルド情報を前提とせず、署名と時刻の検証後に処理
 | Timeout       | `3` 秒                                         |
 | 実行方式      | オンデマンド。Provisioned Concurrency なし     |
 | VPC 接続      | なし                                           |
-| ハンドラー    | `app.lambda_handler`                           |
+| ハンドラー    | `interactions_handler.lambda_handler`          |
 | 主な外部依存  | cryptography。互換性を確認したバージョンと依存を固定 |
 
 Web フレームワークや discord.py を導入せず、API Gateway イベントを直接処理する。公開鍵と許可リストは初期化時に検証・解析し、リクエスト間で再利用する。署名検証には `cryptography==50.0.2` の `Ed25519PublicKey.verify` を使う。[cryptography の Ed25519 仕様](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/) 利用者ごとの状態や Interaction Token は保持しない。
@@ -222,7 +222,9 @@ aitc-discord-bot/
   requirements.txt
   config/prod.example.json
   lambda/
-    app.py
+    interactions_handler.py
+    gatcha_worker_handler.py
+    gatcha_scheduler_handler.py
     discord_bot/
       config.py
       verification.py
@@ -241,7 +243,7 @@ aitc-discord-bot/
   image/
 ```
 
-`app.py` はイベント変換とエラー境界、`verification.py` は署名・時刻検証、`interactions.py` は許可先の照合と振り分けを担当する。`commands/ping.py` は応答データを返し、AWS や Discord API の呼び出しを持たない。コマンド追加時はこの振り分けと登録定義を拡張する。
+`interactions_handler.py` はHTTPイベント変換とエラー境界、`verification.py` は署名・時刻検証、`discord_bot/interactions.py` は許可先の照合と振り分けを担当する。`gatcha_worker_handler.py` はSQSジョブの実行、`gatcha_scheduler_handler.py` は毎正時のジョブ投入を担当し、それぞれ `lambda_handler` を入口にする。`discord_bot/gatcha/runtime.py` は共通設定・遅延AWSクライアント生成・コマンド受付を提供する。`commands/ping.py` は応答データを返し、AWS や Discord API の呼び出しを持たない。コマンド追加時はこの振り分けと登録定義を拡張する。
 
 `build.ps1` は uv を使って Linux arm64・Python 3.13 向けのバイナリ依存を取得し、ソースと依存を ZIP 化する。Windows のパッケージを混在させない。cryptography のようなネイティブ依存は Lambda の OS・アーキテクチャに適合させる必要がある。[AWS の Python ZIP 配布仕様](https://docs.aws.amazon.com/lambda/latest/dg/python-package.html)
 

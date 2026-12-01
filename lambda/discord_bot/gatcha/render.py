@@ -2,7 +2,7 @@
 import re
 from urllib.parse import quote
 
-from .domain import TooLarge
+from .errors import TooLarge
 
 
 def payload(message, files, profile_base, member_id):

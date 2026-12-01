@@ -19,6 +19,8 @@ function Read-BotConfig {
     $config.AllowedGuildIds = @($config.AllowedGuildIds | Sort-Object -Unique)
     if ($config.AwsRegion -notmatch '^[a-z]{2}(-[a-z]+)+-[0-9]+$') { throw 'Invalid AwsRegion' }
     if ($config.StackName -notmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$') { throw 'Invalid StackName' }
+    if (-not $config.ContainsKey('Environment')) { $config.Environment = 'prod' }
+    if ($config.Environment -isnot [string] -or $config.Environment -cnotin 'dev','prod') { throw 'Environment must be dev or prod' }
     if (-not $config.ContainsKey('StatefulStackName')) { $config.StatefulStackName = "$($config.StackName)-stateful" }
     if ($config.StatefulStackName -isnot [string] -or $config.StatefulStackName -cnotmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$' -or $config.StatefulStackName -ceq $config.StackName) { throw 'StatefulStackName must be a valid stack name different from StackName' }
     if ($config.BotTokenParameterName -notmatch '^/[A-Za-z0-9_./-]+$') { throw 'Invalid BotTokenParameterName' }
