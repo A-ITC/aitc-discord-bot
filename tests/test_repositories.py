@@ -15,7 +15,7 @@ from fake_dynamodb import MemoryTable
 
 
 def job(action='draw', **values):
-    return {'id': 'job', 'action': action, 'timestamp': 1000000,
+    return {'id': 'job', 'action': {'command': 'gatcha', 'sub_command': action.replace('_', ' ')}, 'timestamp': 1000000,
             'guild_id': 'destination', 'channel_id': 'destination-channel',
             'source_guild_id': 'source', 'args': {}, 'token': 'never-store-this-token', **values}
 
@@ -73,23 +73,23 @@ class RepositoryTests(unittest.TestCase):
 
     def test_posting_and_management_histories_have_independent_execution_states(self):
         posting, management = job(), job('register', args={'message_id': 'message', 'token': 'untrusted'})
-        self.assertIs(self.repositories.history_for(posting), self.repositories.posting_history)
-        self.assertIs(self.repositories.history_for(management), self.repositories.management_history)
-        self.repositories.posting_history.claim(posting, 100)
-        self.repositories.management_history.claim(management, 100)
-        self.repositories.management_history.update(management, status=HistoryStatus.SUCCESS)
-        self.assertEqual(self.repositories.posting_history.find_by_job(posting)['status'], HistoryStatus.RUNNING)
-        saved = self.repositories.management_history.find_by_job(management)
+        self.assertIs(self.repositories.history_for(posting), self.repositories.gatcha_history)
+        self.assertIs(self.repositories.history_for(management), self.repositories.slash_commands_history)
+        self.repositories.gatcha_history.claim(posting, 100)
+        self.repositories.slash_commands_history.claim(management, 100)
+        self.repositories.slash_commands_history.update(management, status=HistoryStatus.SUCCESS)
+        self.assertEqual(self.repositories.gatcha_history.find_by_job(posting)['status'], HistoryStatus.RUNNING)
+        saved = self.repositories.slash_commands_history.find_by_job(management)
         self.assertEqual(saved['target_message_id'], 'message')
         self.assertEqual(saved['status'], HistoryStatus.SUCCESS)
         self.assertNotIn('token', str(self.table.items))
         with self.assertRaises(ValueError):
-            self.repositories.posting_history.claim(management, 100)
+            self.repositories.gatcha_history.claim(management, 100)
         with self.assertRaises(ValueError):
-            self.repositories.management_history.claim(posting, 100)
+            self.repositories.slash_commands_history.claim(job('auto'), 100)
 
     def test_history_leases_retry_and_atomic_success_use_the_same_record(self):
-        history, request = self.repositories.posting_history, job()
+        history, request = self.repositories.gatcha_history, job()
         self.assertEqual(history.claim(request, 100)['status'], HistoryStatus.RUNNING)
         self.assertIsNone(history.claim(request, 180))
         self.assertEqual(history.claim(request, 181)['leaseUntil'], 261)
@@ -117,7 +117,7 @@ class RepositoryTests(unittest.TestCase):
                     self.assertEqual(self.table.get_job(request)['status'], status.value)
                     self.assertIs(type(self.table.get_job(request)['status']), str)
         request = job()
-        history = self.repositories.posting_history
+        history = self.repositories.gatcha_history
         history.update(request, status=HistoryStatus.SUCCESS, message_id='message')
         self.assertIs(history.list_recent_successes('destination', 'source', 'MANUAL')[0]['status'],
                       HistoryStatus.SUCCESS)
@@ -139,12 +139,33 @@ class RepositoryTests(unittest.TestCase):
                 history.find_by_job(request)
 
     def test_history_updates_reject_tokens_and_changes_to_job_identity(self):
-        for history, request in ((self.repositories.posting_history, job()),
-                                 (self.repositories.management_history, job('register'))):
+        for history, request in ((self.repositories.gatcha_history, job()),
+                                 (self.repositories.slash_commands_history, job('register'))):
             for name, value in (('token', 'private'), ('timestamp', 123), ('job_id', 'other')):
                 with self.subTest(repository=type(history).__name__, attribute=name), self.assertRaises(ValueError):
                     history.update(request, **{name: value})
         self.assertEqual(self.table.items, {})
+
+    def test_slash_command_receipt_and_late_updates_do_not_regress_completed_or_delivered_commands(self):
+        history = self.repositories.slash_commands_history
+        request = job('register')
+        history.receive(request)
+        self.assertIs(history.find_by_job(request)['status'], HistoryStatus.QUEUED)
+        history.claim(request, 100)
+        history.update_pending(request, status=HistoryStatus.DELIVERED)
+        history.update_pending(request, status=HistoryStatus.RETRY)
+        self.assertIs(history.find_by_job(request)['status'], HistoryStatus.DELIVERED)
+        history.update_pending(request, status=HistoryStatus.SUCCESS)
+        history.receive(request)
+        history.update_pending(request, status=HistoryStatus.RETRY)
+        self.assertIs(history.find_by_job(request)['status'], HistoryStatus.SUCCESS)
+        self.assertEqual(len(self.table.items), 1)
+
+    def test_history_actions_must_have_the_command_and_subcommand_string_fields(self):
+        for action in ('draw', {}, {'command': 'gatcha'}, {'command': 'gatcha', 'sub_command': None},
+                       {'command': 'gatcha', 'sub_command': 'draw', 'token': 'private'}):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                self.repositories.slash_commands_history.update({**job(), 'action': action}, status=HistoryStatus.SUCCESS)
 
     def test_locks_are_scoped_and_only_the_owner_can_release_them(self):
         locks = self.repositories.delivery_locks
@@ -175,8 +196,10 @@ class RepositoryTests(unittest.TestCase):
             ('sources', 'save', ('source', 'channel'), {'active': True, 'revision': '100'}, 'put_item'),
             ('works', 'disable', ('source', 'channel', 'message'), {}, 'update_item'),
             ('timers', 'stop', ('destination',), {'revision': '100'}, 'put_item'),
-            ('posting_history', 'claim', (job(), 100), {}, 'update_item'),
-            ('management_history', 'claim', (job('register'), 100), {}, 'update_item'),
+            ('gatcha_history', 'claim', (job(), 100), {}, 'update_item'),
+            ('slash_commands_history', 'claim', (job('register'), 100), {}, 'update_item'),
+            ('slash_commands_history', 'receive', (job('register'),), {}, 'put_item'),
+            ('slash_commands_history', 'update_pending', (job('register'),), {'status': HistoryStatus.SUCCESS}, 'update_item'),
             ('delivery_locks', 'acquire', ('destination', 'source', 'MANUAL', 'job', 100), {}, 'put_item'),
             ('delivery_locks', 'release', ('destination', 'source', 'MANUAL', 'job'), {}, 'delete_item'),
             ('cooldowns', 'try_acquire', ('destination', 'job', 100), {}, 'update_item'),

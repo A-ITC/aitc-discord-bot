@@ -1,4 +1,4 @@
-"""Common execution state operations for separate delivery and management histories."""
+"""Common execution state operations for posting and command histories."""
 from botocore.exceptions import ClientError
 
 from ..valueobjects.history_status import HistoryStatus
@@ -23,9 +23,16 @@ class JobHistoryRepository(DynamoRepository):
 
     def _metadata(self, job):
         # Allowlist only durable fields, never the interaction token or whole job body.
-        return {"job_id": job["id"], "action": job["action"], "timestamp": int(job["timestamp"]),
-                "guild_id": job["guild_id"], "channel_id": job["channel_id"],
-                "source_guild_id": job["source_guild_id"]}
+        action = job["action"]
+        if (not isinstance(action, dict) or set(action) != {"command", "sub_command"}
+                or not isinstance(action["command"], str) or not action["command"]
+                or not isinstance(action["sub_command"], str)):
+            raise ValueError("Expected a command/sub_command action map")
+        metadata = {"job_id": job["id"], "action": action, "timestamp": int(job["timestamp"]),
+                    "guild_id": job["guild_id"], "channel_id": job["channel_id"]}
+        if "source_guild_id" in job:
+            metadata["source_guild_id"] = job["source_guild_id"]
+        return metadata
 
     def find_by_job(self, job):
         key = self._key(job)
@@ -52,9 +59,10 @@ class JobHistoryRepository(DynamoRepository):
             update = self._update_request(job, status=HistoryStatus.RUNNING, leaseUntil=now + 80)
             update["ExpressionAttributeNames"]["#s"] = "status"
             update["ExpressionAttributeValues"].update({":running": HistoryStatus.RUNNING.value,
-                                                       ":retry": HistoryStatus.RETRY.value, ":now": now})
+                                                       ":retry": HistoryStatus.RETRY.value,
+                                                       ":queued": HistoryStatus.QUEUED.value, ":now": now})
             response = self._table.update_item(**update,
-                ConditionExpression="attribute_not_exists(PK) OR #s = :retry OR (#s = :running AND leaseUntil < :now)",
+                ConditionExpression="attribute_not_exists(PK) OR #s = :queued OR #s = :retry OR (#s = :running AND leaseUntil < :now)",
                 ReturnValues="ALL_NEW")
             return self._data(response["Attributes"])
         except ClientError as error:

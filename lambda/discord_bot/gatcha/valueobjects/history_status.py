@@ -3,6 +3,7 @@ from enum import Enum
 
 
 class HistoryStatus(Enum):
+    QUEUED = "QUEUED"
     RUNNING = "RUNNING"
     RETRY = "RETRY"
     SENDING = "SENDING"

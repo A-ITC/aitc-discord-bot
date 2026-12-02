@@ -1,6 +1,6 @@
 # aitc-discord-bot サーバーレス実行基盤設計
 
-本書は `/ping` 初期版の設計です。issue #3で追加するgatchaコマンド・DynamoDB・SQS・配信ワーカー・Scheduler・実行時Token取得については [gatcha設計と運用](gatcha.md) を参照してください。以下の「DB・キューなし」「実行系のToken取得なし」は初期 `/ping` の範囲を示します。
+本書は `/ping` 初期版の設計です。現在は `/ping` を含む全コマンドの履歴をDynamoDBの `SLASH_COMMANDS_HISTORY` に記録します。gatchaコマンド・DynamoDB・SQS・配信ワーカー・Scheduler・実行時Token取得については [gatcha設計と運用](gatcha.md) を参照してください。以下の「DB・キューなし」「実行系のToken取得なし」は初期 `/ping` の範囲を示します。
 
 Slash Command を API Gateway HTTP API と AWS Lambda で処理する。
 初期版は指定サーバーの `/ping` のみを提供する。

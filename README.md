@@ -16,7 +16,7 @@
 
 Lambdaのhandlerは `interactions_handler.py`（HTTP受付）、`gatcha_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルと共通の `discord_bot/` パッケージを同じZIPへ梱包します。
 
-DynamoDBへの読み書きは `discord_bot/gatcha/repositories/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・管理操作履歴・配信ロック・クールダウンの7つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
+DynamoDBへの読み書きは `discord_bot/gatcha/repositories/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロック・クールダウンの7つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
 
 ## ローカル検証
 

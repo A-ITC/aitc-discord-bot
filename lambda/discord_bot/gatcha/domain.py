@@ -4,6 +4,7 @@ import random
 import re
 
 from ..config import SNOWFLAKE
+from ..commands.history import command_action
 from .errors import InvalidCommand
 from .valueobjects.weekday import Weekday
 
@@ -98,7 +99,7 @@ def command(interaction, source_guild, allowed_guilds, now):
         raise InvalidCommand("Interaction Tokenが不正です。")
     interaction_id = snowflake(interaction.get("id"))
     return {
-        "id": interaction_id, "action": action, "source_guild_id": source_guild,
+        "id": interaction_id, "action": command_action(data), "source_guild_id": source_guild,
         "guild_id": snowflake(interaction["guild_id"]),
         "channel_id": snowflake(interaction.get("channel_id")),
         "token": token, "application_id": snowflake(interaction["application_id"]),

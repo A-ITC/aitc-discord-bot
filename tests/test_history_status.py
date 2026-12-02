@@ -8,7 +8,7 @@ from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 
 class HistoryStatusTests(unittest.TestCase):
     def test_supported_values_round_trip_and_keep_existing_log_text(self):
-        for value in ('RUNNING', 'RETRY', 'SENDING', 'DELIVERED', 'SUCCESS',
+        for value in ('QUEUED', 'RUNNING', 'RETRY', 'SENDING', 'DELIVERED', 'SUCCESS',
                       'FAILED', 'UNKNOWN', 'EXPIRED', 'SKIPPED'):
             with self.subTest(value=value):
                 status = HistoryStatus(value)

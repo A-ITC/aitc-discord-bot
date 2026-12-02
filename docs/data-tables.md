@@ -14,7 +14,7 @@ CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc
 | TTL | 未設定。履歴は全状態を期限なしで保持 |
 | スタック削除・テーブル置換 | `DeletionPolicy`、`UpdateReplacePolicy` ともに `Retain` |
 
-複数種類のアイテムを1つのテーブルに格納し、キーの接頭辞で識別します。登録元と作品は登録元ギルドごと、投稿履歴は投稿先ギルド・登録元ギルド・手動／自動ごとに分けます。投稿履歴は `HISTORY`、管理操作履歴は `MANAGEMENT_HISTORY` という別のキー種別で保存します。登録元の選択リストは現在 `AITC`（値 `aitc`）のみで、その実IDは `GatchaSourceGuildId` から解決します。
+複数種類のアイテムを1つのテーブルに格納し、キーの接頭辞で識別します。登録元と作品は登録元ギルドごと、投稿履歴は投稿先ギルド・登録元ギルド・手動／自動ごとに分けます。作品の投稿履歴は `GATCHA_HISTORY`、全コマンドの受付・実行履歴は `SLASH_COMMANDS_HISTORY` に保存します。登録元の選択リストは現在 `AITC`（値 `aitc`）のみで、その実IDは `GatchaSourceGuildId` から解決します。
 
 DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX時刻のミリ秒、`leaseUntil`、`until`、`nextAt` は秒です。以下のJSON例はDynamoDBの型付き形式ではなく、通常のJSONで表します。
 
@@ -27,8 +27,8 @@ DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX�
 | 登録元チャンネル | `SOURCES\|<source-guild-id>` | `<channel-id>` | 登録元ギルド・チャンネル |
 | 登録作品 | `WORKS\|<source-guild-id>` | `<channel-id>\|<message-id>` | 作品1件。手動・自動共用 |
 | 自動投稿設定 | `TIMERS` | `GUILD#<destination-guild-id>` | 投稿先ギルドごとに1設定 |
-| 投稿履歴・実行状態 | `HISTORY\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 投稿先・登録元・手動／自動 |
-| 管理操作履歴・実行状態 | `MANAGEMENT_HISTORY\|<execution-guild-id>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 管理操作を実行したギルド |
+| 投稿履歴・実行状態 | `GATCHA_HISTORY\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 投稿先・登録元・手動／自動 |
+| コマンド履歴・実行状態 | `SLASH_COMMANDS_HISTORY\|<execution-guild-id>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | コマンドを実行したギルド |
 | 配信ロック | `LOCK\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `STATE` | 投稿履歴と同じ単位 |
 | クールダウン | `COOLDOWN#<destination-guild-id>` | `MANUAL` | 投稿先ギルド |
 
@@ -101,11 +101,11 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 ## 投稿履歴
 
-手動抽選と自動投稿の実行状態・投稿情報を `HISTORY|<destination-guild-id>|<source-guild-id>|<mode>` に保存します。処理権取得時や期限切れ判定時から記録し、成功のほか、処理中・再試行待ち・失敗・期限切れ・スキップ・送信結果不明も保持します。
+手動抽選と自動投稿の実行状態・投稿情報を `GATCHA_HISTORY|<destination-guild-id>|<source-guild-id>|<mode>` に保存します。処理権取得時や期限切れ判定時から記録し、成功のほか、処理中・再試行待ち・失敗・期限切れ・スキップ・送信結果不明も保持します。
 
 | 属性 | 内容 |
 | --- | --- |
-| `job_id` / `action` | ジョブIDと `draw` または `auto` |
+| `job_id` / `action` | ジョブIDとコマンドmap。`{"command":"gatcha","sub_command":"draw"}` または `auto` |
 | `timestamp` | キーと共通の固定生成時刻（epochミリ秒） |
 | `guild_id` / `channel_id` | 投稿先ギルド・チャンネル |
 | `source_guild_id` | 登録元ギルド |
@@ -120,25 +120,28 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 属性更新は `SET` で行うため、再抽選で選び直した作品の情報などは更新され、明示的に置き換えていない属性は残ります。成功として数えるかどうかは `status` で判定します。
 
-## 管理操作履歴
+## 全コマンドの履歴
 
-チャンネル登録・解除、作品登録・解除、自動投稿設定・停止の実行状態を `MANAGEMENT_HISTORY|<execution-guild-id>` に保存します。投稿履歴とはPKの接頭辞から分離し、管理操作の成功を抽選の重複回避へ含めません。
+`ping`、`gatcha draw`、チャンネル登録・解除、作品登録・解除、自動投稿設定・停止を `SLASH_COMMANDS_HISTORY|<execution-guild-id>` に保存します。既存のメッセージコンテキストメニューによる作品登録・解除も含めます。署名・アプリ・ギルド・コマンド識別情報を検証した後、受付を `QUEUED` として条件付きPutします。入力・ロールの検証で拒否した操作や未対応コマンドも `FAILED` を記録します。Discordの疎通確認用PING（Interaction type 1）は対象外です。
+
+手動抽選ではコマンド履歴と投稿履歴の両方に同じジョブID・生成時刻を持ちます。投稿処理の状態は `GATCHA_HISTORY` を正として、処理終了時にコマンド履歴へ状態・結果を反映します。この反映だけが失敗した場合、再受信で投稿を繰り返さず反映を再実行します。自動投稿はコマンド受付を伴わないため `GATCHA_HISTORY` のみに記録します。抽選の重複回避にはコマンド履歴を使用しません。
 
 | 属性 | 内容 |
 | --- | --- |
-| `job_id` / `action` | Interaction IDと管理操作名 |
+| `job_id` | Interaction ID |
+| `action` | `command` と `sub_command` を文字列で持つmap。例：`{"command":"gatcha","sub_command":"channel add"}` |
 | `timestamp` | 固定生成時刻（epochミリ秒）。SKは16桁ゼロ埋めした時刻とジョブIDを `\|` で連結 |
-| `guild_id` / `channel_id` | 管理操作の実行場所 |
-| `source_guild_id` | 登録元ギルド |
+| `guild_id` / `channel_id` | コマンドの実行場所 |
+| `source_guild_id` | gatchaの実行時に設定する登録元ギルド。pingや受付直後にはない |
 | `status` / `leaseUntil` / `result` | 操作の実行状態・リース・結果。必要な属性のみ |
 | `target_guild_id` / `target_channel_id` / `target_message_id` / `target_slots` | 操作の対象・投稿枠。該当する属性のみ |
 
 ```json
 {
-  "PK": "MANAGEMENT_HISTORY|222222222222222222",
+  "PK": "SLASH_COMMANDS_HISTORY|222222222222222222",
   "SK": "0001767225600000|777777777777777777",
   "job_id": "777777777777777777",
-  "action": "channel_add",
+  "action": {"command": "gatcha", "sub_command": "channel add"},
   "timestamp": 1767225600000,
   "guild_id": "222222222222222222",
   "channel_id": "333333333333333333",
@@ -148,7 +151,9 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 }
 ```
 
-同じ管理ジョブの再受信ではこのアイテムを参照し、成功済みの操作を再実行しません。管理対象の `revision` による古い操作の拒否も併用します。
+`ping` のactionは `{"command":"ping","sub_command":""}` です。サブコマンドがない場合も空文字列で保存します。SQSへ引き継ぐジョブのactionも同じmap形式です。コマンドパスだけを記録し、任意のオプション値やInteraction Tokenはコピーしません。
+
+同じInteractionの再受付でキー・状態を初期化しません。完了済みや送信済みの状態を、遅れて届いた更新で処理中へ戻すことも防ぎます。同じ管理ジョブの再受信では成功済みの操作を再実行せず、管理対象の `revision` による古い操作の拒否も併用します。受付時の一時障害は `RETRY` とし、SQS送信の結果が不明な場合もワーカーの実行を妨げません。
 
 ## 履歴共通の生成時刻と実行状態
 
@@ -164,7 +169,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 投稿先ギルド・登録元ギルド・手動／自動が一致し、`status=SUCCESS` の履歴をSK降順で10件取得します。処理中や失敗などを飛ばして成功10件に達するか履歴が尽きるまでページングします。DynamoDBの `Limit` はフィルター前の評価件数なので、空の結果ページでも `LastEvaluatedKey` があれば継続します。
 
-有効チャンネルの有効作品が10件以下なら全作品から抽選し、11件以上なら成功履歴の直近10件の作品を除外します。管理操作履歴は別PKで、投稿の候補除外に使いません。
+有効チャンネルの有効作品が10件以下なら全作品から抽選し、11件以上なら成功履歴の直近10件の作品を除外します。コマンド履歴は別PKで、投稿の候補除外に使いません。
 
 ### 状態と再試行
 
@@ -172,26 +177,27 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 | `status` | 意味・再受信時の扱い |
 | --- | --- |
+| `QUEUED` | コマンド受付済み。ワーカーはリース待ちなしで処理権を取得可能 |
 | `RUNNING` | 処理権取得済み。リース中は待ち、期限後は再取得可能 |
 | `RETRY` | 一時障害などで再試行待ち。再取得して再開 |
 | `SENDING` | 送信し得る境界を保存済み。リース中は待ち、期限後は `UNKNOWN` |
 | `DELIVERED` | 送信成功応答と投稿IDを保存済み。再送せず成功確定のみ再開 |
-| `SUCCESS` | 管理操作または投稿の成功確定済み。再実行しない |
+| `SUCCESS` | コマンドまたは投稿の成功確定済み。再実行しない |
 | `FAILED` | 候補なし、権限・引数不備、古い管理操作など。再実行しない |
 | `UNKNOWN` | 送信結果不明。未投稿の可能性を許容し、自動再送しない |
 | `EXPIRED` | 期限超過。配信しない |
 | `SKIPPED` | 投稿先が許可対象外、または設定変更・停止。配信しない |
 
-管理操作は通常 `RUNNING → SUCCESS` です。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
+管理操作は通常 `QUEUED → RUNNING → SUCCESS`、pingは受付Lambda内で `QUEUED → SUCCESS` になります。`status` はアプリケーション内では `valueobjects/HistoryStatus`、DynamoDB上ではその文字列値として扱います。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
 
 `SENDING` の保存時には元投稿情報を持ち、`DELIVERED` への更新で配信メッセージIDと実投稿時刻を追加します。最後に同じアイテムの `status` を条件付きUpdateで `SUCCESS` にします。状態と投稿情報が1アイテムになったため、別の履歴Putや複数アイテムのトランザクションは不要です。
 
 ```json
 {
-  "PK": "HISTORY|222222222222222223|222222222222222222|MANUAL",
+  "PK": "GATCHA_HISTORY|222222222222222223|222222222222222222|MANUAL",
   "SK": "0001767225600000|777777777777777777",
   "job_id": "777777777777777777",
-  "action": "draw",
+  "action": {"command": "gatcha", "sub_command": "draw"},
   "timestamp": 1767225600000,
   "guild_id": "222222222222222223",
   "channel_id": "333333333333333334",
@@ -218,7 +224,7 @@ JSON例の時刻とIDは説明用です。Discord送信とDynamoDB更新は一�
 
 ## 主なアクセスパターンと保持
 
-`repositories/DynamoRepository` の共通処理が強い整合性の読み取り、Queryのページング、管理世代を比較した保存を担当します。Scanやインデックスは使いません。ワーカーは種別別Repositoryを通じて作品・設定・履歴を読み書きし、定時起動Lambdaは `TimerRepository.list_active`、受付LambdaはSQS送信のみを行います。
+`repositories/DynamoRepository` の共通処理が強い整合性の読み取り、Queryのページング、管理世代を比較した保存を担当します。Scanやインデックスは使いません。ワーカーは種別別Repositoryを通じて作品・設定・履歴を読み書きし、定時起動Lambdaは `TimerRepository.list_active`、受付Lambdaはコマンド履歴のPut・UpdateとSQS送信を行います。受付LambdaのDynamoDB権限は `SLASH_COMMANDS_HISTORY|*` のみに限定します。
 
 TTLや定期削除はありません。登録元・作品の解除は無効化、タイマー停止は停止世代の保存です。ロックは解放時に削除し、履歴とクールダウンは処理後も残ります。`leaseUntil`、`until`、`nextAt` はアプリケーション上の判定時刻です。
 
@@ -233,11 +239,11 @@ TTLや定期削除はありません。登録元・作品の解除は無効化�
 | 登録元チャンネル | `SourceChannelRepository` | `find_by_id`、`list_active`、`save` |
 | 登録作品 | `WorkRepository` | `find_by_id`、`list_by_channel`、`save`、`disable` |
 | 自動投稿設定 | `TimerRepository` | `find_by_guild`、`list_active`、`save`、`stop` |
-| 投稿履歴・実行状態 | `PostingHistoryRepository` | `find_by_job`、`claim`、`update`、`list_recent_successes`、`complete_delivery` |
-| 管理操作履歴・実行状態 | `ManagementHistoryRepository` | `find_by_job`、`claim`、`update` |
+| 投稿履歴・実行状態 | `GatchaHistoryRepository` | `find_by_job`、`claim`、`update`、`list_recent_successes`、`complete_delivery` |
+| 全コマンド履歴・実行状態 | `SlashCommandsHistoryRepository` | `receive`、`find_by_job`、`claim`、`update`、`update_pending` |
 | 配信ロック | `DeliveryLockRepository` | `acquire`、`release` |
 | クールダウン | `CooldownRepository` | `try_acquire` |
 
-履歴2種は `JobHistoryRepository` を共通の親とし、生成時刻で固定したキー、リース取得、更新可能属性の検証を共有します。投稿先・登録元・実行種別の履歴区分と管理操作用区分は、それぞれの具体Repositoryが決めます。履歴の更新ではTokenやジョブID・生成時刻の書き換えを受け付けません。
+履歴2種は `JobHistoryRepository` を共通の親とし、生成時刻で固定したキー、リース取得、更新可能属性とaction mapの検証を共有します。投稿先・登録元・実行種別の投稿履歴区分と、実行ギルドごとのコマンド履歴区分は、それぞれの具体Repositoryが決めます。履歴の更新ではTokenやジョブID・生成時刻の書き換えを受け付けません。
 
 `runtime.aws()` は同じDynamoDBテーブルを使う `GatchaRepositories` を遅延生成・再利用します。`Service` と各handlerはこのRepository群を受け取り、DynamoDB SDKやキーを直接扱いません。条件付き更新の競合は、管理操作なら未適用、処理権取得なら取得不可、ロック取得なら再試行として返し、それ以外のDynamoDB例外は伝播させます。

@@ -17,7 +17,7 @@ from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, command, source
 from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 from discord_bot.gatcha.service import Service
-from discord_bot.gatcha.repositories import GatchaRepositories, ManagementHistoryRepository, PostingHistoryRepository, WorkRepository
+from discord_bot.gatcha.repositories import GatchaRepositories, SlashCommandsHistoryRepository, GatchaHistoryRepository, WorkRepository
 from discord_bot.gatcha.transport import Discord, DiscordError, MemberLookup
 from discord_bot.gatcha.render import payload
 from discord_bot.gatcha import runtime
@@ -33,12 +33,13 @@ NOW = 1000000
 
 
 def history_partition(guild, source_guild, mode):
-    return f'HISTORY|{guild}|{source_guild}|{mode}'
+    return f'GATCHA_HISTORY|{guild}|{source_guild}|{mode}'
 
 
 def history_key(job):
-    pk = (history_partition(job['guild_id'], job['source_guild_id'], 'AUTO' if job['action'] == 'auto' else 'MANUAL')
-          if job['action'] in ('draw', 'auto') else f"MANAGEMENT_HISTORY|{job['guild_id']}")
+    action = job['action']['sub_command']
+    pk = (history_partition(job['guild_id'], job['source_guild_id'], 'AUTO' if action == 'auto' else 'MANUAL')
+          if action in ('draw', 'auto') else f"SLASH_COMMANDS_HISTORY|{job['guild_id']}")
     return {'PK': pk, 'SK': f"{job['timestamp']:016d}|{job['id']}"}
 
 
@@ -50,7 +51,8 @@ def interaction(name='gatcha', options=None, *, guild=SOURCE, roles=()):
 
 
 def job(action='draw', job_id='job1', guild=DEST, **extra):
-    return {'id': job_id, 'action': action, 'guild_id': guild, 'channel_id': CHANNEL,
+    return {'id': job_id, 'action': {'command': 'gatcha', 'sub_command': action.replace('_', ' ')},
+            'guild_id': guild, 'channel_id': CHANNEL,
             'source_guild_id': SOURCE, 'timestamp': NOW * 1000,
             'created_at': NOW, 'deadline': NOW + 300, 'args': {}, 'token': 'test-token',
             'application_id': APP, **extra}
@@ -97,7 +99,7 @@ class CommandTests(unittest.TestCase):
 
     def test_draw_is_open_to_all_allowed_guild_members(self):
         value = command(interaction(options=[{'type': 1, 'name': 'draw'}], guild=DEST), SOURCE, {SOURCE, DEST}, NOW)
-        self.assertEqual(value['action'], 'draw')
+        self.assertEqual(value['action'], {'command': 'gatcha', 'sub_command': 'draw'})
 
     def test_management_requires_exact_role_and_source_guild(self):
         options = [{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}]
@@ -105,12 +107,13 @@ class CommandTests(unittest.TestCase):
             with self.subTest(guild=guild), self.assertRaises(InvalidCommand):
                 command(interaction(options=options, guild=guild, roles=roles), SOURCE, {SOURCE, DEST}, NOW)
         value = command(interaction(options=options, roles=(ADMIN_ROLE_ID,)), SOURCE, {SOURCE, DEST}, NOW)
-        self.assertEqual(value['action'], 'channel_add')
+        self.assertEqual(value['action'], {'command': 'gatcha', 'sub_command': 'channel add'})
 
     def test_context_commands_have_the_same_role_check(self):
         request = interaction(roles=(ADMIN_ROLE_ID,))
         request['data'] = {'type': 3, 'name': 'gatcha register', 'target_id': '444444444444444444'}
-        self.assertEqual(command(request, SOURCE, {SOURCE}, NOW)['action'], 'register')
+        self.assertEqual(command(request, SOURCE, {SOURCE}, NOW)['action'],
+                         {'command': 'gatcha', 'sub_command': 'register'})
         request['member']['roles'] = []
         with self.assertRaises(InvalidCommand):
             command(request, SOURCE, {SOURCE}, NOW)
@@ -146,7 +149,7 @@ class CommandTests(unittest.TestCase):
             for hour_choice in options['hour']['choices']:
                 with self.subTest(day=choice['value'], hour=hour_choice['value']):
                     result = command(self.timer_request(choice['value'], hour_choice['value']), SOURCE, {SOURCE, DEST}, NOW)
-                    self.assertEqual(result['action'], 'timer_config')
+                    self.assertEqual(result['action'], {'command': 'gatcha', 'sub_command': 'timer config'})
                     self.assertEqual(result['args'], {'guild': DEST, 'channel': CHANNEL,
                                      'slots': [{'day': day_index, 'hour': hour_choice['value']}]})
 
@@ -194,7 +197,7 @@ class CommandTests(unittest.TestCase):
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         queue = Mock()
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'api123', 'ap-northeast-1', 'https://a-i-t-c.com')), \
-             patch.object(runtime, 'aws', return_value=(None, queue, None)), patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
+             patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
             result = runtime.accept(request, Config(APP, b'0' * 32, frozenset({SOURCE})))
         self.assertEqual(result, {'type': 5, 'data': {'flags': 0}})
         self.assertEqual(queue.send_message.call_args.kwargs['DelaySeconds'], 3)
@@ -204,7 +207,7 @@ class CommandTests(unittest.TestCase):
         queue = Mock()
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'api123', 'ap-northeast-1', 'https://a-i-t-c.com')), \
-             patch.object(runtime, 'aws', return_value=(None, queue, None)), patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
+             patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
             response = interactions.lambda_handler(event_for(request), Mock(aws_request_id='request'))
         self.assertEqual(response['statusCode'], 200)
         self.assertEqual(json.loads(response['body'])['type'], 5)
@@ -230,7 +233,8 @@ class DeliveryTests(unittest.TestCase):
         self.addCleanup(self.selection.stop)
 
     def state(self, identifier='job1'):
-        records = [value for value in self.store.items.values() if value.get('job_id') == identifier]
+        records = [value for value in self.store.items.values() if value.get('job_id') == identifier
+                   and (value['PK'].startswith('GATCHA_HISTORY|') or value['action']['sub_command'] != 'draw')]
         self.assertEqual(len(records), 1)
         self.assertFalse(any(pk.startswith('JOB#') for pk, _ in self.store.items))
         return records[0]['status']
@@ -313,14 +317,14 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn('token', record)
         self.assertNotIn('test-token', str(self.store.items))
 
-    def test_management_history_is_separate_idempotent_and_has_no_token(self):
+    def test_slash_commands_history_is_separate_idempotent_and_has_no_token(self):
         request = job('channel_add', guild=SOURCE)
         self.service.process(request)
         self.service.process(request)
         self.assertEqual(self.discord.reply.call_count, 1)
         record = self.store.get_job(request)
-        self.assertEqual(record['PK'], f'MANAGEMENT_HISTORY|{SOURCE}')
-        self.assertEqual(record['action'], 'channel_add')
+        self.assertEqual(record['PK'], f'SLASH_COMMANDS_HISTORY|{SOURCE}')
+        self.assertEqual(record['action'], {'command': 'gatcha', 'sub_command': 'channel add'})
         self.assertEqual(record['status'], 'SUCCESS')
         self.assertNotIn('token', record)
         self.assertEqual(self.history(), [])
@@ -401,13 +405,13 @@ class DeliveryTests(unittest.TestCase):
 
     def test_completed_send_recovers_history_after_storage_failure_without_resend(self):
         add_work(self.store)
-        complete = self.repositories.posting_history.complete_delivery
-        self.repositories.posting_history.complete_delivery = Mock(side_effect=[Retryable(), None])
+        complete = self.repositories.gatcha_history.complete_delivery
+        self.repositories.gatcha_history.complete_delivery = Mock(side_effect=[Retryable(), None])
         with self.assertRaises(Retryable):
             self.service.process(job())
         # DELIVERED is recoverable and must never be changed back to RETRY.
         self.assertEqual(self.state(), 'DELIVERED')
-        self.repositories.posting_history.complete_delivery = complete
+        self.repositories.gatcha_history.complete_delivery = complete
         self.service.process(job())
         self.assertEqual(self.discord.reply.call_count, 1)
         self.assertEqual(len(self.history()), 1)
@@ -532,7 +536,7 @@ class ProtocolTests(unittest.TestCase):
             {'Items': successes[:3], 'LastEvaluatedKey': second_key},
             {'Items': successes[3:], 'LastEvaluatedKey': {'PK': pk, 'SK': '10'}},
         ]
-        self.assertEqual(PostingHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'),
+        self.assertEqual(GatchaHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'),
                          [{**item, 'status': HistoryStatus.SUCCESS} for item in successes])
         calls = [call.kwargs for call in table.query.call_args_list]
         self.assertEqual([call['Limit'] for call in calls], [10, 10, 7])
@@ -549,7 +553,7 @@ class ProtocolTests(unittest.TestCase):
             {'Items': [{'message_id': 'work'}], 'LastEvaluatedKey': {'PK': pk, 'SK': '20'}},
             {'Items': []},
         ]
-        self.assertEqual(PostingHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'), [{'message_id': 'work'}])
+        self.assertEqual(GatchaHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'), [{'message_id': 'work'}])
         self.assertEqual(table.query.call_count, 2)
 
     def test_active_channel_work_queries_keep_prefix_across_pages(self):
@@ -568,7 +572,7 @@ class ProtocolTests(unittest.TestCase):
     def test_claim_and_status_updates_use_history_key_and_safe_metadata(self):
         table = Mock()
         table.update_item.return_value = {'Attributes': {'status': 'RUNNING'}}
-        repository = ManagementHistoryRepository(table=table)
+        repository = SlashCommandsHistoryRepository(table=table)
         request = job('timer_config', guild=SOURCE,
                       args={'guild': DEST, 'channel': CHANNEL, 'slots': [{'day': 0, 'hour': 9}]})
         self.assertEqual(repository.claim(request, NOW), {'status': HistoryStatus.RUNNING})
@@ -616,7 +620,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_history_terminal_state_is_an_atomic_update_of_the_same_item(self):
         table = Mock()
-        repository = PostingHistoryRepository(table=table)
+        repository = GatchaHistoryRepository(table=table)
         repository.complete_delivery(job())
         update = table.update_item.call_args.kwargs
         self.assertEqual(update['Key'], history_key(job()))
@@ -646,10 +650,10 @@ class ProtocolTests(unittest.TestCase):
     def test_only_conditional_conflicts_are_treated_as_duplicate_claims(self):
         table = Mock()
         table.update_item.side_effect = ClientError({'Error': {'Code': 'ConditionalCheckFailedException'}}, 'UpdateItem')
-        self.assertIsNone(PostingHistoryRepository(table=table).claim(job(), NOW))
+        self.assertIsNone(GatchaHistoryRepository(table=table).claim(job(), NOW))
         table.update_item.side_effect = ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'UpdateItem')
         with self.assertRaises(ClientError):
-            PostingHistoryRepository(table=table).claim(job(), NOW)
+            GatchaHistoryRepository(table=table).claim(job(), NOW)
 
     def test_lookup_is_sigv4_signed_and_only_404_omits_profile(self):
         session = Mock()

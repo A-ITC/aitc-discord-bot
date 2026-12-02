@@ -1,6 +1,7 @@
 import json
 
 from .commands.ping import execute
+from .commands.history import history_job
 from .config import Config
 from .responses import RequestError, message
 
@@ -48,12 +49,31 @@ def dispatch(interaction: dict, config: Config) -> dict:
             or data["type"] not in (1, 2, 3) or not isinstance(data.get("name"), str)
             or not data["name"] or len(data["name"]) > 32):
         raise RequestError(400, "invalid_command")
-    if data["type"] == 1 and data["name"] == "ping":
-        if "options" in data and data["options"] != []:
-            raise RequestError(400, "invalid_options")
-        return execute()
-    if ((data["type"] == 1 and data["name"] == "gatcha")
-            or (data["type"] == 3 and data["name"] in ("gatcha register", "gatcha remove"))):
-        from .gatcha.runtime import accept
-        return accept(interaction, config)
-    return message("このコマンドは現在利用できません。")
+    from .gatcha.runtime import accept, aws
+    from .gatcha.errors import InvalidCommand
+    from .gatcha.valueobjects.history_status import HistoryStatus
+    job = history_job(interaction)
+    history = aws()[0].slash_commands_history
+    history.receive(job)
+    try:
+        if data["type"] == 1 and data["name"] == "ping":
+            if "options" in data and data["options"] != []:
+                raise RequestError(400, "invalid_options")
+            response = execute()
+            history.update_pending(job, status=HistoryStatus.SUCCESS)
+            return response
+        if ((data["type"] == 1 and data["name"] == "gatcha")
+                or (data["type"] == 3 and data["name"] in ("gatcha register", "gatcha remove"))):
+            return accept(interaction, config)
+        history.update_pending(job, status=HistoryStatus.FAILED, result="unsupported_command")
+        return message("このコマンドは現在利用できません。")
+    except InvalidCommand as error:
+        history.update_pending(job, status=HistoryStatus.FAILED, result="invalid_command")
+        return message(str(error))
+    except RequestError as error:
+        history.update_pending(job, status=HistoryStatus.FAILED, result=error.reason)
+        raise
+    except Exception:
+        # SQS may already have accepted a job; keep it eligible for execution/retry.
+        history.update_pending(job, status=HistoryStatus.RETRY, result="intake_failure")
+        raise

@@ -22,10 +22,14 @@ with patch.dict(os.environ, TEST_ENV):
 from discord_bot.config import Config
 from discord_bot.responses import RequestError
 from discord_bot.verification import verify_request
+from discord_bot.gatcha import runtime
+from discord_bot.gatcha.repositories import GatchaRepositories
+from fake_dynamodb import MemoryTable
 
 interactions.LOGGER.propagate = False
 COMMAND = {"type": 2, "id": "333333333333333333", "application_id": APP_ID,
-           "guild_id": GUILD_ID, "member": {}, "data": {"type": 1, "name": "ping"}}
+           "guild_id": GUILD_ID, "channel_id": "444444444444444444", "member": {},
+           "data": {"type": 1, "name": "ping"}}
 
 
 def event_for(payload, *, key=KEY, timestamp=None, encoded=False):
@@ -38,6 +42,13 @@ def event_for(payload, *, key=KEY, timestamp=None, encoded=False):
 
 
 class HandlerTests(unittest.TestCase):
+    def setUp(self):
+        self.table = MemoryTable()
+        self.repositories = GatchaRepositories(table=self.table)
+        aws = patch.object(runtime, 'aws', return_value=(self.repositories, None, None))
+        aws.start()
+        self.addCleanup(aws.stop)
+
     def invoke(self, event, status):
         result = interactions.lambda_handler(event, None)
         self.assertEqual(result["statusCode"], status, result)

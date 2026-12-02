@@ -1,8 +1,9 @@
 from ..valueobjects.history_status import HistoryStatus
+from ...commands.history import is_gatcha_post
 from .job_history_repository import JobHistoryRepository
 
 
-class PostingHistoryRepository(JobHistoryRepository):
+class GatchaHistoryRepository(JobHistoryRepository):
     _UPDATE_FIELDS = JobHistoryRepository._UPDATE_FIELDS | {
         "skipped", "source_channel_id", "message_id", "source_url", "posted_message_id",
         "posted_timestamp_ms", "posted_at",
@@ -10,16 +11,16 @@ class PostingHistoryRepository(JobHistoryRepository):
 
     @staticmethod
     def _history_partition(guild_id, source_guild_id, mode):
-        return f"HISTORY|{guild_id}|{source_guild_id}|{mode}"
+        return f"GATCHA_HISTORY|{guild_id}|{source_guild_id}|{mode}"
 
     def _partition(self, job):
-        if job["action"] not in ("draw", "auto"):
+        if not is_gatcha_post(job):
             raise ValueError("Expected a posting job")
-        mode = "AUTO" if job["action"] == "auto" else "MANUAL"
+        mode = "AUTO" if job["action"]["sub_command"] == "auto" else "MANUAL"
         return self._history_partition(job["guild_id"], job["source_guild_id"], mode)
 
     def _metadata(self, job):
-        return {**super()._metadata(job), "mode": "AUTO" if job["action"] == "auto" else "MANUAL"}
+        return {**super()._metadata(job), "mode": "AUTO" if job["action"]["sub_command"] == "auto" else "MANUAL"}
 
     def list_recent_successes(self, guild_id, source_guild_id, mode, *, limit=10):
         return self._query(self._history_partition(guild_id, source_guild_id, mode),

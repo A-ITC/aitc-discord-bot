@@ -92,6 +92,16 @@ class InfrastructureTests(unittest.TestCase):
                 if any(action.startswith('dynamodb:') for action in actions):
                     self.assertEqual(statement['Resource'], {'Ref': 'GatchaTableArn'})
 
+    def test_intake_can_only_write_command_history_in_dynamodb(self):
+        statements = [statement for policy in self.application['Resources']['FunctionRole']['Properties']['Policies']
+                      for statement in policy['PolicyDocument']['Statement']]
+        writes = [statement for statement in statements if isinstance(statement['Action'], list)
+                  and any(action.startswith('dynamodb:') for action in statement['Action'])]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0]['Action'], ['dynamodb:PutItem', 'dynamodb:UpdateItem'])
+        self.assertEqual(writes[0]['Condition'], {
+            'ForAllValues:StringLike': {'dynamodb:LeadingKeys': ['SLASH_COMMANDS_HISTORY|*']}})
+
 
 if __name__ == '__main__':
     unittest.main()

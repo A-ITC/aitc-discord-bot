@@ -22,11 +22,13 @@ class MemoryTable:
         return values[:latest] if latest is not None else values
 
     def get_job(self, job):
-        for value in self.items.values():
-            if (value.get('job_id'), value.get('action'), value.get('guild_id'), value.get('source_guild_id')) == (
-                    job['id'], job['action'], job['guild_id'], job['source_guild_id']):
-                return copy.deepcopy(value)
-        return None
+        action = job['action']['sub_command']
+        if job['action']['command'] == 'gatcha' and action in ('draw', 'auto'):
+            mode = 'AUTO' if action == 'auto' else 'MANUAL'
+            pk = f"GATCHA_HISTORY|{job['guild_id']}|{job['source_guild_id']}|{mode}"
+        else:
+            pk = f"SLASH_COMMANDS_HISTORY|{job['guild_id']}"
+        return self.get(pk, f"{job['timestamp']:016d}|{job['id']}")
 
     def update_job(self, job, **values):
         from discord_bot.gatcha.repositories import GatchaRepositories
@@ -57,13 +59,16 @@ class MemoryTable:
             result['LastEvaluatedKey'] = {name: evaluated[-1][name] for name in ('PK', 'SK')}
         return result
 
-    def put_item(self, *, Item, ConditionExpression, ExpressionAttributeValues, **kwargs):
+    def put_item(self, *, Item, ConditionExpression, ExpressionAttributeValues=None, **kwargs):
         old = self.get(Item['PK'], Item['SK'])
         if '#revision' in ConditionExpression:
             if old is not None and old.get('revision', '') > ExpressionAttributeValues[':revision']:
                 self._conflict('PutItem')
         elif '#until' in ConditionExpression:
             if old is not None and old['until'] >= ExpressionAttributeValues[':now']:
+                self._conflict('PutItem')
+        elif ConditionExpression == 'attribute_not_exists(PK)':
+            if old is not None:
                 self._conflict('PutItem')
         else:
             raise AssertionError(f'Unsupported Put condition: {ConditionExpression}')
@@ -76,8 +81,11 @@ class MemoryTable:
         old = self.get(Key['PK'], Key['SK'])
         if ConditionExpression is not None:
             if ':retry' in values:
-                allowed = old is None or old.get('status') == values[':retry'] or (
+                allowed = old is None or old.get('status') in (values[':retry'], values[':queued']) or (
                     old.get('status') == values[':running'] and old['leaseUntil'] < values[':now'])
+            elif ':protected0' in values:
+                protected = {value for name, value in values.items() if name.startswith(':protected')}
+                allowed = old is None or old.get('status') not in protected
             elif ':delivered' in values:
                 allowed = old is not None and old.get('status') in (values[':delivered'], values[':done'])
             elif ':next' in values:

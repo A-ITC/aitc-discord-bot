@@ -43,9 +43,11 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 DynamoDBでは登録元を `SOURCES|<source-guild>` / `<channel-id>`、作品1件を `WORKS|<source-guild>` / `<channel-id>|<message-id>` に保存します。元投稿URLは各IDから配信時に構築します。自動投稿設定は `TIMERS` に登録元の `source_guild_id` を持ちます。
 
-保存先とのやりとりは、登録元・作品・自動投稿設定・投稿履歴・管理操作履歴・ロック・クールダウンの各Repositoryを通じて行います。コマンド実行処理やhandlerはキー・DynamoDB条件式を組み立てず、Repositoryの `save`、`find_by_id`、`claim` などを呼び出します。
+保存先とのやりとりは、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・ロック・クールダウンの各Repositoryを通じて行います。コマンド実行処理やhandlerはキー・DynamoDB条件式を組み立てず、Repositoryの `save`、`find_by_id`、`claim` などを呼び出します。
 
-投稿履歴のPKは `HISTORY|<destination-guild>|<source-guild>|<MANUALまたはAUTO>`、管理操作履歴は別のキー種別 `MANAGEMENT_HISTORY|<execution-guild>` です。どちらもSKは16桁ゼロ埋めした生成時刻とジョブIDを `|` で結び、`timestamp` 属性にも同じepochミリ秒を保存します。手動・管理操作はInteraction IDから復元した生成時刻、自動投稿は予定時刻で固定し、再試行でもキーを変えません。独立したジョブ状態アイテムは作らず、全状態をそれぞれの履歴へ保存します。投稿成功応答後に実投稿時刻、元投稿ID・URL、投稿先メッセージIDも記録します。履歴にはTTLを設けず、テーブル削除をRetainし、暗号化とPITRを有効にします。詳細は [DynamoDBデータ設計](data-tables.md) を参照してください。
+`SLASH_COMMANDS_HISTORY` は `ping` と `gatcha draw` を含む全コマンドの受付・実行結果を保存します。`action` は `{"command":"gatcha","sub_command":"channel add"}` のようなmapとし、pingの `sub_command` は空文字列です。手動抽選はこのコマンド履歴に加え、選ばれた作品と投稿結果を `GATCHA_HISTORY` に記録します。自動投稿は `GATCHA_HISTORY` のみです。
+
+投稿履歴のPKは `GATCHA_HISTORY|<destination-guild>|<source-guild>|<MANUALまたはAUTO>`、コマンド履歴は別のキー種別 `SLASH_COMMANDS_HISTORY|<execution-guild>` です。どちらもSKは16桁ゼロ埋めした生成時刻とジョブIDを `|` で結び、`timestamp` 属性にも同じepochミリ秒を保存します。手動・管理操作はInteraction IDから復元した生成時刻、自動投稿は予定時刻で固定し、再試行でもキーを変えません。独立したジョブ状態アイテムは作らず、全状態をそれぞれの履歴へ保存します。投稿成功応答後に実投稿時刻、元投稿ID・URL、投稿先メッセージIDも記録します。履歴にはTTLを設けず、テーブル削除をRetainし、暗号化とPITRを有効にします。詳細は [DynamoDBデータ設計](data-tables.md) を参照してください。
 
 Interaction ID、または配信先と予定日時から作るIDで重複ジョブを識別します。同じ投稿先・登録元・実行種別の抽選をロックで直列化します。送信前に履歴を `SENDING` にし、成功応答後に投稿IDと `DELIVERED` を保存してから、同じ履歴アイテムの条件付きUpdateで `SUCCESS` を確定します。
 

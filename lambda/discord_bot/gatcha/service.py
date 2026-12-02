@@ -8,6 +8,7 @@ from .errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from .valueobjects.history_status import HistoryStatus
 from .render import payload
 from .transport import DiscordError
+from ..commands.history import is_gatcha_post
 
 LOGGER = logging.getLogger("discord_bot.gatcha")
 
@@ -19,6 +20,16 @@ class Service:
         self.clock = clock
 
     def process(self, job):
+        try:
+            self._process(job)
+        finally:
+            if job["action"] == {"command": "gatcha", "sub_command": "draw"}:
+                record = self.repositories.gatcha_history.find_by_job(job)
+                if record is not None:
+                    values = {name: record[name] for name in ("status", "leaseUntil", "result") if name in record}
+                    self.repositories.slash_commands_history.update_pending(job, **values)
+
+    def _process(self, job):
         now = int(self.clock())
         history = self.repositories.history_for(job)
         record = history.find_by_job(job) or {}
@@ -26,7 +37,7 @@ class Service:
         if state is not None and state.is_terminal:
             return
         if state == HistoryStatus.DELIVERED:
-            self.repositories.posting_history.complete_delivery(job)
+            self.repositories.gatcha_history.complete_delivery(job)
             return
         if state == HistoryStatus.SENDING:
             if now <= record["leaseUntil"]:
@@ -44,7 +55,7 @@ class Service:
                 raise Retryable("job_busy")
             return
         try:
-            if job["action"] in ("draw", "auto"):
+            if is_gatcha_post(job):
                 self.deliver(job, record)
             else:
                 self.manage(job)
@@ -73,7 +84,7 @@ class Service:
 
     def fail(self, job, text):
         self.repositories.history_for(job).update(job, status=HistoryStatus.FAILED, result="not_delivered")
-        if job["action"] != "auto":
+        if job["action"]["sub_command"] != "auto":
             self.discord.reply(job, {"content": text, "allowed_mentions": {"parse": []}})
 
     def text_channel(self, channel_id, guild_id):
@@ -88,16 +99,18 @@ class Service:
             raise InvalidCommand("より新しい管理操作が反映済みのため、この操作は適用しませんでした。")
 
     def manage(self, job):
-        action, args = job["action"], job["args"]
+        action, args = job["action"]["sub_command"], job["args"]
+        if job["action"]["command"] != "gatcha":
+            raise InvalidCommand("未対応の操作です。")
         if job["guild_id"] != self.source_guild:
             raise InvalidCommand("管理操作はAITCサーバーで実行してください。")
-        if action in ("channel_add", "channel_remove", "register", "remove"):
+        if action in ("channel add", "channel remove", "register", "remove"):
             channel_id = job["channel_id"]
             self.text_channel(channel_id, self.source_guild)
-            if action.startswith("channel_"):
+            if action.startswith("channel "):
                 self.require_applied(self.repositories.sources.save(
-                    self.source_guild, channel_id, active=action == "channel_add", revision=job["id"]))
-                text = "このチャンネルを登録元に追加しました。" if action == "channel_add" else "このチャンネルの作品を抽選対象から外しました。"
+                    self.source_guild, channel_id, active=action == "channel add", revision=job["id"]))
+                text = "このチャンネルを登録元に追加しました。" if action == "channel add" else "このチャンネルの作品を抽選対象から外しました。"
             elif action == "register":
                 source = self.repositories.sources.find_by_id(self.source_guild, channel_id) or {}
                 if not source.get("active"):
@@ -117,11 +130,11 @@ class Service:
                 self.require_applied(self.repositories.works.save(
                     self.source_guild, channel_id, args["message_id"], active=False, revision=job["id"]))
                 text = "作品を抽選対象から外しました。"
-        elif action in ("timer_config", "timer_remove"):
+        elif action in ("timer config", "timer remove"):
             guild_id = args["guild"]
             if guild_id not in self.guild_ids:
                 raise InvalidCommand("投稿先は許可済みサーバーから指定してください。")
-            if action == "timer_config":
+            if action == "timer config":
                 self.text_channel(args["channel"], guild_id)
                 self.require_applied(self.repositories.timers.save(
                     guild_id, channel_id=args["channel"], source_guild_id=job["source_guild_id"],
@@ -133,7 +146,7 @@ class Service:
         else:
             raise InvalidCommand("未対応の操作です。")
         self.discord.reply(job, {"content": text, "allowed_mentions": {"parse": []}})
-        self.repositories.management_history.update(job, status=HistoryStatus.SUCCESS)
+        self.repositories.slash_commands_history.update(job, status=HistoryStatus.SUCCESS, result="completed")
 
     def timer_matches(self, job):
         timer = self.repositories.timers.find_by_guild(job["guild_id"])
@@ -141,10 +154,10 @@ class Service:
                 and timer["channel_id"] == job["channel_id"] and timer["source_guild_id"] == job["source_guild_id"])
 
     def deliver(self, job, record):
-        mode = "AUTO" if job["action"] == "auto" else "MANUAL"
+        mode = "AUTO" if job["action"]["sub_command"] == "auto" else "MANUAL"
         guild, job_id = job["guild_id"], job["id"]
         source_guild = job["source_guild_id"]
-        history = self.repositories.posting_history
+        history = self.repositories.gatcha_history
         if guild not in self.guild_ids:
             history.update(job, status=HistoryStatus.SKIPPED, result="guild_not_allowed")
             return

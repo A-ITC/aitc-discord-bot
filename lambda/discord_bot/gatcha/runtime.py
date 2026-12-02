@@ -39,17 +39,13 @@ def aws():
 
 
 def accept(interaction, config):
-    from ..responses import message
-    try:
-        source, *_ = settings()
-        job = command(interaction, source, config.guild_ids, time.time())
-        limit = interaction.get("attachment_size_limit", 10 * 1024 * 1024)
-        if type(limit) is not int or limit <= 0:
-            raise InvalidCommand("添付ファイルの上限値が不正です。")
-        job["attachment_limit"] = limit
-    except InvalidCommand as error:
-        return message(str(error))
+    source, *_ = settings()
+    job = command(interaction, source, config.guild_ids, time.time())
+    limit = interaction.get("attachment_size_limit", 10 * 1024 * 1024)
+    if type(limit) is not int or limit <= 0:
+        raise InvalidCommand("添付ファイルの上限値が不正です。")
+    job["attachment_limit"] = limit
     _, queue, _ = aws()
     # Give Discord time to persist the initial deferred response before PATCHing it.
     queue.send_message(QueueUrl=os.environ["GATCHA_QUEUE_URL"], MessageBody=json.dumps(job), DelaySeconds=3)
-    return {"type": 5, "data": {"flags": 0 if job["action"] == "draw" else 64}}
+    return {"type": 5, "data": {"flags": 0 if job["action"]["sub_command"] == "draw" else 64}}

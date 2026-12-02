@@ -23,9 +23,11 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 ## 実行時の経路
 
 1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名と必要なGuild・ロール・引数を検証します。`/ping` はその場で応答し、gatchaはSQSへの投入後に受付応答を返します。
+
+   受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、pingは同期応答時、gatchaはワーカー処理後に結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
 2. `GatchaQueueConsumer`（Lambdaのイベントソースマッピング）がSQSをポーリングして、`GatchaWorkerFunction` を起動します。図のSQSからワーカーへの矢印は、この連携を示します。ワーカーは最新の元投稿・添付をDiscord API／CDNから取得し、抽選して作品を公開します。
 3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、手動抽選と同じSQSへ投入します。
-4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`HISTORY|...`）を読み書きします。管理操作履歴は別のキー種別（`MANAGEMENT_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取だけ、受付LambdaはSQSへの送信だけを許可しています。
+4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`GATCHA_HISTORY|...`）を読み書きします。コマンド履歴は別のキー種別（`SLASH_COMMANDS_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取だけ、受付LambdaはSQSへの送信と、SLASH_COMMANDS_HISTORYのPut・Updateを許可しています。
 5. ワーカーは既存のParameter Store SecureStringからBot Tokenを復号取得します。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。
 6. WebメンバーIDの逆引きには、別スタックのAPI Gatewayへ直接SigV4署名で `GET /members-only/members/discord?id=<discord-id>` を送ります。この経路はAWS IAM認証を使い、CloudFrontや部員用Bearer JWTは経由しません。
 
@@ -50,7 +52,7 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 
 | 論理ID | 実行主体 | 主な許可 |
 | --- | --- | --- |
-| `FunctionRole` | 受付Lambda | 自身のログ、SQSへの送信 |
+| `FunctionRole` | 受付Lambda | 自身のログ、SQSへの送信、コマンド履歴だけのPut・Update |
 | `SchedulerFunctionRole` | 定時起動Lambda | 自身のログ、投稿設定のQuery、SQSへの送信 |
 | `WorkerRole` | 配信ワーカーLambda | 自身のログ、SQS受信・削除、テーブル読取・更新、指定SSMパラメーター取得、対応するKMS復号、指定Web逆引きルートの呼出 |
 | `GatchaScheduleRole` | EventBridge Scheduler | 定時起動Lambdaだけを呼び出す。信頼ポリシーを同じAWSアカウント・ScheduleGroupへ限定 |

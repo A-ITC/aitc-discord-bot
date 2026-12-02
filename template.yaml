@@ -119,6 +119,16 @@ Resources:
               - Effect: Allow
                 Action: sqs:SendMessage
                 Resource: !Ref GatchaQueueArn
+        - PolicyName: RecordSlashCommands
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource: !Ref GatchaTableArn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['SLASH_COMMANDS_HISTORY|*']
 
   InteractionsFunction:
     Type: AWS::Lambda::Function

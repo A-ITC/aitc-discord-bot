@@ -1,8 +1,8 @@
 """Repositories for each item type, composed lazily by the Lambda runtime."""
 from .cooldown_repository import CooldownRepository
 from .delivery_lock_repository import DeliveryLockRepository
-from .management_history_repository import ManagementHistoryRepository
-from .posting_history_repository import PostingHistoryRepository
+from .slash_commands_history_repository import SlashCommandsHistoryRepository
+from .gatcha_history_repository import GatchaHistoryRepository
 from .source_channel_repository import SourceChannelRepository
 from .timer_repository import TimerRepository
 from .work_repository import WorkRepository
@@ -13,10 +13,11 @@ class GatchaRepositories:
         self.sources = SourceChannelRepository(table=table)
         self.works = WorkRepository(table=table)
         self.timers = TimerRepository(table=table)
-        self.posting_history = PostingHistoryRepository(table=table)
-        self.management_history = ManagementHistoryRepository(table=table)
+        self.gatcha_history = GatchaHistoryRepository(table=table)
+        self.slash_commands_history = SlashCommandsHistoryRepository(table=table)
         self.delivery_locks = DeliveryLockRepository(table=table)
         self.cooldowns = CooldownRepository(table=table)
 
     def history_for(self, job):
-        return self.posting_history if job["action"] in ("draw", "auto") else self.management_history
+        from ...commands.history import is_gatcha_post
+        return self.gatcha_history if is_gatcha_post(job) else self.slash_commands_history
