@@ -17,7 +17,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($artifact)
     try {
         $names = @($archive.Entries | ForEach-Object FullName)
-        foreach ($required in 'interactions_handler.py','gatcha_worker_handler.py','gatcha_scheduler_handler.py','discord_bot/config.py','discord_bot/commands/ping.py','dependency.so') {
+        foreach ($required in 'interactions_handler.py','gatcha_worker_handler.py','gatcha_scheduler_handler.py','discord_bot/config.py','discord_bot/commands/ping.py','discord_bot/gatcha/subcommands.py','dependency.so') {
             if ($required -notin $names) { throw "Missing ZIP entry: $required" }
         }
         foreach ($repository in (Get-ChildItem -LiteralPath (Join-Path $root 'lambda/discord_bot/gatcha/repositories') -File -Filter '*.py')) {

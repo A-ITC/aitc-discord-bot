@@ -7,6 +7,7 @@ from .domain import candidates, choose, source_url
 from .errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from .valueobjects.history_status import HistoryStatus
 from .render import payload
+from .subcommands import SUBCOMMANDS, text_channel
 from .transport import DiscordError
 from ..commands.history import is_gatcha_post
 
@@ -88,63 +89,19 @@ class Service:
             self.discord.reply(job, {"content": text, "allowed_mentions": {"parse": []}})
 
     def text_channel(self, channel_id, guild_id):
-        channel = self.discord.channel(channel_id)
-        if channel.get("guild_id") != guild_id or channel.get("type") not in (0, 5):
-            raise InvalidCommand("対象サーバーのテキストチャンネルを指定してください。スレッドは対象外です。")
-        return channel
-
-    @staticmethod
-    def require_applied(applied):
-        if not applied:
-            raise InvalidCommand("より新しい管理操作が反映済みのため、この操作は適用しませんでした。")
+        return text_channel(self.discord, channel_id, guild_id)
 
     def manage(self, job):
-        action, args = job["action"]["sub_command"], job["args"]
+        action = job["action"]["sub_command"]
         if job["action"]["command"] != "gatcha":
             raise InvalidCommand("未対応の操作です。")
         if job["guild_id"] != self.source_guild:
             raise InvalidCommand("管理操作はAITCサーバーで実行してください。")
-        if action in ("channel add", "channel remove", "register", "remove"):
-            channel_id = job["channel_id"]
-            self.text_channel(channel_id, self.source_guild)
-            if action.startswith("channel "):
-                self.require_applied(self.repositories.sources.save(
-                    self.source_guild, channel_id, active=action == "channel add", revision=job["id"]))
-                text = "このチャンネルを登録元に追加しました。" if action == "channel add" else "このチャンネルの作品を抽選対象から外しました。"
-            elif action == "register":
-                source = self.repositories.sources.find_by_id(self.source_guild, channel_id) or {}
-                if not source.get("active"):
-                    raise InvalidCommand("先に gatcha channel add でこのチャンネルを登録してください。")
-                message = self.discord.message(channel_id, args["message_id"])
-                if message.get("channel_id") != channel_id or message.get("id") != args["message_id"]:
-                    raise InvalidCommand("対象メッセージが一致しません。")
-                if not message.get("content") and not message.get("attachments"):
-                    raise InvalidCommand("この投稿には配信できる本文・添付ファイルがありません。")
-                self.require_applied(self.repositories.works.save(
-                    self.source_guild, channel_id, args["message_id"], active=True, revision=job["id"]))
-                text = "作品を手動抽選・自動投稿の対象として登録しました。"
-            else:
-                work = self.repositories.works.find_by_id(self.source_guild, channel_id, args["message_id"])
-                if work is not None and work["channel_id"] != channel_id:
-                    raise InvalidCommand("対象メッセージが一致しません。")
-                self.require_applied(self.repositories.works.save(
-                    self.source_guild, channel_id, args["message_id"], active=False, revision=job["id"]))
-                text = "作品を抽選対象から外しました。"
-        elif action in ("timer config", "timer remove"):
-            guild_id = args["guild"]
-            if guild_id not in self.guild_ids:
-                raise InvalidCommand("投稿先は許可済みサーバーから指定してください。")
-            if action == "timer config":
-                self.text_channel(args["channel"], guild_id)
-                self.require_applied(self.repositories.timers.save(
-                    guild_id, channel_id=args["channel"], source_guild_id=job["source_guild_id"],
-                    slots=args["slots"], revision=job["id"]))
-                text = "投稿先チャンネルと曜日・時刻を置き換えました（JST、週1枠）。"
-            else:
-                self.require_applied(self.repositories.timers.stop(guild_id, revision=job["id"]))
-                text = "このサーバーの自動投稿を停止しました。"
-        else:
+        subcommand_type = SUBCOMMANDS.get(action)
+        if subcommand_type is None:
             raise InvalidCommand("未対応の操作です。")
+        subcommand = subcommand_type(self.repositories, self.discord, self.source_guild, self.guild_ids)
+        text = subcommand.execute(job)
         self.discord.reply(job, {"content": text, "allowed_mentions": {"parse": []}})
         self.repositories.slash_commands_history.update(job, status=HistoryStatus.SUCCESS, result="completed")
 
