@@ -3,7 +3,10 @@ import json
 from .commands.ping import execute
 from .commands.history import history_job
 from .config import Config
+from .interaction_types import interaction_types
 from .responses import RequestError, message
+from .valueobjects.application_command_type import ApplicationCommandType
+from .valueobjects.interaction_type import InteractionType
 
 
 def _unique_object(pairs):
@@ -25,16 +28,24 @@ def parse_interaction(body: bytes) -> dict:
                                  parse_constant=_reject_constant)
     except (ValueError, UnicodeError, RecursionError):
         raise RequestError(400, "invalid_json") from None
-    if not isinstance(interaction, dict) or type(interaction.get("type")) is not int:
-        raise RequestError(400, "invalid_interaction")
-    return interaction
+    return _typed_interaction(interaction)
+
+
+def _typed_interaction(interaction):
+    try:
+        return interaction_types(interaction)
+    except ValueError as error:
+        raise RequestError(400, str(error)) from None
+    except RecursionError:
+        raise RequestError(400, "invalid_options") from None
 
 
 def dispatch(interaction: dict, config: Config) -> dict:
+    interaction = _typed_interaction(interaction)
     kind = interaction["type"]
-    if kind == 1:
+    if kind == InteractionType.PING:
         return {"type": 1}
-    if kind != 2:
+    if kind != InteractionType.APPLICATION_COMMAND:
         raise RequestError(400, "unsupported_interaction")
     application_id = interaction.get("application_id")
     guild_id = interaction.get("guild_id")
@@ -45,8 +56,8 @@ def dispatch(interaction: dict, config: Config) -> dict:
             or interaction.get("context", 0) != 0):
         raise RequestError(403, "forbidden_context")
     data = interaction.get("data")
-    if (not isinstance(data, dict) or type(data.get("type")) is not int
-            or data["type"] not in (1, 2, 3) or not isinstance(data.get("name"), str)
+    if (data["type"] not in (ApplicationCommandType.CHAT_INPUT, ApplicationCommandType.USER, ApplicationCommandType.MESSAGE)
+            or not isinstance(data.get("name"), str)
             or not data["name"] or len(data["name"]) > 32):
         raise RequestError(400, "invalid_command")
     from .gatcha.runtime import accept, aws
@@ -56,14 +67,14 @@ def dispatch(interaction: dict, config: Config) -> dict:
     history = aws()[0].slash_commands_history
     history.receive(job)
     try:
-        if data["type"] == 1 and data["name"] == "ping":
+        if data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "ping":
             if "options" in data and data["options"] != []:
                 raise RequestError(400, "invalid_options")
             response = execute()
             history.update_pending(job, status=HistoryStatus.SUCCESS)
             return response
-        if ((data["type"] == 1 and data["name"] == "gatcha")
-                or (data["type"] == 3 and data["name"] in ("gatcha register", "gatcha remove"))):
+        if ((data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "gatcha")
+                or (data["type"] == ApplicationCommandType.MESSAGE and data["name"] in ("gatcha register", "gatcha remove"))):
             return accept(interaction, config)
         history.update_pending(job, status=HistoryStatus.FAILED, result="unsupported_command")
         return message("このコマンドは現在利用できません。")

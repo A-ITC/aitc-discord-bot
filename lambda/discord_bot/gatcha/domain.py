@@ -5,6 +5,9 @@ import re
 
 from ..config import SNOWFLAKE
 from ..commands.history import command_action
+from ..interaction_types import command_data, command_options
+from ..valueobjects.application_command_type import ApplicationCommandType
+from ..valueobjects.command_option_type import CommandOptionType
 from .errors import InvalidCommand
 from .valueobjects.weekday import Weekday
 
@@ -26,47 +29,52 @@ def schedule(day, hour):
 
 
 def option_map(values, allowed):
-    if not isinstance(values, list):
-        raise InvalidCommand("コマンド引数が不正です。")
+    try:
+        values = command_options(values)
+    except (ValueError, RecursionError):
+        raise InvalidCommand("コマンド引数が不正です。") from None
     result = {}
     for item in values:
-        if not isinstance(item, dict) or item.get("name") not in allowed or item["name"] in result:
+        if not isinstance(item.get("name"), str) or item["name"] not in allowed or item["name"] in result:
             raise InvalidCommand("コマンド引数が不正です。")
         result[item["name"]] = item
     return result
 
 
 def selected_source(options, source_guild):
-    server = options.get("server", {"type": 3, "value": "aitc"})
-    if server.get("type") != 3 or server.get("value") != "aitc":
+    server = options.get("server", {"type": CommandOptionType.STRING, "value": "aitc"})
+    if server["type"] != CommandOptionType.STRING or server.get("value") != "aitc":
         raise InvalidCommand("登録元のサーバーはaitcを指定してください。")
     return source_guild
 
 
 def command(interaction, source_guild, allowed_guilds, now):
-    data = interaction["data"]
+    try:
+        data = command_data(interaction.get("data"))
+    except (ValueError, RecursionError):
+        raise InvalidCommand("コマンド引数が不正です。") from None
     args = {}
-    if data["type"] == 3 and data["name"] in ("gatcha register", "gatcha remove"):
+    if data["type"] == ApplicationCommandType.MESSAGE and data["name"] in ("gatcha register", "gatcha remove"):
         action = data["name"].split()[1]
         args["message_id"] = snowflake(data.get("target_id"))
-    elif data["type"] == 1 and data["name"] == "gatcha":
+    elif data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "gatcha":
         top = option_map(data.get("options", []), {"draw", "channel", "timer"})
         if len(top) != 1:
             raise InvalidCommand("サブコマンドを指定してください。")
         group, entry = next(iter(top.items()))
-        if group == "draw" and entry.get("type") == 1:
+        if group == "draw" and entry["type"] == CommandOptionType.SUB_COMMAND:
             options = option_map(entry.get("options", []), {"server"})
             source_guild = selected_source(options, source_guild)
             action = "draw"
         else:
-            if entry.get("type") != 2 or group not in ("channel", "timer"):
+            if entry["type"] != CommandOptionType.SUB_COMMAND_GROUP or group not in ("channel", "timer"):
                 raise InvalidCommand("未対応のサブコマンドです。")
             names = {"add", "remove"} if group == "channel" else {"config", "remove"}
             children = option_map(entry.get("options", []), names)
             if len(children) != 1:
                 raise InvalidCommand("サブコマンドを指定してください。")
             child, entry = next(iter(children.items()))
-            if entry.get("type") != 1:
+            if entry["type"] != CommandOptionType.SUB_COMMAND:
                 raise InvalidCommand("コマンド引数が不正です。")
             action = f"{group}_{child}"
             names = {"guild", "channel", "day", "hour"} if action == "timer_config" else {"guild"} if group == "timer" else set()
@@ -77,8 +85,8 @@ def command(interaction, source_guild, allowed_guilds, now):
             if set(options) != names:
                 raise InvalidCommand("必要な引数を指定してください。")
             for name, item in options.items():
-                expected_type, value_type = (4, int) if name == "hour" else (3, str)
-                if item.get("type") != expected_type or type(item.get("value")) is not value_type:
+                expected_type, value_type = (CommandOptionType.INTEGER, int) if name == "hour" else (CommandOptionType.STRING, str)
+                if item["type"] != expected_type or type(item.get("value")) is not value_type:
                     raise InvalidCommand("引数の型が不正です。")
                 args[name] = item["value"]
             if group == "timer":

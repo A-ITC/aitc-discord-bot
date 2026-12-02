@@ -105,20 +105,21 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 | 属性 | 内容 |
 | --- | --- |
-| `job_id` / `action` | ジョブIDとコマンドmap。`{"command":"gatcha","sub_command":"draw"}` または `auto` |
+| `job_id` | ジョブID |
 | `timestamp` | キーと共通の固定生成時刻（epochミリ秒） |
 | `guild_id` / `channel_id` | 投稿先ギルド・チャンネル |
 | `source_guild_id` | 登録元ギルド |
 | `mode` | `MANUAL` / `AUTO` |
 | `status` | 下記の実行状態 |
 | `leaseUntil` | 処理権取得時刻から80秒後。期限切れ判定のみの履歴にはない場合あり |
-| `skipped` | そのジョブでスキップした元投稿IDのリスト。必要時のみ |
 | `result` | 失敗・期限切れ・スキップ・送信結果不明の理由。必要時のみ |
 | `source_channel_id` / `message_id` / `source_url` | 送信しようとした元投稿。送信前に保存 |
 | `posted_message_id` | 送信成功応答で得た配信メッセージID |
 | `posted_timestamp_ms` / `posted_at` | 送信成功応答後に記録した時刻。epochミリ秒とUTC ISO文字列 |
 
 属性更新は `SET` で行うため、再抽選で選び直した作品の情報などは更新され、明示的に置き換えていない属性は残ります。成功として数えるかどうかは `status` で判定します。
+
+`action` と `skipped` は保存しません。手動・自動の区別には `mode` を使い、コマンドのactionは `SLASH_COMMANDS_HISTORY` に保存します。スキップした作品IDは1回のワーカー実行中だけメモリ上で保持し、再試行時には作品の状態を改めて確認します。
 
 ## 全コマンドの履歴
 
@@ -197,7 +198,6 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
   "PK": "GATCHA_HISTORY|222222222222222223|222222222222222222|MANUAL",
   "SK": "0001767225600000|777777777777777777",
   "job_id": "777777777777777777",
-  "action": {"command": "gatcha", "sub_command": "draw"},
   "timestamp": 1767225600000,
   "guild_id": "222222222222222223",
   "channel_id": "333333333333333334",

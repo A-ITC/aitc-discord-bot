@@ -93,8 +93,8 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(history.claim(request, 100)['status'], HistoryStatus.RUNNING)
         self.assertIsNone(history.claim(request, 180))
         self.assertEqual(history.claim(request, 181)['leaseUntil'], 261)
-        history.update(request, status=HistoryStatus.RETRY, skipped=['message'])
-        self.assertEqual(history.claim(request, 182)['skipped'], ['message'])
+        history.update(request, status=HistoryStatus.RETRY, result='temporary_failure')
+        self.assertEqual(history.claim(request, 182)['result'], 'temporary_failure')
         with self.assertRaises(ClientError):
             history.complete_delivery(request)
         history.update(request, status=HistoryStatus.DELIVERED, posted_message_id='posted', message_id='message')
@@ -128,6 +128,20 @@ class RepositoryTests(unittest.TestCase):
                 with self.subTest(action=request['action'], status=value), self.assertRaises(TypeError):
                     self.repositories.history_for(request).update(request, status=value)
         self.assertEqual(self.table.items, {})
+
+    def test_gatcha_history_does_not_store_action_or_skipped_for_manual_and_automatic_jobs(self):
+        history = self.repositories.gatcha_history
+        for request in (job(), job('auto')):
+            with self.subTest(action=request['action']):
+                history.claim(request, 100)
+                history.update(request, status=HistoryStatus.DELIVERED, message_id='message')
+                history.complete_delivery(request)
+                saved = self.table.get_job(request)
+                self.assertNotIn('action', saved)
+                self.assertNotIn('skipped', saved)
+                for name, value in (('action', request['action']), ('skipped', ['message'])):
+                    with self.assertRaises(ValueError):
+                        history.update(request, **{name: value})
 
     def test_unknown_persisted_status_is_rejected_when_loading_history(self):
         for request in (job(), job('register')):

@@ -24,6 +24,10 @@ try {
             $required = "discord_bot/gatcha/repositories/$($repository.Name)"
             if ($required -notin $names) { throw "Missing repository in ZIP: $required" }
         }
+        foreach ($valueObject in (Get-ChildItem -LiteralPath (Join-Path $root 'lambda/discord_bot/valueobjects') -File -Filter '*.py')) {
+            $required = "discord_bot/valueobjects/$($valueObject.Name)"
+            if ($names -notcontains $required) { throw "Missing value object in ZIP: $required" }
+        }
         if (@($names | Where-Object { $_ -match '\\|\.pyc$|^config/|^scripts/|^tests/' }).Count) { throw 'ZIP includes unexpected files' }
     } finally { $archive.Dispose() }
     $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()

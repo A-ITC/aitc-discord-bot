@@ -13,6 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 import gatcha_scheduler_handler as scheduler
 import gatcha_worker_handler as worker
 from discord_bot.config import Config
+from discord_bot.interactions import parse_interaction
+from discord_bot.valueobjects.application_command_type import ApplicationCommandType
+from discord_bot.valueobjects.command_option_type import CommandOptionType
 from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, command, source_url
 from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
@@ -163,6 +166,26 @@ class CommandTests(unittest.TestCase):
         request['data']['options'][0]['options'][0]['options'][-1]['type'] = 3
         with self.assertRaises(InvalidCommand):
             command(request, SOURCE, {SOURCE, DEST}, NOW)
+
+    def test_timer_accepts_value_objects_from_the_interaction_parser(self):
+        parsed = parse_interaction(json.dumps(self.timer_request()).encode())
+        self.assertIs(parsed['data']['type'], ApplicationCommandType.CHAT_INPUT)
+        self.assertIs(parsed['data']['options'][0]['type'], CommandOptionType.SUB_COMMAND_GROUP)
+        result = command(parsed, SOURCE, {SOURCE, DEST}, NOW)
+        self.assertEqual(result['args']['slots'], [{'day': 0, 'hour': 9}])
+        self.assertEqual(json.loads(json.dumps(result))['action'], {'command': 'gatcha', 'sub_command': 'timer config'})
+
+    def test_command_type_validation_cannot_be_bypassed_with_bools_or_floats(self):
+        for value in (True, 1.0, '1', None, 99):
+            for level in ('command', 'group', 'subcommand', 'argument'):
+                request = self.timer_request()
+                targets = [request['data']]
+                targets.append(targets[-1]['options'][0])
+                targets.append(targets[-1]['options'][0])
+                targets.append(targets[-1]['options'][0])
+                targets[('command', 'group', 'subcommand', 'argument').index(level)]['type'] = value
+                with self.subTest(level=level, value=value), self.assertRaises(InvalidCommand):
+                    command(request, SOURCE, {SOURCE, DEST}, NOW)
 
     def test_timer_requires_both_choices_and_rejects_legacy_schedule(self):
         for name in ('day', 'hour'):
@@ -376,6 +399,24 @@ class DeliveryTests(unittest.TestCase):
         self.service.process(job())
         self.assertTrue(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{first}')['active'])
         self.assertEqual(self.history()[0]['message_id'], second)
+
+    def test_retry_rechecks_a_previously_skipped_work_without_persisting_skip_ids(self):
+        first = add_work(self.store)
+        add_work(self.store, 1)
+        normal = self.discord.message.side_effect
+        self.discord.message.side_effect = lambda channel, identifier: (
+            {**normal(channel, identifier), 'content': ''} if identifier == first else normal(channel, identifier))
+        self.discord.attachments.side_effect = [Retryable(), []]
+        with self.assertRaises(Retryable):
+            self.service.process(job())
+        self.assertEqual(self.state(), 'RETRY')
+        self.assertNotIn('skipped', self.store.get_job(job()))
+        self.discord.message.side_effect = normal
+        self.service.process(job())
+        self.assertEqual(self.history()[0]['message_id'], first)
+        self.assertNotIn('action', self.store.get_job(job()))
+        self.assertNotIn('skipped', self.store.get_job(job()))
+        self.discord.reply.assert_called_once()
 
     def test_send_rejection_for_size_redraws_without_persistent_disabling(self):
         first, second = add_work(self.store), add_work(self.store, 1)

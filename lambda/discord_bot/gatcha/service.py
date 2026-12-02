@@ -56,7 +56,7 @@ class Service:
             return
         try:
             if is_gatcha_post(job):
-                self.deliver(job, record)
+                self.deliver(job)
             else:
                 self.manage(job)
         except UnknownDelivery:
@@ -153,7 +153,7 @@ class Service:
         return (timer and timer.get("active", True) and timer["version"] == job["timer_version"]
                 and timer["channel_id"] == job["channel_id"] and timer["source_guild_id"] == job["source_guild_id"])
 
-    def deliver(self, job, record):
+    def deliver(self, job):
         mode = "AUTO" if job["action"]["sub_command"] == "auto" else "MANUAL"
         guild, job_id = job["guild_id"], job["id"]
         source_guild = job["source_guild_id"]
@@ -173,7 +173,7 @@ class Service:
             works = [work for channel in sorted(channels)
                      for work in self.repositories.works.list_by_channel(source_guild, channel)]
             recent = [item["message_id"] for item in history.list_recent_successes(guild, source_guild, mode)]
-            skipped = set(record.get("skipped", []))
+            skipped = set()
             started = time.monotonic()
             while True:
                 choices = candidates(works, channels, recent, skipped)
@@ -188,7 +188,6 @@ class Service:
                     message = self.discord.message(work["channel_id"], work["message_id"])
                     if not message.get("content") and not message.get("attachments"):
                         skipped.add(work["message_id"])
-                        history.update(job, skipped=sorted(skipped))
                         continue
                     files = self.discord.attachments(message, int(job.get("attachment_limit", 24 * 1024 * 1024)))
                     member_id = self.lookup.resolve(message["author"]["id"])
@@ -200,11 +199,9 @@ class Service:
                     elif error.status not in (403, 404):
                         raise
                     skipped.add(work["message_id"])
-                    history.update(job, skipped=sorted(skipped))
                     continue
                 except TooLarge:
                     skipped.add(work["message_id"])
-                    history.update(job, skipped=sorted(skipped))
                     continue
                 # Recheck changes made while attachments were being prepared.
                 source = self.repositories.sources.find_by_id(source_guild, work["channel_id"]) or {}
@@ -226,7 +223,7 @@ class Service:
                     sent = self.discord.post(job, outgoing, files) if mode == "AUTO" else self.discord.reply(job, outgoing, files)
                 except TooLarge:
                     skipped.add(work["message_id"])
-                    history.update(job, status=HistoryStatus.RUNNING, skipped=sorted(skipped))
+                    history.update(job, status=HistoryStatus.RUNNING)
                     continue
                 posted_at = self.clock()
                 history.update(job, status=HistoryStatus.DELIVERED, posted_message_id=sent["id"],

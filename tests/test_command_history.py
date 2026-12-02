@@ -146,6 +146,8 @@ class CommandHistoryTests(unittest.TestCase):
         self.assertIs(command['status'], HistoryStatus.SUCCESS)
         self.assertIs(posted['status'], HistoryStatus.SUCCESS)
         self.assertEqual(posted['posted_message_id'], '666666666666666666')
+        self.assertNotIn('action', posted)
+        self.assertNotIn('skipped', posted)
         self.assertNotIn('posted_message_id', command)
         self.assertEqual(command['action'], {'command': 'gatcha', 'sub_command': 'draw'})
         self.assertEqual(len(self.repositories.gatcha_history.list_recent_successes(GUILD, GUILD, 'MANUAL')), 1)

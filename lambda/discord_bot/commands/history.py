@@ -1,11 +1,15 @@
 """Safe, stable metadata for every accepted application command."""
 from ..config import SNOWFLAKE
+from ..interaction_types import command_data
 from ..responses import RequestError
+from ..valueobjects.application_command_type import ApplicationCommandType
+from ..valueobjects.command_option_type import CommandOptionType
 
 
 def command_action(data):
+    data = command_data(data)
     name = data["name"]
-    if data["type"] == 3 and name in ("gatcha register", "gatcha remove"):
+    if data["type"] == ApplicationCommandType.MESSAGE and name in ("gatcha register", "gatcha remove"):
         command, sub_command = name.split(" ", 1)
         return {"command": command, "sub_command": sub_command}
     path = []
@@ -15,7 +19,7 @@ def command_action(data):
         if not isinstance(options, list) or len(options) != 1:
             break
         option = options[0]
-        if (not isinstance(option, dict) or option.get("type") not in (1, 2)
+        if (option["type"] not in (CommandOptionType.SUB_COMMAND, CommandOptionType.SUB_COMMAND_GROUP)
                 or not isinstance(option.get("name"), str)):
             break
         path.append(option["name"])

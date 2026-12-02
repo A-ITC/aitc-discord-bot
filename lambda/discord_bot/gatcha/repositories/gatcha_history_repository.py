@@ -5,7 +5,7 @@ from .job_history_repository import JobHistoryRepository
 
 class GatchaHistoryRepository(JobHistoryRepository):
     _UPDATE_FIELDS = JobHistoryRepository._UPDATE_FIELDS | {
-        "skipped", "source_channel_id", "message_id", "source_url", "posted_message_id",
+        "source_channel_id", "message_id", "source_url", "posted_message_id",
         "posted_timestamp_ms", "posted_at",
     }
 
@@ -20,7 +20,9 @@ class GatchaHistoryRepository(JobHistoryRepository):
         return self._history_partition(job["guild_id"], job["source_guild_id"], mode)
 
     def _metadata(self, job):
-        return {**super()._metadata(job), "mode": "AUTO" if job["action"]["sub_command"] == "auto" else "MANUAL"}
+        metadata = super()._metadata(job)
+        metadata.pop("action")
+        return {**metadata, "mode": "AUTO" if job["action"]["sub_command"] == "auto" else "MANUAL"}
 
     def list_recent_successes(self, guild_id, source_guild_id, mode, *, limit=10):
         return self._query(self._history_partition(guild_id, source_guild_id, mode),

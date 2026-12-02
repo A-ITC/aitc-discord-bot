@@ -16,6 +16,16 @@ Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPの�
 
 設定・AWSクライアント生成は `discord_bot/gatcha/runtime.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
 
+HTTP受付では `parse_interaction` が次の数値を `discord_bot/valueobjects/` のValue Objectへ変換します。サブコマンドグループ内のオプションも再帰的に変換し、受付の振り分け・コマンド履歴・gatchaの引数解析で同じ型を使用します。
+
+| 受信フィールド | Value Object |
+| --- | --- |
+| `interaction["type"]` | `InteractionType` |
+| コマンドの `interaction["data"]["type"]` | `ApplicationCommandType` |
+| コマンドの `options` 内の `type` | `CommandOptionType` |
+
+各型は整数値を持つEnumで、異なる種類の同じ数値を区別します。bool・float・文字列・未定義値は検証エラーとなり、HTTP受付では400を返します。元の数値は `.value` で取得できます。受信オブジェクトを変換しても元の辞書は変更せず、応答のtypeや引数のvalue、resolved内のメッセージのtypeなどはこの変換の対象にしません。定義値はDiscord公式の [Interaction Type](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-type) と [Application Command／Option Type](https://docs.discord.com/developers/interactions/application-commands#application-command-types) に合わせています。
+
 DynamoDBアクセスは `discord_bot/gatcha/repositories/` の7種のRepositoryへ集約し、ワーカーの `Service` と定時起動handlerに `GatchaRepositories` を渡します。各Repositoryがキーと条件式を管理し、実行処理はデータのIDと状態を使って操作します。
 
 DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-${Environment}` です。stateful側の `Environment` は `dev` / `prod` を受け取り、既定値は `prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
