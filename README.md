@@ -6,6 +6,8 @@
 
 [gatchaの仕様・コマンド・導入手順](docs/gatcha.md) に、管理者ロール、登録元チャンネル、JSTの投稿枠、IAM認証のWeb逆引きAPI、失敗時の扱いをまとめています。
 
+[新規環境へのデプロイ手順](docs/new-environment-deployment.md) に、Discord・AWSの準備、環境別設定、2つのスタックの作成、コマンド登録と初期データの登録を順にまとめています。
+
 [DynamoDBデータ設計](docs/data-tables.md) に、保存する7種類のデータ、キー・属性・JSON例、履歴内の実行状態、保持方針をまとめています。
 
 ## システム構成
