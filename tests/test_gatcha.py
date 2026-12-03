@@ -16,6 +16,7 @@ from discord_bot.config import Config
 from discord_bot.interactions import parse_interaction
 from discord_bot.valueobjects.application_command_type import ApplicationCommandType
 from discord_bot.valueobjects.command_option_type import CommandOptionType
+from discord_bot.valueobjects.component_type import ComponentType
 from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, command, source_url
 from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
@@ -637,6 +638,16 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(result['flags'], 32768)
         self.assertEqual(result['allowed_mentions'], {'parse': []})
         parts = result['components'][0]['components']
+        self.assertIs(result['components'][0]['type'], ComponentType.CONTAINER)
+        self.assertIs(parts[0]['type'], ComponentType.SECTION)
+        self.assertIs(parts[0]['components'][0]['type'], ComponentType.TEXT_DISPLAY)
+        self.assertIs(parts[0]['accessory']['type'], ComponentType.THUMBNAIL)
+        self.assertIs(parts[1]['type'], ComponentType.TEXT_DISPLAY)
+        self.assertIs(parts[2]['type'], ComponentType.MEDIA_GALLERY)
+        self.assertIs(parts[3]['type'], ComponentType.FILE)
+        self.assertIs(parts[4]['type'], ComponentType.SEPARATOR)
+        self.assertIs(parts[-1]['type'], ComponentType.SECTION)
+        self.assertIs(parts[-1]['accessory']['type'], ComponentType.BUTTON)
         self.assertEqual(parts[2]['items'][0]['media']['url'], 'attachment://image.png')
         self.assertEqual(parts[3]['file']['url'], 'attachment://audio.mp3')
         self.assertTrue(parts[3]['spoiler'])
@@ -720,6 +731,42 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn(b'audio-data', body)
         self.assertIn(b'files[0]', body)
         self.assertIn(b'"filename": "audio.mp3"', body)
+
+    def test_component_types_are_integers_in_json_and_multipart_requests(self):
+        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '作品本文'}
+        attachments = [{'filename': 'image.png', 'image': True, 'spoiler': False, 'data': b'image-data'},
+                       {'filename': 'audio.mp3', 'image': False, 'spoiler': True, 'data': b'audio-data'}]
+        for files in ([], attachments):
+            with self.subTest(attachments=bool(files)):
+                outgoing = payload(message, files, 'https://a-i-t-c.com', 'alice')
+                with patch('discord_bot.gatcha.transport.request', return_value=(200, b'{"id":"123"}')) as network:
+                    Discord('private-bot-token').reply(job(), outgoing, files)
+                headers, body = network.call_args.args[3:5]
+                if files:
+                    self.assertTrue(headers['Content-Type'].startswith('multipart/form-data;'))
+                    encoded = body.split(b'\r\n\r\n', 1)[1].split(b'\r\n--', 1)[0]
+                else:
+                    self.assertEqual(headers['Content-Type'], 'application/json')
+                    encoded = body
+                sent = json.loads(encoded)
+                types = []
+                def collect(component):
+                    self.assertIs(type(component['type']), int)
+                    types.append(component['type'])
+                    for child in component.get('components', []):
+                        collect(child)
+                    if 'accessory' in component:
+                        collect(component['accessory'])
+                collect(sent['components'][0])
+                self.assertEqual(set(types), {2, 9, 10, 11, 14, 17} | ({12, 13} if files else set()))
+                self.assertEqual(sent['flags'], 32768)
+                self.assertEqual(sent['allowed_mentions'], {'parse': []})
+                self.assertIs(outgoing['components'][0]['type'], ComponentType.CONTAINER)
+
+    def test_transport_does_not_serialize_unrelated_type_value_objects_as_components(self):
+        with patch('discord_bot.gatcha.transport.request') as network, self.assertRaises(TypeError):
+            Discord('private-token').reply(job(), {'components': [{'type': CommandOptionType.SUB_COMMAND}]})
+        network.assert_not_called()
 
 
 if __name__ == '__main__':

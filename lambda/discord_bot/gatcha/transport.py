@@ -10,8 +10,15 @@ from botocore.awsrequest import AWSRequest
 
 from .domain import snowflake
 from .errors import Retryable, UnknownDelivery, TooLarge
+from ..valueobjects.component_type import ComponentType
 
 MAX_UPLOAD = 24 * 1024 * 1024
+
+
+def _json_default(value):
+    if isinstance(value, ComponentType):
+        return value.value
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 class DiscordError(Exception):
@@ -53,7 +60,7 @@ class Discord:
                 data["attachments"] = [{"id": i, "filename": f["filename"]} for i, f in enumerate(files)]
                 boundary = uuid.uuid4().hex
                 parts = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode(),
-                         json.dumps(data, ensure_ascii=False).encode(), b"\r\n"]
+                         json.dumps(data, ensure_ascii=False, default=_json_default).encode(), b"\r\n"]
                 for i, file in enumerate(files):
                     parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="files[{i}]"; filename="{file["filename"]}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode(), file["data"], b"\r\n"])
                 parts.append(f"--{boundary}--\r\n".encode())
@@ -63,7 +70,7 @@ class Discord:
                     raise TooLarge("request_limit")
             else:
                 headers["Content-Type"] = "application/json"
-                body = json.dumps(data, ensure_ascii=False).encode()
+                body = json.dumps(data, ensure_ascii=False, default=_json_default).encode()
         status, raw = request("discord.com", method, "/api/v10" + path, headers, body, writing=writing)
         try:
             result = json.loads(raw) if raw else {}

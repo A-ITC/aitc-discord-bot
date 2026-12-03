@@ -12,6 +12,7 @@ from discord_bot.interactions import parse_interaction
 from discord_bot.responses import RequestError
 from discord_bot.valueobjects.application_command_type import ApplicationCommandType
 from discord_bot.valueobjects.command_option_type import CommandOptionType
+from discord_bot.valueobjects.component_type import ComponentType
 from discord_bot.valueobjects.interaction_type import InteractionType
 
 
@@ -32,14 +33,15 @@ class DiscordTypeTests(unittest.TestCase):
                     self.assertIs(value_type(value_type(value)), value_type(value))
 
     def test_numeric_types_reject_bools_floats_strings_and_unknown_values(self):
-        for value_type in (InteractionType, ApplicationCommandType, CommandOptionType):
+        for value_type in (InteractionType, ApplicationCommandType, CommandOptionType, ComponentType):
             for value in (True, False, 1.0, '1', '', None, [], {}, -1, 0, 99):
                 with self.subTest(value_type=value_type.__name__, value=value), self.assertRaises(ValueError):
                     value_type(value)
 
     def test_equal_numbers_from_different_type_categories_do_not_compare_equal(self):
-        values = (InteractionType.PING, ApplicationCommandType.CHAT_INPUT, CommandOptionType.SUB_COMMAND)
-        self.assertEqual(len(set(values)), 3)
+        values = (InteractionType.PING, ApplicationCommandType.CHAT_INPUT, CommandOptionType.SUB_COMMAND,
+                  ComponentType.ACTION_ROW)
+        self.assertEqual(len(set(values)), 4)
         for value in values:
             self.assertNotEqual(value, 1)
             self.assertEqual(len({value, type(value)(1)}), 1)
@@ -49,6 +51,19 @@ class DiscordTypeTests(unittest.TestCase):
                 if type(other) is not type(value):
                     with self.assertRaises(ValueError):
                         type(value)(other)
+
+    def test_component_types_match_discord_values_and_reject_unassigned_numbers(self):
+        names = ('ACTION_ROW', 'BUTTON', 'STRING_SELECT', 'TEXT_INPUT', 'USER_SELECT', 'ROLE_SELECT',
+                 'MENTIONABLE_SELECT', 'CHANNEL_SELECT', 'SECTION', 'TEXT_DISPLAY', 'THUMBNAIL',
+                 'MEDIA_GALLERY', 'FILE', 'SEPARATOR', 'CONTAINER', 'LABEL', 'FILE_UPLOAD',
+                 'RADIO_GROUP', 'CHECKBOX_GROUP', 'CHECKBOX')
+        values = (*range(1, 15), 17, 18, 19, 21, 22, 23)
+        for name, value in zip(names, values, strict=True):
+            with self.subTest(name=name):
+                self.assertIs(ComponentType(value), getattr(ComponentType, name))
+        for value in (15, 16, 20):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                ComponentType(value)
 
 
 class InteractionTypeParsingTests(unittest.TestCase):

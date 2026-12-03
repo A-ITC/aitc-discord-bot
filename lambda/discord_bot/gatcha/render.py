@@ -3,6 +3,7 @@ import re
 from urllib.parse import quote
 
 from .errors import TooLarge
+from ..valueobjects.component_type import ComponentType
 
 
 def payload(message, files, profile_base, member_id):
@@ -20,22 +21,25 @@ def payload(message, files, profile_base, member_id):
     body = message.get("content", "")
     if len(title) + len(body) + 30 > 4000:
         raise TooLarge("text_limit")
-    components = [{"type": 9, "components": [{"type": 10, "content": title}],
-                   "accessory": {"type": 11, "media": {"url": icon}}}]
+    components = [{"type": ComponentType.SECTION,
+                   "components": [{"type": ComponentType.TEXT_DISPLAY, "content": title}],
+                   "accessory": {"type": ComponentType.THUMBNAIL, "media": {"url": icon}}}]
     if body:
-        components.append({"type": 10, "content": body})
+        components.append({"type": ComponentType.TEXT_DISPLAY, "content": body})
     images = [{"media": {"url": f"attachment://{file['filename']}"}, "spoiler": file["spoiler"]}
               for file in files if file["image"]]
     if images:
-        components.append({"type": 12, "items": images})
-    components.extend({"type": 13, "file": {"url": f"attachment://{file['filename']}"}, "spoiler": file["spoiler"]}
+        components.append({"type": ComponentType.MEDIA_GALLERY, "items": images})
+    components.extend({"type": ComponentType.FILE, "file": {"url": f"attachment://{file['filename']}"},
+                       "spoiler": file["spoiler"]}
                       for file in files if not file["image"])
     if member_id is not None:
         components.extend([
-            {"type": 14},
-            {"type": 9, "components": [{"type": 10, "content": "投稿者のプロフィール"}],
-             "accessory": {"type": 2, "style": 5, "label": "プロフィールを見る",
+            {"type": ComponentType.SEPARATOR},
+            {"type": ComponentType.SECTION,
+             "components": [{"type": ComponentType.TEXT_DISPLAY, "content": "投稿者のプロフィール"}],
+             "accessory": {"type": ComponentType.BUTTON, "style": 5, "label": "プロフィールを見る",
                            "url": profile_base.rstrip("/") + "/members-only/members/profile?id=" + quote(member_id, safe="")}},
         ])
     return {"flags": 32768, "allowed_mentions": {"parse": []},
-            "components": [{"type": 17, "components": components}]}
+            "components": [{"type": ComponentType.CONTAINER, "components": components}]}

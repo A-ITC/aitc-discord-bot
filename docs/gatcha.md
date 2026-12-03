@@ -30,8 +30,11 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 - 配信時に元投稿を取得し、最新の本文と添付を使用します。`Unknown Message`（404、Discordコード10008）の作品は情報を残して無効化し、引き直します。権限不足や一時障害を削除と見なしません。
 - 取得できない作品、空の作品、容量制限を超える作品は、その回だけスキップします。候補がなくなった場合は配信せず、手動では実行者へ案内します。
 - Components V2のContainer内に、投稿者名・アイコン、本文、画像のMedia Gallery、音声等のFile、プロフィールへのリンクを表示します。画像もファイルも再添付し、元の署名付きCDN URLを長期保存しません。
+
 - 本文や名前から通知を発生させません。スポイラー指定を維持します。Discordの本文・添付・送信容量上限に収まらない作品は分割・切り捨てず、その回の抽選から外します。最大送信要求25 MiBに対し、ダウンロード合計は24 MiBまでとします。
 - BotはIAM署名でWeb APIの逆引きルートを呼び、既存の `/members-only/members/profile?id=<member-id>` にリンクします。対応が404ならボタンを省略し、API障害なら配信前の再試行に回します。
+
+描画処理 `gatcha/render.py` はコンポーネントのtypeを `discord_bot/valueobjects/ComponentType` として保持します。Discordへの送信処理がJSON化する際に整数の `.value` へ変換し、添付ファイルを含むmultipartの `payload_json` でも同じ変換を使います。定義値は [Discord Component Types](https://docs.discord.com/developers/components/reference#component-types) に合わせています。
 
 ## 実行と保存
 
