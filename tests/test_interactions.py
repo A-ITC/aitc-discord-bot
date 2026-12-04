@@ -18,14 +18,18 @@ GUILD_ID = "222222222222222222"
 TEST_ENV = {"DISCORD_APPLICATION_ID": APP_ID, "DISCORD_PUBLIC_KEY": KEY.public_key().public_bytes_raw().hex(),
             "ALLOWED_GUILD_IDS": GUILD_ID}
 with patch.dict(os.environ, TEST_ENV):
-    import app
+    import interactions_handler as interactions
 from discord_bot.config import Config
 from discord_bot.responses import RequestError
 from discord_bot.verification import verify_request
+from discord_bot.gatcha import runtime
+from discord_bot.gatcha.repositories import GatchaRepositories
+from fake_dynamodb import MemoryTable
 
-app.LOGGER.propagate = False
+interactions.LOGGER.propagate = False
 COMMAND = {"type": 2, "id": "333333333333333333", "application_id": APP_ID,
-           "guild_id": GUILD_ID, "member": {}, "data": {"type": 1, "name": "ping"}}
+           "guild_id": GUILD_ID, "channel_id": "444444444444444444", "member": {},
+           "data": {"type": 1, "name": "ping"}}
 
 
 def event_for(payload, *, key=KEY, timestamp=None, encoded=False):
@@ -38,8 +42,15 @@ def event_for(payload, *, key=KEY, timestamp=None, encoded=False):
 
 
 class HandlerTests(unittest.TestCase):
+    def setUp(self):
+        self.table = MemoryTable()
+        self.repositories = GatchaRepositories(table=self.table)
+        aws = patch.object(runtime, 'aws', return_value=(self.repositories, None, None))
+        aws.start()
+        self.addCleanup(aws.stop)
+
     def invoke(self, event, status):
-        result = app.lambda_handler(event, None)
+        result = interactions.lambda_handler(event, None)
         self.assertEqual(result["statusCode"], status, result)
         self.assertEqual(result["headers"]["content-type"], "application/json")
         return json.loads(result["body"])
@@ -128,18 +139,18 @@ class HandlerTests(unittest.TestCase):
     def test_logs_never_include_tokens_or_raw_data(self):
         secret = "sensitive-token-and-profile"
         event = event_for(COMMAND | {"token": secret, "user": {"username": secret}})
-        with self.assertLogs(app.LOGGER, "INFO") as logs:
+        with self.assertLogs(interactions.LOGGER, "INFO") as logs:
             self.invoke(event, 200)
         self.assertNotIn(secret, "".join(logs.output))
-        with patch.object(app, "dispatch", side_effect=RuntimeError(secret)):
-            with self.assertLogs(app.LOGGER, "INFO") as logs:
+        with patch.object(interactions, "dispatch", side_effect=RuntimeError(secret)):
+            with self.assertLogs(interactions.LOGGER, "INFO") as logs:
                 self.invoke(event, 500)
         self.assertNotIn(secret, "".join(logs.output))
         self.assertIn("RuntimeError", "".join(logs.output))
 
     def test_cold_start_flag(self):
-        app._cold_start = True
-        with self.assertLogs(app.LOGGER, "INFO") as logs:
+        interactions._cold_start = True
+        with self.assertLogs(interactions.LOGGER, "INFO") as logs:
             self.invoke(event_for({"type": 1}), 200)
             self.invoke(event_for({"type": 1}), 200)
         self.assertTrue(json.loads(logs.records[0].getMessage())["cold_start"])
@@ -156,10 +167,21 @@ class ConfigurationTests(unittest.TestCase):
                 Config.from_environment(TEST_ENV | {name: value})
 
     def test_import_has_no_network_calls(self):
-        code = "import socket; socket.socket=lambda *a,**k:(_ for _ in ()).throw(AssertionError('network')); import app"
-        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                                env=os.environ | TEST_ENV | {"PYTHONPATH": str(ROOT / "lambda")})
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for module in ('interactions_handler', 'gatcha_worker_handler', 'gatcha_scheduler_handler'):
+            with self.subTest(handler=module):
+                code = ("import socket, importlib, sys; "
+                        "socket.socket=lambda *a,**k:(_ for _ in ()).throw(AssertionError('network')); "
+                        f"handler=importlib.import_module({module!r}); "
+                        "assert callable(handler.lambda_handler); "
+                        "assert 'boto3' not in sys.modules; assert 'botocore' not in sys.modules")
+                env = {name: value for name, value in os.environ.items() if name not in TEST_ENV}
+                if module == 'interactions_handler':
+                    env.update(TEST_ENV)
+                else:
+                    code += "; assert 'interactions_handler' not in sys.modules; assert 'cryptography' not in sys.modules"
+                result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                                        env=env | {"PYTHONPATH": str(ROOT / "lambda")})
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

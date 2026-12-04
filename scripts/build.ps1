@@ -14,7 +14,9 @@ try {
     $package = Join-Path $buildRoot 'package'
     & uv pip install --only-binary ':all:' --python-version 3.13 --python-platform aarch64-manylinux_2_34 --target $package --requirement (Join-Path $projectRoot 'requirements.txt') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Linux arm64 dependency installation failed' }
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'lambda/app.py') -Destination $package
+    foreach ($entryPoint in 'interactions_handler.py','gatcha_worker_handler.py','gatcha_scheduler_handler.py') {
+        Copy-Item -LiteralPath (Join-Path $projectRoot "lambda/$entryPoint") -Destination $package
+    }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'lambda/discord_bot') -Destination $package -Recurse
     $zipPath = Join-Path $buildRoot 'lambda.zip'
     $archive = [IO.Compression.ZipFile]::Open($zipPath, [IO.Compression.ZipArchiveMode]::Create)

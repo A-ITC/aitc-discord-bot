@@ -1,4 +1,4 @@
-"""API Gateway HTTP API v2 handler. No network calls at import or invocation."""
+"""Lambda entry point for signed Discord HTTP interactions."""
 
 import json
 import logging

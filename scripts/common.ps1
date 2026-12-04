@@ -19,6 +19,10 @@ function Read-BotConfig {
     $config.AllowedGuildIds = @($config.AllowedGuildIds | Sort-Object -Unique)
     if ($config.AwsRegion -notmatch '^[a-z]{2}(-[a-z]+)+-[0-9]+$') { throw 'Invalid AwsRegion' }
     if ($config.StackName -notmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$') { throw 'Invalid StackName' }
+    if (-not $config.ContainsKey('Environment')) { $config.Environment = 'prod' }
+    if ($config.Environment -isnot [string] -or $config.Environment -cnotin 'dev','prod') { throw 'Environment must be dev or prod' }
+    if (-not $config.ContainsKey('StatefulStackName')) { $config.StatefulStackName = "$($config.StackName)-stateful" }
+    if ($config.StatefulStackName -isnot [string] -or $config.StatefulStackName -cnotmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$' -or $config.StatefulStackName -ceq $config.StackName) { throw 'StatefulStackName must be a valid stack name different from StackName' }
     if ($config.BotTokenParameterName -notmatch '^/[A-Za-z0-9_./-]+$') { throw 'Invalid BotTokenParameterName' }
     return $config
 }
@@ -31,6 +35,21 @@ function Invoke-AwsJson {
     if (-not [string]::IsNullOrWhiteSpace($text)) {
         return ConvertFrom-Json -InputObject $text -AsHashtable -Depth 100
     }
+}
+
+function Get-StatefulParameters {
+    param([hashtable]$Config)
+    $response = Invoke-AwsJson $Config @('cloudformation','describe-stacks','--stack-name',$Config.StatefulStackName)
+    if (@($response.Stacks).Count -ne 1 -or $response.Stacks[0].StackStatus -notin 'CREATE_COMPLETE','UPDATE_COMPLETE','UPDATE_ROLLBACK_COMPLETE','IMPORT_COMPLETE','IMPORT_ROLLBACK_COMPLETE') {
+        throw 'Stateful stack is not ready; deploy or import it before deploying the application'
+    }
+    $parameters = @{}
+    foreach ($name in 'GatchaTableName','GatchaTableArn','GatchaQueueUrl','GatchaQueueArn','GatchaDeadLetterQueueUrl') {
+        $output = @($response.Stacks[0].Outputs | Where-Object OutputKey -CEQ $name)
+        if ($output.Count -ne 1 -or $output[0].OutputValue -isnot [string] -or [string]::IsNullOrWhiteSpace($output[0].OutputValue)) { throw "Missing stateful stack output: $name" }
+        $parameters[$name] = $output[0].OutputValue
+    }
+    return $parameters
 }
 
 function Assert-AwsHistoryDisabled {
@@ -310,4 +329,30 @@ function Restore-CommandSnapshot {
         }
     }
     Write-Host 'Restore endpoint URL, command permission overrides in Discord, and the old process manually; command IDs may have changed.'
+}
+
+
+function Assert-GatchaConfig {
+    param([hashtable]$Config)
+    if ($Config['GatchaSourceGuildId'] -isnot [string] -or $Config.GatchaSourceGuildId -cnotmatch '^[0-9]{17,20}$' -or $Config.GatchaSourceGuildId -cnotin $Config.AllowedGuildIds) { throw 'GatchaSourceGuildId must be an allowed guild ID string' }
+    if ($Config['WebLookupApiId'] -isnot [string] -or $Config.WebLookupApiId -cnotmatch '^[a-z0-9]+$') { throw 'Invalid WebLookupApiId' }
+    if ($Config['WebLookupRegion'] -isnot [string] -or $Config.WebLookupRegion -cnotmatch '^[a-z]{2}(-[a-z]+)+-[0-9]+$') { throw 'Invalid WebLookupRegion' }
+    if ($Config['WebProfileBaseUrl'] -isnot [string] -or $Config.WebProfileBaseUrl -cnotmatch '^https://[A-Za-z0-9.-]+/?$') { throw 'Invalid WebProfileBaseUrl' }
+}
+
+function Sync-GatchaCommands {
+    param([hashtable]$Config, [hashtable]$Session, [string]$DefinitionsPath)
+    Assert-GatchaConfig $Config
+    foreach ($guildId in $Config.AllowedGuildIds) {
+        $names = if ($guildId -ceq $Config.GatchaSourceGuildId) { @('gatcha','gatcha-register','gatcha-remove') } else { @('gatcha') }
+        foreach ($name in $names) {
+            $definition = Get-Content -LiteralPath (Join-Path $DefinitionsPath "$name.json") -Raw | ConvertFrom-Json -AsHashtable
+            if ($name -eq 'gatcha' -and $guildId -cne $Config.GatchaSourceGuildId) { $definition.options = @($definition.options | Where-Object name -CEQ 'draw') }
+            $path = "/applications/$($Config.DiscordApplicationId)/guilds/$guildId/commands"
+            $registered = Invoke-Discord $Session POST $path $definition
+            $actual = Invoke-Discord $Session GET "$path/$($registered.id)"
+            Assert-CommandDefinition $actual $definition
+            Write-Host "Verified $($definition.name) in guild $guildId"
+        }
+    }
 }
