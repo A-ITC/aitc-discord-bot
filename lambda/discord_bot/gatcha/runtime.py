@@ -4,7 +4,8 @@ import os
 import time
 from urllib.parse import urlsplit
 
-from .domain import command, snowflake
+from .domain import snowflake
+from .command_parser import command
 from .errors import InvalidCommand
 
 _aws_clients = None

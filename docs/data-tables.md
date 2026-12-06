@@ -234,6 +234,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 | `status` | 意味・再受信時の扱い |
 | --- | --- |
 | `QUEUED` | コマンド受付済み。ワーカーはリース待ちなしで処理権を取得可能 |
+| NOTIFYING | 操作結果を保存済みで通知待ち。通知だけを再試行し、成功後に completion_status へ遷移 |
 | `RUNNING` | 処理権取得済み。リース中は待ち、期限後は再取得可能 |
 | `RETRY` | 一時障害などで再試行待ち。再取得して再開 |
 | `SENDING` | 送信し得る境界を保存済み。リース中は待ち、期限後は `UNKNOWN` |
@@ -244,7 +245,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 | `EXPIRED` | 期限超過。配信しない |
 | `SKIPPED` | 投稿先が許可対象外、または設定変更・停止。配信しない |
 
-管理操作は通常 `QUEUED → RUNNING → SUCCESS`、pingは受付Lambda内で `QUEUED → SUCCESS` になります。`status` はアプリケーション内では `valueobjects/HistoryStatus`、DynamoDB上ではその文字列値として扱います。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
+管理操作は通常 QUEUED → RUNNING → NOTIFYING → SUCCESS、管理・手動操作の失敗通知は NOTIFYING → FAILED になります。NOTIFYING ではアプリ生成の案内文 notification_text と最終状態 completion_status（SUCCESS / FAILED）を保存します。通知の再試行で操作自体は再適用しません。pingはCallback応答後に受付Lambda内で QUEUED → SUCCESS へ記録します。`status` はアプリケーション内では `valueobjects/HistoryStatus`、DynamoDB上ではその文字列値として扱います。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
 
 `SENDING` の保存時には元投稿情報を持ち、`DELIVERED` への更新で配信メッセージIDと実投稿時刻を追加します。最後に同じアイテムの `status` を条件付きUpdateで `SUCCESS` にします。状態と投稿情報が1アイテムになったため、別の履歴Putや複数アイテムのトランザクションは不要です。
 
@@ -318,3 +319,5 @@ TTLや定期削除はありません。登録元・作品の解除は無効化�
 履歴2種は `JobHistoryRepository` を共通の親とし、生成時刻で固定したキー、リース取得、更新可能属性とaction mapの検証を共有します。投稿先・登録元・実行種別の投稿履歴区分と、実行ギルドごとのコマンド履歴区分は、それぞれの具体Repositoryが決めます。履歴の更新ではTokenやジョブID・生成時刻の書き換えを受け付けません。
 
 `runtime.aws()` は同じDynamoDBテーブルを使う `GatchaRepositories` を遅延生成・再利用します。`Service` と各handlerはこのRepository群を受け取り、DynamoDB SDKやキーを直接扱いません。条件付き更新の競合は、管理操作なら未適用、処理権取得なら取得不可、ロック取得なら再試行として返し、それ以外のDynamoDB例外は伝播させます。
+
+更新時の状態遷移と旧版への切り戻しの注意は [コードの責務と変更の進め方](code-structure.md) を参照してください。

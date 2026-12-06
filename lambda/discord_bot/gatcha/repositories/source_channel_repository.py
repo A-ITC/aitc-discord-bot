@@ -4,6 +4,9 @@ from ..valueobjects.source_channel import SourceChannel
 
 
 class SourceChannelRepository(DynamoRepository[SourceChannel]):
+    """登録元ギルドごとの作品チャンネル設定を保存する。
+    個別取得と有効なチャンネルの列挙を提供する。
+    管理操作の世代を比較し、古い操作による設定の上書きを防ぐ。"""
     _data = staticmethod(source_channel)
 
     def find_by_id(self, guild_id: str, channel_id: str) -> SourceChannel | None:

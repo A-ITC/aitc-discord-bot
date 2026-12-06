@@ -9,6 +9,7 @@ from pathlib import PurePath
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from discord_bot.config import Config, SNOWFLAKE
+from discord_bot.bootstrap import interaction_dependencies
 from discord_bot.interactions import dispatch, parse_interaction
 from discord_bot.responses import RequestError, http_response
 from discord_bot.verification import raw_body, verify_request
@@ -43,7 +44,7 @@ def lambda_handler(event, context):
             record["interaction_id"] = interaction_id
         if isinstance(interaction.get("data"), dict) and interaction["data"].get("name") == "ping":
             record["command"] = "ping"
-        result = dispatch(interaction, CONFIG)
+        result = dispatch(interaction, CONFIG, interaction_dependencies())
         if result is None:
             # Callback API responses require an empty 202 on the incoming webhook.
             status, reason = 202, "acknowledged"

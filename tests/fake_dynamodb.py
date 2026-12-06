@@ -5,6 +5,9 @@ from botocore.exceptions import ClientError
 
 
 class MemoryTable:
+    """Repositoryのテストに使う、メモリー上のDynamoDB代替実装。
+    必要な取得・Query・保存・条件付き更新と競合を再現する。
+    AWSへ接続せず、返すデータをコピーしてテスト間の意図しない共有を防ぐ。"""
     def __init__(self):
         self.items = {}
 
@@ -82,7 +85,10 @@ class MemoryTable:
         values, names = ExpressionAttributeValues, ExpressionAttributeNames or {}
         old = self.get(Key['PK'], Key['SK'])
         if ConditionExpression is not None:
-            if ':retry' in values:
+            if ':from0' in values:
+                allowed = old is not None and old.get('status') in {
+                    value for name, value in values.items() if name.startswith(':from')}
+            elif ':retry' in values:
                 allowed = old is None or old.get('status') in (values[':retry'], values[':queued']) or (
                     old.get('status') == values[':running'] and old['leaseUntil'] < values[':now'])
             elif ':protected0' in values:

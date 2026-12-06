@@ -3,6 +3,9 @@ from ._integer_type import IntegerType
 
 
 class ComponentType(IntegerType):
+    """Discordのメッセージやモーダルを構成する部品の種類を表す。
+    Container・Section・ボタン・表示用テキストなどの数値を定義する。
+    描画中は型を保持し、HTTP送信時のJSON化で整数へ変換する。"""
     ACTION_ROW = 1
     BUTTON = 2
     STRING_SELECT = 3

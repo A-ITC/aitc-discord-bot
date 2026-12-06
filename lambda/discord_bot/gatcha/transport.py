@@ -6,7 +6,8 @@ import uuid
 from urllib.parse import urlsplit
 
 from .domain import snowflake
-from .errors import Retryable, UnknownDelivery, TooLarge
+from .budget import bounded_timeout
+from .errors import DiscordError, Retryable, UnknownDelivery, TooLarge
 from ..valueobjects.component_type import ComponentType
 
 MAX_UPLOAD = 24 * 1024 * 1024
@@ -18,23 +19,33 @@ def _json_default(value):
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
-class DiscordError(Exception):
-    def __init__(self, status, code=None):
-        self.status, self.code = status, code
-        super().__init__(f"discord_http_{status}")
-
-
 def request(host, method, path, headers, body=None, *, limit=1024 * 1024, writing=False, timeout=5):
-    connection = HTTPSConnection(host, timeout=timeout)
+    connection = HTTPSConnection(host, timeout=bounded_timeout(timeout))
+    sent = False
     try:
         connection.request(method, path, body=body, headers=headers)
+        sent = True
+        if connection.sock is not None:
+            connection.sock.settimeout(bounded_timeout(timeout))
         response = connection.getresponse()
-        raw = response.read(limit + 1)
-        if len(raw) > limit:
-            if writing:
-                raise UnknownDelivery("response_too_large")
-            raise TooLarge("response_too_large")
-        return response.status, raw
+        chunks, size = [], 0
+        while True:
+            if connection.sock is not None:
+                connection.sock.settimeout(bounded_timeout(timeout))
+            else:
+                bounded_timeout(timeout)
+            chunk = response.read1(min(64 * 1024, limit + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > limit:
+                raise UnknownDelivery("response_too_large") if writing else TooLarge("response_too_large")
+        return response.status, b"".join(chunks)
+    except Retryable:
+        if writing and sent:
+            raise UnknownDelivery("write_budget_exceeded") from None
+        raise
     except (OSError, HTTPException):
         raise (UnknownDelivery("discord_transport") if writing else Retryable("read_transport")) from None
     finally:
@@ -42,6 +53,9 @@ def request(host, method, path, headers, body=None, *, limit=1024 * 1024, writin
 
 
 class Discord:
+    """Discord REST APIと添付取得の通信を実装する。
+    JSON・multipart・応答解析を扱い、再試行可能な障害と送信結果不明を区別する。
+    Bot認証とWebhook応答を分け、取得先とデータ容量を制限する。"""
     def __init__(self, token):
         self.token = token
 
@@ -112,6 +126,8 @@ class Discord:
         return True
 
     def reply(self, job, payload, files=(), *, timeout=5):
+        if payload.get("flags", 0) & 32768:
+            payload = {**payload, "content": None, "embeds": [], "poll": None}
         return self.call("PATCH", f"/webhooks/{job['application_id']}/{job['token']}/messages/@original",
                          payload, files, webhook=True, timeout=timeout)
 

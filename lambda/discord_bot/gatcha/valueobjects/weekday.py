@@ -7,6 +7,9 @@ from ..errors import InvalidCommand
 
 @dataclass(frozen=True, slots=True)
 class Weekday:
+    """投稿曜日の選択値を表す、検証済みで不変の値。
+    MONからSUNだけを受け付け、月曜始まりの曜日番号へ変換する。
+    不正な選択値は利用者へ案内可能なInvalidCommandとして拒否する。"""
     value: str
 
     _VALUES: ClassVar[tuple[str, ...]] = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")

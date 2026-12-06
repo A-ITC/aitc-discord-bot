@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class InfrastructureTests(unittest.TestCase):
+    """CloudFormationの構成と、実行コードが依存する契約を検証する。
+    永続リソースの分離、キューの再試行条件、環境変数とIAM権限を確認する。
+    テンプレートを読み取るだけで、AWSリソースの作成や更新は行わない。"""
     @classmethod
     def setUpClass(cls):
         cls.application, errors = decode(str(ROOT / 'template.yaml'))

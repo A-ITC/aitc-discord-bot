@@ -7,6 +7,9 @@ from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 
 
 class HistoryStatusTests(unittest.TestCase):
+    """履歴状態の値と、終了状態の判定を検証する。
+    保存文字列との往復、不正値の拒否、不変性を確認する。
+    配信済みと送信結果不明の扱いを、状態の契約として固定する。"""
     def test_supported_values_round_trip_and_keep_existing_log_text(self):
         for value in ('QUEUED', 'RUNNING', 'RETRY', 'SENDING', 'DELIVERED', 'SUCCESS',
                       'FAILED', 'UNKNOWN', 'EXPIRED', 'SKIPPED'):

@@ -1,28 +1,27 @@
 """Components V2 with actual attachments, no automatic mentions."""
-from datetime import datetime
 import re
 from urllib.parse import quote
 
 from .errors import TooLarge
+from .models import OriginalPost
 from ..valueobjects.component_type import ComponentType
 
 
 def payload(message, files, profile_base, member_id, *, source_url, nickname=None):
-    author = message["author"]
-    name = nickname or author.get("global_name") or author.get("username") or "不明な投稿者"
+    # Normalize only at the compatibility boundary; application code supplies OriginalPost.
+    if isinstance(message, dict):
+        message = OriginalPost.from_discord(message)
+    name = nickname or message.global_name or message.username
     name = re.sub(r"[\x00-\x1f]", " ", name)
     name = re.sub(r"([\\`*_{}\[\]()#+.!|>~])", r"\\\1", name)
-    user_id = author["id"]
-    avatar = author.get("avatar")
+    user_id, avatar = message.author_id, message.avatar
     if isinstance(avatar, str) and re.fullmatch(r"(?:a_)?[0-9a-f]{32}", avatar):
         icon = f"https://cdn.discordapp.com/avatars/{user_id}/{avatar}.png"
     else:
         icon = f"https://cdn.discordapp.com/embed/avatars/{(int(user_id) >> 22) % 6}.png"
     title = f"# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\n{name}さん (<@{user_id}>) からの投稿\n{source_url}"
-    body = message.get("content", "")
-    original_time = datetime.fromisoformat(message["timestamp"])
-    if original_time.utcoffset() is None:
-        raise ValueError("Original message timestamp must include a timezone")
+    body = message.content
+    original_time = message.posted_at
     posted = f"-# 元の投稿日時：<t:{int(original_time.timestamp())}:f>"
     if len(title) + len(body) + len(posted) + 30 > 4000:
         raise TooLarge("text_limit")

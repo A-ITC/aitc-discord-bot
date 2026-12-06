@@ -6,6 +6,9 @@ from .item_converters import string
 
 
 class MemberMappingRepository(DynamoRepository[MemberMapping]):
+    """Bot所有の対応表でDiscord IDとWebメンバーIDを結び付ける。
+    強い整合性の取得と、管理用の保存・削除を提供する。
+    未登録と不正データ・保存先の障害を区別し、Web APIへは依存しない。"""
     @staticmethod
     def _data(item: Mapping[str, object]) -> MemberMapping:
         return MemberMapping(discord_id=string(item, "discordId"), member_id=string(item, "memberId"))

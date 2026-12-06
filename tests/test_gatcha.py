@@ -16,10 +16,11 @@ from discord_bot.interactions import parse_interaction
 from discord_bot.valueobjects.application_command_type import ApplicationCommandType
 from discord_bot.valueobjects.command_option_type import CommandOptionType
 from discord_bot.valueobjects.component_type import ComponentType
-from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, command, source_url
+from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, source_url
+from discord_bot.gatcha.command_parser import command
 from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
-from discord_bot.gatcha.service import Service
+from discord_bot.bootstrap import build_service as Service
 from discord_bot.gatcha.repositories import GatchaRepositories, SlashCommandsHistoryRepository, GatchaHistoryRepository, WorkRepository
 from discord_bot.gatcha.repositories.member_mapping_repository import MemberMappingRepository
 from discord_bot.gatcha.valueobjects.member_mapping import MemberMapping
@@ -65,11 +66,17 @@ def interaction(name='gatcha', options=None, *, guild=SOURCE, roles=()):
 
 
 def job(action='draw', job_id='job1', guild=DEST, **extra):
-    return {'id': job_id, 'action': {'command': 'gatcha', 'sub_command': action.replace('_', ' ')},
+    value = {'id': job_id, 'action': {'command': 'gatcha', 'sub_command': action.replace('_', ' ')},
             'guild_id': guild, 'channel_id': CHANNEL,
             'source_guild_id': SOURCE, 'timestamp': NOW * 1000,
             'created_at': NOW, 'deadline': NOW + 300, 'args': {}, 'token': 'test-token',
             'application_id': APP, **extra}
+    if action == 'auto':
+        value.pop('token', None)
+        value.pop('application_id', None)
+    if value['deadline'] < value['created_at']:
+        value['created_at'] = value['deadline']
+    return value
 
 
 def add_work(store, i=0, *, source=SOURCE, channel=CHANNEL, active=True):
@@ -80,6 +87,9 @@ def add_work(store, i=0, *, source=SOURCE, channel=CHANNEL, active=True):
 
 
 class CommandTests(unittest.TestCase):
+    """gatchaのコマンド入力と権限・選択肢の検証を確認する。
+    管理操作の実行条件、曜日・時刻・登録元の変換、受付経路を検証する。
+    外部依存は差し替え、キューやDiscordへ実際の操作を行わない。"""
     def test_draw_and_timer_offer_only_aitc_and_resolve_it_to_source_guild(self):
         definition = json.loads((Path(__file__).resolve().parents[1] / 'commands/gatcha.json').read_text(encoding='utf-8'))
         draw = next(option for option in definition['options'] if option['name'] == 'draw')
@@ -228,14 +238,15 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(candidates(works, set(), recent), [])
 
     def test_intake_defers_public_draw_and_delays_worker_until_ack(self):
+        from discord_bot.bootstrap import interaction_dependencies
         from discord_bot.interactions import dispatch
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         queue = Mock()
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), \
-             patch('discord_bot.gatcha.intake.Discord.acknowledge', return_value=True) as callback, \
+             patch('discord_bot.gatcha.transport.Discord.acknowledge', return_value=True) as callback, \
              patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
-            result = dispatch(request, Config(APP, b'0' * 32, frozenset({SOURCE})))
+            result = dispatch(request, Config(APP, b'0' * 32, frozenset({SOURCE})), interaction_dependencies())
         self.assertIsNone(result)
         self.assertEqual(callback.call_args.args[1], {'type': 5, 'data': {'flags': 0}})
         self.assertEqual(queue.send_message.call_args.kwargs['DelaySeconds'], 3)
@@ -256,6 +267,9 @@ class CommandTests(unittest.TestCase):
 
 
 class DeliveryTests(unittest.TestCase):
+    """作品の抽選・公開配信・管理操作と、その復旧動作を検証する。
+    候補の除外、設定世代、重複ジョブ、履歴確定と障害時の挙動を確認する。
+    保存先・時計・抽選・Discordを差し替え、結果を再現可能にする。"""
     def setUp(self):
         self.store = MemoryTable()
         self.repositories = GatchaRepositories(table=self.store)
@@ -270,10 +284,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.guild_member.return_value = None
         self.discord.reply.return_value = self.discord.post.return_value = {'id': SENT}
         self.lookup.resolve.return_value = 'alice'
-        self.service = Service(self.repositories, self.discord, self.lookup, SOURCE, {SOURCE, DEST}, 'https://a-i-t-c.com', clock=lambda: NOW)
-        self.selection = patch('discord_bot.gatcha.service.choose', side_effect=lambda values: values[0])
-        self.selection.start()
-        self.addCleanup(self.selection.stop)
+        self.service = Service(self.repositories, self.discord, self.lookup, SOURCE, {SOURCE, DEST}, 'https://a-i-t-c.com', clock=lambda: NOW, choose_work=lambda values: values[0])
 
     def state(self, identifier='job1'):
         records = [value for value in self.store.items.values() if value.get('job_id') == identifier
@@ -310,7 +321,7 @@ class DeliveryTests(unittest.TestCase):
         other_source = str(int(SOURCE) + 10)
         self.store.put(f'SOURCES|{other_source}', CHANNEL, channel_id=CHANNEL, active=True)
         add_work(self.store, 6, source=other_source)
-        with patch('discord_bot.gatcha.service.choose', side_effect=lambda values: values[0]) as choose_work:
+        with patch.object(self.service.delivery, 'choose_work', side_effect=lambda values: values[0]) as choose_work:
             self.service.process(job())
         choices = choose_work.call_args.args[0]
         self.assertCountEqual([work.message_id for work in choices], expected)
@@ -368,7 +379,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_success_metadata_and_state_share_one_item_with_immutable_creation_time(self):
         identifier = add_work(self.store)
-        self.service.clock = lambda: NOW + 30
+        self.service.clock = self.service.delivery.clock = lambda: NOW + 30
         self.service.process(job())
         record = self.store.get_job(job())
         self.assertEqual(record['timestamp'], NOW * 1000)
@@ -402,7 +413,7 @@ class DeliveryTests(unittest.TestCase):
              patch.object(runtime, 'aws', return_value=(self.repositories, None, session)), \
              patch('discord_bot.gatcha.transport.Discord', return_value=self.discord), \
              patch.object(runtime, 'member_mappings', return_value=self.lookup), \
-             patch('discord_bot.gatcha.service.Service', side_effect=lambda *args: Service(*args, clock=lambda: NOW)), \
+             patch('discord_bot.bootstrap.build_service', side_effect=lambda *args, **kwargs: Service(*args, clock=lambda: NOW)), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', BOT_TOKEN_PARAMETER_NAME='/bot/token'):
             for _ in range(2):
                 self.assertEqual(worker.lambda_handler(event, None), {'batchItemFailures': []})
@@ -421,7 +432,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_manual_draws_can_run_repeatedly_at_the_same_time_in_different_channels(self):
         add_work(self.store)
-        self.service.clock = Mock(return_value=NOW + 0.25)
+        self.service.clock = self.service.delivery.clock = Mock(return_value=NOW + 0.25)
         for index in range(3):
             identifier = f'user-{index}'
             self.service.process(job(job_id=identifier, channel_id=str(int(CHANNEL) + index)))
@@ -453,7 +464,7 @@ class DeliveryTests(unittest.TestCase):
         normal = self.discord.message.side_effect
         self.discord.message.side_effect = lambda channel, identifier: (
             (_ for _ in ()).throw(DiscordError(404, 10008)) if identifier == identifiers[10] else normal(channel, identifier))
-        with patch('discord_bot.gatcha.service.choose', side_effect=lambda values: values[0]):
+        with patch.object(self.service.delivery, 'choose_work', side_effect=lambda values: values[0]):
             self.service.process(job())
         self.assertEqual(self.state(), 'SUCCESS')
         self.assertEqual(self.discord.message.call_count, 2)
@@ -571,7 +582,7 @@ class DeliveryTests(unittest.TestCase):
         master = MemoryTable()
         repository = MemberMappingRepository(table=master)
         repository.save(MemberMapping(AUTHOR, 'alice'))
-        self.service.lookup = repository
+        self.service.delivery.preparer.lookup = repository
         with patch.object(master, 'get_item', side_effect=ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'GetItem')):
             with self.assertRaises(ClientError):
                 self.service.process(job())
@@ -651,6 +662,9 @@ class DeliveryTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
+    """DynamoDBとDiscordの通信・保存形式の契約を検証する。
+    Queryのページング、添付と表示部品のJSON化、定時ジョブの生成を確認する。
+    実HTTPやAWSの代わりにモックを使い、要求内容を検査する。"""
     def test_recent_success_query_pages_past_empty_and_partial_filtered_pages(self):
         table = Mock()
         pk = history_partition(DEST, SOURCE, 'MANUAL')

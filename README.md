@@ -34,6 +34,10 @@ DynamoDBへの読み書きは `discord_bot/gatcha/repositories/` の種別別Rep
 
 メンバーIDの逆引きは `MemberMappingRepository` が別テーブルの `MasterTable` を直接参照します。Web側の逆引きAPI・API ID・SigV4呼び出しは使用しません。
 
+## コード構成
+
+[コードの責務と変更の進め方](docs/code-structure.md) に、入力変換・依存注入・ジョブ型・状態遷移・配信準備・通知再試行の境界をまとめています。
+
 ## ローカル検証
 
 PowerShell 7.4 以降、uv、Python 3.13 を使います。AWS CLI v2 はデプロイと Discord コマンド管理で必要です。

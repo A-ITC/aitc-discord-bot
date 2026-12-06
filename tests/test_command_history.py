@@ -8,13 +8,18 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 from discord_bot.commands.history import history_job
 from discord_bot.config import Config
-from discord_bot.interactions import dispatch
+from discord_bot.interactions import dispatch as _dispatch
+from discord_bot.bootstrap import interaction_dependencies
+
+def dispatch(request, config):
+    return _dispatch(request, config, interaction_dependencies())
+
 from discord_bot.responses import RequestError
 from discord_bot.gatcha import runtime
 from discord_bot.gatcha.errors import Retryable
 from discord_bot.gatcha.domain import ADMIN_ROLE_ID
 from discord_bot.gatcha.repositories import GatchaRepositories
-from discord_bot.gatcha.service import Service
+from discord_bot.bootstrap import build_service as Service
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 from discord_bot.gatcha.valueobjects.command_action import CommandAction
 from fake_dynamodb import MemoryTable
@@ -31,6 +36,9 @@ def interaction(name='ping', options=None):
 
 
 class CommandHistoryTests(unittest.TestCase):
+    """コマンド受付と非同期処理をまたぐ履歴の整合性を検証する。
+    受付の重複、管理操作、手動抽選と自動投稿の履歴分離を確認する。
+    メモリー上のRepositoryと依存の差し替えで、外部通信を行わず実行する。"""
     def setUp(self):
         self.table, self.queue = MemoryTable(), Mock()
         self.repositories = GatchaRepositories(table=self.table)
@@ -42,8 +50,8 @@ class CommandHistoryTests(unittest.TestCase):
         for context in patches:
             context.start()
             self.addCleanup(context.stop)
-        callback = patch('discord_bot.gatcha.intake.Discord.acknowledge', return_value=True)
-        error_reply = patch('discord_bot.gatcha.intake.Discord.reply')
+        callback = patch('discord_bot.gatcha.transport.Discord.acknowledge', return_value=True)
+        error_reply = patch('discord_bot.gatcha.transport.Discord.reply')
         self.callback, self.error_reply = callback.start(), error_reply.start()
         self.addCleanup(callback.stop)
         self.addCleanup(error_reply.stop)
@@ -76,7 +84,8 @@ class CommandHistoryTests(unittest.TestCase):
     def test_ping_has_one_command_history_with_empty_subcommand_and_no_tokens(self):
         request = interaction()
         for _ in range(2):
-            self.assertEqual(dispatch(request, self.config)['data']['content'], 'Pong!')
+            self.assertIsNone(dispatch(request, self.config))
+            self.assertEqual(self.callback.call_args.args[1]['data']['content'], 'Pong!')
         self.assertEqual(len(self.table.items), 1)
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='ping', sub_command=''))
@@ -188,6 +197,8 @@ class CommandHistoryTests(unittest.TestCase):
                             if not key[0].startswith('SLASH_COMMANDS_HISTORY|')}
         automatic = {**job, 'id': 'auto-job', 'action': {'command': 'gatcha', 'sub_command': 'auto'},
                      'timer_version': 'v1'}
+        automatic.pop('token')
+        automatic.pop('application_id')
         self.repositories.timers.save(GUILD, channel_id=CHANNEL, source_guild_id=GUILD,
                                       slots=[{'day': 0, 'hour': 9}], revision='v1')
         self.discord.post.return_value = {'id': '666666666666666666'}

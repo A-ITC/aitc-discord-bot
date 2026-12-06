@@ -2,6 +2,7 @@
 from collections.abc import Mapping
 
 from botocore.exceptions import ClientError
+from ..budget import bounded_timeout
 
 
 def conditional(error):
@@ -9,6 +10,9 @@ def conditional(error):
 
 
 class DynamoRepository[T]:
+    """DynamoDBを利用するRepositoryの共通操作を提供する。
+    強い整合性の取得・ページング付きQuery・世代付き保存を扱う。
+    具体的なキーと値への変換は派生Repositoryが担当する。"""
     def __init__(self, *, table):
         self._table = table
 
@@ -17,7 +21,9 @@ class DynamoRepository[T]:
         raise NotImplementedError
 
     def _get(self, pk: str, sk: str) -> T | None:
+        bounded_timeout(5)
         item = self._table.get_item(Key={"PK": pk, "SK": sk}, ConsistentRead=True).get("Item")
+        bounded_timeout(5)
         return self._data(item) if item is not None else None
 
     def _query(self, pk: str, *, prefix=None, latest=None, status=None) -> list[T]:
@@ -32,7 +38,9 @@ class DynamoRepository[T]:
             kwargs.update(ScanIndexForward=False, Limit=latest)
         result: list[T] = []
         while True:
+            bounded_timeout(5)
             page = self._table.query(**kwargs)
+            bounded_timeout(5)
             result.extend(self._data(item) for item in page.get("Items", []))
             if latest is not None and len(result) >= latest:
                 return result[:latest]

@@ -1,4 +1,5 @@
 import json
+import logging
 
 from .commands.ping import execute
 from .commands.history import history_job
@@ -7,6 +8,10 @@ from .interaction_types import interaction_types
 from .responses import RequestError, message
 from .valueobjects.application_command_type import ApplicationCommandType
 from .valueobjects.interaction_type import InteractionType
+from .gatcha.ports import InteractionDependencies
+from .gatcha.jobs import HistoryIdentity
+from .gatcha.domain import interaction_token
+from .gatcha.valueobjects.history_status import HistoryStatus
 
 
 def _unique_object(pairs):
@@ -40,8 +45,9 @@ def _typed_interaction(interaction):
         raise RequestError(400, "invalid_options") from None
 
 
-def dispatch(interaction: dict, config: Config) -> dict | None:
-    interaction = _typed_interaction(interaction)
+def dispatch(interaction: dict, config: Config, dependencies: InteractionDependencies) -> dict | None:
+    if not isinstance(interaction.get("type"), InteractionType):
+        interaction = _typed_interaction(interaction)
     kind = interaction["type"]
     if kind == InteractionType.PING:
         return {"type": 1}
@@ -64,28 +70,26 @@ def dispatch(interaction: dict, config: Config) -> dict | None:
     if ((data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "gatcha")
             or (data["type"] == ApplicationCommandType.MESSAGE and data["name"] in ("gatcha register", "gatcha remove"))):
         from .gatcha.intake import accept
-        return accept(interaction, config, job)
-    from .gatcha.runtime import aws
-    from .gatcha.errors import InvalidCommand
-    from .gatcha.valueobjects.history_status import HistoryStatus
-    history = aws()[0].slash_commands_history
-    history.receive(job)
+        return accept(interaction, config, job, dependencies.intake)
+    identity = HistoryIdentity.from_job(job)
+    if data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "ping":
+        if "options" in data and data["options"] != []:
+            history = dependencies.history()
+            history.receive(identity)
+            history.record_intake_failure(identity, retry=False, result="invalid_options")
+            raise RequestError(400, "invalid_options")
+        response, status, result = execute(), HistoryStatus.SUCCESS, "completed"
+    else:
+        response, status, result = message("このコマンドは現在利用できません。"), HistoryStatus.FAILED, "unsupported_command"
+    # Initial response is independent of the latency and availability of the audit store.
+    target = {"id": job["id"], "application_id": config.application_id,
+              "token": interaction_token(interaction.get("token"))}
+    dependencies.intake.responder.acknowledge(target, response)
     try:
-        if data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "ping":
-            if "options" in data and data["options"] != []:
-                raise RequestError(400, "invalid_options")
-            response = execute()
-            history.update_pending(job, status=HistoryStatus.SUCCESS)
-            return response
-        history.update_pending(job, status=HistoryStatus.FAILED, result="unsupported_command")
-        return message("このコマンドは現在利用できません。")
-    except InvalidCommand as error:
-        history.update_pending(job, status=HistoryStatus.FAILED, result="invalid_command")
-        return message(str(error))
-    except RequestError as error:
-        history.update_pending(job, status=HistoryStatus.FAILED, result=error.reason)
-        raise
-    except Exception:
-        # SQS may already have accepted a job; keep it eligible for execution/retry.
-        history.update_pending(job, status=HistoryStatus.RETRY, result="intake_failure")
-        raise
+        history = dependencies.history()
+        history.receive(identity)
+        history.update_pending(identity, status=status, result=result)
+    except Exception as error:
+        logging.getLogger("discord_bot").error("command audit job=%s exception_type=%s",
+                                               identity.job_id, type(error).__name__)
+    return None

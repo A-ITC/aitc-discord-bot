@@ -3,6 +3,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class ScheduleSlot:
+    """週内の投稿曜日と時刻を表す不変の値。
+    曜日は月曜始まりの0〜6、時刻は0〜23の整数として検証する。
+    分を持たないJSTの投稿枠として、タイマーの照合に使用する。"""
     day: int
     hour: int
 

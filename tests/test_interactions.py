@@ -28,7 +28,7 @@ from fake_dynamodb import MemoryTable
 
 interactions.LOGGER.propagate = False
 COMMAND = {"type": 2, "id": "333333333333333333", "application_id": APP_ID,
-           "guild_id": GUILD_ID, "channel_id": "444444444444444444", "member": {},
+           "token": "test-token", "guild_id": GUILD_ID, "channel_id": "444444444444444444", "member": {},
            "data": {"type": 1, "name": "ping"}}
 
 
@@ -42,22 +42,31 @@ def event_for(payload, *, key=KEY, timestamp=None, encoded=False):
 
 
 class HandlerTests(unittest.TestCase):
+    """HTTP受付ハンドラーの署名検証・入力処理・応答を検証する。
+    改ざんや不正な実行先の拒否、初回応答、安全なログを確認する。
+    履歴とDiscord応答を差し替え、実際の通信なしで実行する。"""
     def setUp(self):
         self.table = MemoryTable()
         self.repositories = GatchaRepositories(table=self.table)
         aws = patch.object(runtime, 'aws', return_value=(self.repositories, None, None))
         aws.start()
         self.addCleanup(aws.stop)
+        callback = patch("discord_bot.gatcha.transport.Discord.acknowledge", return_value=True)
+        self.callback = callback.start()
+        self.addCleanup(callback.stop)
 
     def invoke(self, event, status):
         result = interactions.lambda_handler(event, None)
         self.assertEqual(result["statusCode"], status, result)
+        if status == 202:
+            self.assertEqual(result["body"], "")
+            return self.callback.call_args.args[1]
         self.assertEqual(result["headers"]["content-type"], "application/json")
         return json.loads(result["body"])
 
     def test_ping_command_and_no_network(self):
         with patch("socket.socket", side_effect=AssertionError("network call")):
-            body = self.invoke(event_for(COMMAND), 200)
+            body = self.invoke(event_for(COMMAND), 202)
         self.assertEqual(body, {"type": 4, "data": {"content": "Pong!", "flags": 64, "allowed_mentions": {"parse": []}}})
 
     def test_discord_ping_needs_no_guild(self):
@@ -119,12 +128,12 @@ class HandlerTests(unittest.TestCase):
     def test_unsupported_interactions_and_commands(self):
         for kind in (0, 3, 4, 5, 99):
             self.invoke(event_for({"type": kind}), 400)
-        body = self.invoke(event_for(COMMAND | {"data": {"type": 1, "name": "old"}}), 200)
+        body = self.invoke(event_for(COMMAND | {"data": {"type": 1, "name": "old"}}), 202)
         self.assertEqual(body["data"]["flags"], 64)
         for data in (None, {}, {"type": True, "name": "ping"}, {"type": 1, "name": "ping", "options": None},
                      {"type": 1, "name": "ping", "options": [{"name": "extra"}]}, {"type": 1, "name": 1}):
             self.invoke(event_for(COMMAND | {"data": data}), 400)
-        self.invoke(event_for(COMMAND | {"data": {"type": 1, "name": "ping", "options": []}}), 200)
+        self.invoke(event_for(COMMAND | {"data": {"type": 1, "name": "ping", "options": []}}), 202)
 
     def test_http_routing_and_bad_events(self):
         self.invoke(None, 400)
@@ -140,7 +149,7 @@ class HandlerTests(unittest.TestCase):
         secret = "sensitive-token-and-profile"
         event = event_for(COMMAND | {"token": secret, "user": {"username": secret}})
         with self.assertLogs(interactions.LOGGER, "INFO") as logs:
-            self.invoke(event, 200)
+            self.invoke(event, 202)
         self.assertNotIn(secret, "".join(logs.output))
         with patch.object(interactions, "dispatch", side_effect=RuntimeError(secret)):
             with self.assertLogs(interactions.LOGGER, "INFO") as logs:
@@ -158,6 +167,9 @@ class HandlerTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    """設定値の検証と、ハンドラーの初期読み込み時の性質を確認する。
+    不正なID・公開鍵・許可ギルドを拒否し、重複ギルドの整理を検証する。
+    別プロセスでimportし、読み込み時の通信やAWS SDK初期化を検出する。"""
     def test_invalid_config_and_deduplication(self):
         config = Config.from_environment(TEST_ENV | {"ALLOWED_GUILD_IDS": f"{GUILD_ID},{GUILD_ID}"})
         self.assertEqual(config.guild_ids, frozenset([GUILD_ID]))

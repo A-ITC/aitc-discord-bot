@@ -9,6 +9,9 @@ from discord_bot.gatcha.valueobjects.weekday import Weekday
 
 
 class WeekdayTests(unittest.TestCase):
+    """曜日を表す値オブジェクトの検証と不変性を確認する。
+    有効な選択値から曜日番号への変換、不正値の拒否を検証する。
+    値に基づく比較とハッシュの動作も固定する。"""
     def test_valid_weekdays_keep_their_value_and_convert_to_schedule_numbers(self):
         for index, value in enumerate(('MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')):
             with self.subTest(day=value):

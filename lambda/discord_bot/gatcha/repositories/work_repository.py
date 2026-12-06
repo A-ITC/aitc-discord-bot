@@ -6,6 +6,9 @@ from ..valueobjects.work import Work
 
 
 class WorkRepository(DynamoRepository[Work]):
+    """登録元ギルド・チャンネル・メッセージで作品を識別して保存する。
+    登録状態の取得・一覧・世代付きの登録解除を提供する。
+    削除済み投稿の無効化では、管理操作の世代を維持する。"""
     _data = staticmethod(work)
 
     def find_by_id(self, guild_id: str, channel_id: str, message_id: str) -> Work | None:

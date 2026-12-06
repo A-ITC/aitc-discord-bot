@@ -8,6 +8,9 @@ from .work_repository import WorkRepository
 
 
 class GatchaRepositories:
+    """gatchaで使用する種別ごとのRepositoryを組み立てる。
+    一つのDynamoDBテーブルを各Repositoryへ共有する。
+    ジョブの履歴識別情報から、投稿履歴とコマンド履歴を選択する。"""
     def __init__(self, *, table):
         self.sources = SourceChannelRepository(table=table)
         self.works = WorkRepository(table=table)
@@ -17,5 +20,5 @@ class GatchaRepositories:
         self.delivery_locks = DeliveryLockRepository(table=table)
 
     def history_for(self, job) -> GatchaHistoryRepository | SlashCommandsHistoryRepository:
-        from ...commands.history import is_gatcha_post
-        return self.gatcha_history if is_gatcha_post(job) else self.slash_commands_history
+        from ..jobs import HistoryIdentity
+        return self.gatcha_history if HistoryIdentity.from_job(job).is_posting else self.slash_commands_history

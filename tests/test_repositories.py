@@ -30,6 +30,9 @@ def job(action='draw', **values):
 
 
 class RepositoryTests(unittest.TestCase):
+    """種別ごとのRepositoryのキー・変換・条件付き更新を検証する。
+    保存範囲、管理世代、リース、履歴とロック、不変の戻り値を確認する。
+    メモリー上のDynamoDB代替実装を使い、実際のAWSへ接続しない。"""
     def setUp(self):
         self.table = MemoryTable()
         self.repositories = GatchaRepositories(table=self.table)

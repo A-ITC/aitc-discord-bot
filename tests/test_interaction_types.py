@@ -17,6 +17,9 @@ from discord_bot.valueobjects.interaction_type import InteractionType
 
 
 class DiscordTypeTests(unittest.TestCase):
+    """Discordの数値種別を表すEnumの契約を検証する。
+    定義値の対応と、不正な型・未定義値の拒否を確認する。
+    同じ数値でも、異なる種別や生の整数と等しく扱われないことを保証する。"""
     def test_named_values_match_the_discord_protocol(self):
         definitions = (
             (InteractionType, ('PING', 'APPLICATION_COMMAND', 'MESSAGE_COMPONENT',
@@ -67,6 +70,9 @@ class DiscordTypeTests(unittest.TestCase):
 
 
 class InteractionTypeParsingTests(unittest.TestCase):
+    """Interaction内の種別変換と、入れ子の引数解析を検証する。
+    変換の再適用、不正な型や構造の拒否、元データの保持を確認する。
+    コマンド以外のInteractionでは、無関係なデータを変換しないことも確かめる。"""
     def nested_command(self):
         return {'type': 2, 'data': {'type': 1, 'name': 'future', 'options': [
             {'type': 2, 'name': 'group', 'options': [

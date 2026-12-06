@@ -5,13 +5,14 @@ import os
 
 from discord_bot.gatcha import runtime
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
+from discord_bot.gatcha.jobs import HistoryIdentity
 
 LOGGER = logging.getLogger("discord_bot.gatcha")
 LOGGER.setLevel(logging.INFO)
 
 
 def lambda_handler(event, context):
-    from discord_bot.gatcha.service import Service
+    from discord_bot.bootstrap import build_service
     from discord_bot.gatcha.transport import Discord
     from botocore.config import Config
 
@@ -21,8 +22,9 @@ def lambda_handler(event, context):
         Name=os.environ["BOT_TOKEN_PARAMETER_NAME"], WithDecryption=True)["Parameter"]
     if token.get("Type") != "SecureString" or not token.get("Value"):
         raise ValueError("Bot token must be SecureString")
-    service = Service(repositories, Discord(token["Value"]), runtime.member_mappings(), source,
-                      set(os.environ["ALLOWED_GUILD_IDS"].split(",")), profile)
+    service = build_service(repositories, Discord(token["Value"]), runtime.member_mappings(), source,
+                      set(os.environ["ALLOWED_GUILD_IDS"].split(",")), profile,
+                      remaining_millis=getattr(context, "get_remaining_time_in_millis", None))
     failures = []
     for record in event["Records"]:
         try:
@@ -30,7 +32,8 @@ def lambda_handler(event, context):
                 raise ValueError("Expected SQS event")
             job = json.loads(record["body"])
             service.process(job)
-            state = repositories.history_for(job).find_by_job(job)
+            identity = HistoryIdentity.from_job(job)
+            state = repositories.history_for(identity).find_by_job(identity)
             LOGGER.info("gatcha job=%s result=%s", job["id"], state.status if state is not None else HistoryStatus.UNKNOWN)
         except Exception as error:
             # No bodies, tokens, HTTP paths or exception values in logs.

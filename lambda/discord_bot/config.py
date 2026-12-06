@@ -10,6 +10,9 @@ SNOWFLAKE = re.compile(r"[0-9]{17,20}\Z")
 
 @dataclass(frozen=True)
 class Config:
+    """署名検証と実行先の制限に使う、秘密情報を含まない設定を保持する。
+    環境変数から生成する際にApplication ID・公開鍵・許可ギルドを検証する。
+    生成した設定は不変とし、HTTP受付処理へまとめて渡す。"""
     application_id: str
     public_key: bytes
     guild_ids: frozenset[str]

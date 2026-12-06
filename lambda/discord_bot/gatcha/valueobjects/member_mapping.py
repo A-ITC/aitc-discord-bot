@@ -13,6 +13,9 @@ def validate_discord_id(value):
 
 @dataclass(frozen=True, slots=True)
 class MemberMapping:
+    """DiscordユーザーIDとWebメンバーIDの対応を表す不変の値。
+    生成時にDiscord IDの形式と、メンバーIDの長さ・使用文字を検証する。
+    プロフィールへのリンク作成に使い、Web側のメンバー存在確認は行わない。"""
     discord_id: str
     member_id: str
 

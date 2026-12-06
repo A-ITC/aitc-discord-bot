@@ -33,8 +33,3 @@ def history_job(interaction):
         raise RequestError(400, "invalid_command_context")
     return {**values, "action": command_action(interaction["data"]),
             "timestamp": (int(values["id"]) >> 22) + 1420070400000, "args": {}}
-
-
-def is_gatcha_post(job):
-    action = job["action"]
-    return action["command"] == "gatcha" and action["sub_command"] in ("draw", "auto")

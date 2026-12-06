@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / 'lambda'))
 from discord_bot.gatcha import runtime
 from discord_bot.gatcha.domain import ADMIN_ROLE_ID
 from discord_bot.gatcha.repositories import GatchaRepositories
-from discord_bot.gatcha.service import Service
+from discord_bot.bootstrap import build_service as Service
 from discord_bot.gatcha.transport import DiscordError
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 from discord_bot.commands.history import history_job
@@ -25,6 +25,9 @@ NOW = 1000000
 
 
 class CallbackIntakeTests(unittest.TestCase):
+    """署名付きコマンドの初回応答とジョブ投入の順序を検証する。
+    AWS初期化前の応答、権限拒否、投入結果不明と重複受信を確認する。
+    HTTPとAWSをモックし、Tokenのログ漏出も検出する。"""
     def setUp(self):
         self.table, self.queue = MemoryTable(), Mock()
         self.repositories = GatchaRepositories(table=self.table)
@@ -196,9 +199,14 @@ class CallbackIntakeTests(unittest.TestCase):
             import json, sys
             from unittest.mock import patch
             from discord_bot.config import Config
+            from discord_bot.bootstrap import interaction_dependencies
             from discord_bot.interactions import dispatch
             from discord_bot.gatcha import runtime
-            class CallbackReached(Exception): pass
+            class CallbackReached(Exception):
+                """初回応答の通信処理へ到達したことを知らせるテスト用例外。
+                別プロセスの受付テストで、Callbackに到達した時点で処理を止める。
+                その時点でAWS SDKの初期化や通信が起きていないことを確認する。"""
+                pass
             def callback(*args, **kwargs):
                 assert 'boto3' not in sys.modules
                 assert 'botocore' not in sys.modules
@@ -209,7 +217,7 @@ class CallbackIntakeTests(unittest.TestCase):
             with patch.object(runtime, 'settings', return_value=(request['guild_id'], 'https://example.com')), \\
                  patch.object(runtime, 'aws', side_effect=AssertionError('AWS before callback')) as aws, \\
                  patch('discord_bot.gatcha.transport.request', side_effect=callback):
-                try: dispatch(request, config)
+                try: dispatch(request, config, interaction_dependencies())
                 except CallbackReached: pass
                 else: raise AssertionError('No callback')
                 aws.assert_not_called()

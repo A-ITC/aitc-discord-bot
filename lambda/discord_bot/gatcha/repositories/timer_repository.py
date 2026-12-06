@@ -4,6 +4,9 @@ from ..valueobjects.timer import Timer
 
 
 class TimerRepository(DynamoRepository[Timer]):
+    """投稿先ギルドごとの自動投稿設定を保存する。
+    投稿先・登録元・投稿枠を世代付きで置換する。
+    停止時も世代を残し、古い設定ジョブによる自動投稿の復活を防ぐ。"""
     _data = staticmethod(timer)
 
     def find_by_guild(self, guild_id: str) -> Timer | None:

@@ -39,11 +39,13 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 ## 実行と保存
 
+/ping はCallback APIでPongを先に返し、その後で履歴を記録します。履歴保存障害は監査エラーログへ記録し、初回応答を妨げません。
+
 受付LambdaはDiscordの署名・許可サーバー・管理者ロール・引数を検証し、gatchaのコマンドについてはAWS SDKを初期化する前に `POST /interactions/<id>/<token>/callback` で仮応答（type 5）を送信します。手動抽選は公開、それ以外は本人向けの「処理中」表示です。Bot TokenやSSMの取得は不要で、この通信のタイムアウトは2秒です。初回応答はDiscordの3秒制限内に完了する必要があります。
 
 仮応答後にDynamoDBへコマンド履歴を保存し、SQSへ投入します。受信HTTPリクエストには本文なしの202を返し、本文取得・再添付・公開や管理操作はワーカーLambdaが担当します。実行結果は既存の `PATCH /webhooks/<application-id>/<token>/messages/@original` で仮応答を編集して伝えます。SQSの3秒遅延は維持します。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
 
-ロールや引数の不備はCallback APIで本人向けのエラー（type 4）を先に送り、履歴を `FAILED` にしてジョブを投入しません。Callbackの失敗・送信結果不明時もジョブは投入しません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenには従来のHTTP本文によるエラー応答と履歴保存を使用します。
+ロールや引数の不備はCallback APIで本人向けのエラー（type 4）を先に送り、履歴を `FAILED` にしてジョブを投入しません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenには従来のHTTP本文によるエラー応答と履歴保存を使用します。
 
 仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付ログの `stage=acknowledged` と `stage=queued`、コマンド履歴を照合してください。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
 
@@ -55,7 +57,7 @@ DynamoDBでは登録元を `SOURCES|<source-guild>` / `<channel-id>`、作品1�
 
 保存先とのやりとりは、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・ロックの各Repositoryを通じて行います。コマンド実行処理やhandlerはキー・DynamoDB条件式を組み立てず、Repositoryの `save`、`find_by_id`、`claim` などを呼び出します。
 
-管理操作の実処理は `discord_bot/gatcha/subcommands.py` の `ChannelAddSubcommand`、`ChannelRemoveSubcommand`、`RegisterSubcommand`、`RemoveSubcommand`、`TimerConfigSubcommand`、`TimerRemoveSubcommand` が担当します。各クラスの `execute(job)` は対象の検証・Repositoryへの保存を行い、返信文を返します。`Service.manage` は共通の実行ギルド確認、クラスの選択、返信と成功履歴の更新を担当します。
+管理操作の実処理は `discord_bot/gatcha/subcommands.py` の `ChannelAddSubcommand`、`ChannelRemoveSubcommand`、`RegisterSubcommand`、`RemoveSubcommand`、`TimerConfigSubcommand`、`TimerRemoveSubcommand` が担当します。各クラスの `execute(job)` は対象の検証・Repositoryへの保存を行い、返信文を返します。ManagementService は実行ギルドの確認と操作の選択を担当し、各操作には必要なRepositoryだけを注入します。操作の反映後に NOTIFYING と結果を保存し、ResultNotifier が返信します。通知の一時障害では操作を再適用せず、保存した結果だけを再通知します。詳しい責務は [コード構成](code-structure.md) を参照してください。
 
 `SLASH_COMMANDS_HISTORY` は `ping` と `gatcha draw` を含む全コマンドの受付・実行結果を保存します。`action` は `{"command":"gatcha","sub_command":"channel add"}` のようなmapとし、pingの `sub_command` は空文字列です。手動抽選はこのコマンド履歴に加え、選ばれた作品と投稿結果を `GATCHA_HISTORY` に記録します。自動投稿は `GATCHA_HISTORY` のみです。
 
@@ -66,6 +68,7 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 - `DELIVERED` の再処理は履歴の確定だけを行い、Discordへ再送しません。
 - 通信タイムアウト、送信の5xx、送信途中のワーカー停止は `UNKNOWN` として再送を止めます。未配信の可能性を許容し、重複回避を優先する運用です。
 - 自動投稿の期限は予定日時から300秒です。SQS再配信でも元の期限を引き継ぎ、期限後は投稿しません。手動の期限は受付から14分です。
+- 配信準備は作品一覧・成功履歴の取得を含む35秒の共通予算で制限し、Lambdaの残り時間から状態保存用の10秒を予約します。HTTPの各読み取りでも残り時間を確認します。
 - キュー可視性90秒、ワーカー上限60秒、ジョブとロックのリース80秒です。最大受信回数5回でDLQへ移します。DLQを再投入する場合も、期限と送信状態を確認してください。`UNKNOWN` を機械的にリセットしないでください。
 
 キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBやログには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログはジョブID・結果・例外型に限定し、本文・添付・Token・署名付きURLを出しません。

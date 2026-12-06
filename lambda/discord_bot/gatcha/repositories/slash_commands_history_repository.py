@@ -1,6 +1,7 @@
 from botocore.exceptions import ClientError
 
 from ..valueobjects.history_status import HistoryStatus
+from ..jobs import HistoryIdentity
 from .dynamo_repository import conditional
 from .job_history_repository import JobHistoryRepository
 from .item_converters import slash_commands_history
@@ -8,20 +9,32 @@ from ..valueobjects.slash_commands_history import SlashCommandsHistory
 
 
 class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory]):
+    """コマンドの受付と実行結果を実行ギルドごとに保存する。
+    操作名と対象情報を記録し、受信の重複で既存履歴を初期化しない。
+    受付失敗の記録では、ワーカーが処理中または完了した状態を保護する。"""
     _data = staticmethod(slash_commands_history)
 
     def _partition(self, job):
-        if job["action"] == {"command": "gatcha", "sub_command": "auto"}:
+        identity = HistoryIdentity.from_job(job)
+        if identity.action.command == "gatcha" and identity.action.sub_command == "auto":
             raise ValueError("Automatic posts are not slash commands")
-        return f"SLASH_COMMANDS_HISTORY|{job['guild_id']}"
+        return f"SLASH_COMMANDS_HISTORY|{identity.guild_id}"
 
     def _metadata(self, job):
-        metadata = super()._metadata(job)
-        for name, attribute in (("guild", "target_guild_id"), ("channel", "target_channel_id"),
-                                ("message_id", "target_message_id"), ("slots", "target_slots")):
-            if name in job.get("args", {}):
-                metadata[attribute] = job["args"][name]
+        identity = HistoryIdentity.from_job(job)
+        metadata = super()._metadata(identity)
+        for name in ("target_guild_id", "target_channel_id", "target_message_id"):
+            if (value := getattr(identity, name)) is not None:
+                metadata[name] = value
+        if identity.target_slots:
+            metadata["target_slots"] = [{"day": slot.day, "hour": slot.hour} for slot in identity.target_slots]
         return metadata
+
+    def record_intake_failure(self, identity: HistoryIdentity, *, retry: bool, result: str) -> bool:
+        """An intake retry must never reopen a job already owned by a worker."""
+        return self._update_pending(identity,
+            status=HistoryStatus.RETRY if retry else HistoryStatus.FAILED, result=result,
+            extra_protected=(HistoryStatus.RUNNING, HistoryStatus.SENDING, HistoryStatus.NOTIFYING))
 
     def receive(self, job):
         """Persist receipt once without resetting a retried interaction's state."""
@@ -34,12 +47,15 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
                 raise
 
     def update_pending(self, job, *, status, **values) -> bool:
+        return self._update_pending(job, status=status, **values)
+
+    def _update_pending(self, job, *, status, extra_protected=(), **values) -> bool:
         """Record a result without regressing an already completed command."""
         if status == HistoryStatus.SUCCESS:
             values.setdefault("result", "completed")
         update = self._update_request(job, status=status, **values)
         update["ExpressionAttributeNames"]["#s"] = "status"
-        protected = [state for state in HistoryStatus if state.is_terminal]
+        protected = [state for state in HistoryStatus if state.is_terminal] + list(extra_protected)
         if status != HistoryStatus.SUCCESS:
             protected.append(HistoryStatus.DELIVERED)
         conditions = []

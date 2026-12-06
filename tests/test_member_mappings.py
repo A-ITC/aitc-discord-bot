@@ -24,6 +24,9 @@ DISCORD_ID = '555555555555555555'
 
 
 class MemberMappingTests(unittest.TestCase):
+    """DiscordとWebメンバーの対応表と、その実行時の組み立てを検証する。
+    保存・更新・削除・強い整合性の取得、不正データと障害の扱いを確認する。
+    Web APIへの依存を持たず、Bot所有のテーブルを使うことを確かめる。"""
     def test_valid_mapping_round_trips_and_updates_only_the_same_discord_id(self):
         table = MemoryTable()
         repository = MemberMappingRepository(table=table)
@@ -88,6 +91,9 @@ class MemberMappingTests(unittest.TestCase):
 
 
 class MappingImportTests(unittest.TestCase):
+    """運用CSVからメンバー対応表を取り込む処理を検証する。
+    複数Discord ID・除外行・重複や不正値・削除と事前検証を確認する。
+    AWS依存をモックし、プレビューで書き込みが起きないことも確かめる。"""
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

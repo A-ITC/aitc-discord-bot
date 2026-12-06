@@ -2,11 +2,11 @@
 import logging
 import time
 
-from . import runtime
 from .domain import interaction_token
 from .errors import InvalidCommand
-from .transport import Discord, DiscordError
-from .valueobjects.history_status import HistoryStatus
+from .errors import DiscordError
+from .ports import IntakeDependencies
+from .jobs import HistoryIdentity
 from ..responses import message
 
 LOGGER = logging.getLogger("discord_bot.gatcha")
@@ -20,20 +20,20 @@ def _log_failure(job_id, stage, error):
                  error.code if isinstance(error, DiscordError) else None)
 
 
-def accept(interaction, config, receipt) -> dict | None:
+def accept(interaction, config, receipt, dependencies: IntakeDependencies) -> dict | None:
     started = time.perf_counter()
     try:
         token = interaction_token(interaction.get("token"))
     except InvalidCommand as error:
         # An invalid callback token cannot be used; preserve the inline rejection/audit path.
-        history = runtime.aws()[0].slash_commands_history
-        history.receive(receipt)
-        history.update_pending(receipt, status=HistoryStatus.FAILED, result="invalid_command")
+        history = dependencies.history()
+        history.receive(HistoryIdentity.from_job(receipt))
+        history.record_intake_failure(HistoryIdentity.from_job(receipt), retry=False, result="invalid_command")
         return message(str(error))
-    callback_job = {**receipt, "application_id": config.application_id, "token": token}
+    callback_job = {"id": receipt["id"], "application_id": config.application_id, "token": token}
     validation_error = None
     try:
-        job = runtime.prepare(interaction, config)
+        job = dependencies.prepare(interaction, config)
         initial = {"type": 5, "data": {"flags": 0 if job["action"]["sub_command"] == "draw" else 64}}
     except InvalidCommand as error:
         job = receipt
@@ -41,7 +41,7 @@ def accept(interaction, config, receipt) -> dict | None:
         initial = message(validation_error)
 
     # This path uses only the standard library; no Bot Token or AWS SDK is needed.
-    responder = Discord("")
+    responder = dependencies.responder
     try:
         newly_acknowledged = responder.acknowledge(callback_job, initial)
     except Exception as error:
@@ -53,14 +53,14 @@ def accept(interaction, config, receipt) -> dict | None:
     history = None
     enqueue_attempted = False
     try:
-        repositories, queue, _ = runtime.aws()
-        history = repositories.slash_commands_history
-        history.receive(job)
+        history = dependencies.history()
+        identity = HistoryIdentity.from_job(job)
+        history.receive(identity)
         if validation_error is not None:
-            history.update_pending(job, status=HistoryStatus.FAILED, result="invalid_command")
+            history.record_intake_failure(identity, retry=False, result="invalid_command")
             return None
         enqueue_attempted = True
-        runtime.enqueue(job, queue)
+        dependencies.queue.enqueue(job)
         LOGGER.info("gatcha intake job=%s stage=queued duration_ms=%.3f",
                     receipt["id"], (time.perf_counter() - started) * 1000)
     except Exception as error:
@@ -68,9 +68,8 @@ def accept(interaction, config, receipt) -> dict | None:
         notify = newly_acknowledged and validation_error is None
         if history is not None:
             try:
-                applied = history.update_pending(job,
-                    status=HistoryStatus.RETRY if enqueue_attempted else HistoryStatus.FAILED,
-                    result="intake_failure")
+                applied = history.record_intake_failure(HistoryIdentity.from_job(job),
+                    retry=enqueue_attempted, result="intake_failure")
                 # A worker may already have completed an ambiguously accepted send.
                 notify = notify and applied
             except Exception as history_error:

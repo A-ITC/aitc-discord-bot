@@ -3,29 +3,31 @@ from botocore.exceptions import ClientError
 
 from ..valueobjects.history_status import HistoryStatus
 from ..valueobjects.job_history import JobHistory
+from ..jobs import HistoryIdentity
 from .dynamo_repository import DynamoRepository, conditional
 
 
 class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
-    _UPDATE_FIELDS = frozenset(("status", "leaseUntil", "result"))
+    """投稿履歴とコマンド履歴に共通する実行状態の保存を担当する。
+    固定キーの生成・リース取得・条件付き状態遷移を提供する。
+    保存可能な属性を制限し、返信Tokenやジョブの識別情報の変更を拒否する。"""
+    _UPDATE_FIELDS = frozenset(("status", "leaseUntil", "result", "notification_text", "completion_status"))
 
     def _partition(self, job):
         raise NotImplementedError
 
     def _key(self, job):
-        return {"PK": self._partition(job), "SK": f"{int(job['timestamp']):016d}|{job['id']}"}
+        identity = HistoryIdentity.from_job(job)
+        return {"PK": self._partition(identity), "SK": f"{identity.timestamp_ms:016d}|{identity.job_id}"}
 
     def _metadata(self, job):
-        # Allowlist only durable fields, never the interaction token or whole job body.
-        action = job["action"]
-        if (not isinstance(action, dict) or set(action) != {"command", "sub_command"}
-                or not isinstance(action["command"], str) or not action["command"]
-                or not isinstance(action["sub_command"], str)):
-            raise ValueError("Expected a command/sub_command action map")
-        metadata = {"job_id": job["id"], "action": action, "timestamp": int(job["timestamp"]),
-                    "guild_id": job["guild_id"], "channel_id": job["channel_id"]}
-        if "source_guild_id" in job:
-            metadata["source_guild_id"] = job["source_guild_id"]
+        identity = HistoryIdentity.from_job(job)
+        metadata = {"job_id": identity.job_id,
+                    "action": {"command": identity.action.command, "sub_command": identity.action.sub_command},
+                    "timestamp": identity.timestamp_ms, "guild_id": identity.guild_id,
+                    "channel_id": identity.channel_id}
+        if identity.source_guild_id is not None:
+            metadata["source_guild_id"] = identity.source_guild_id
         return metadata
 
     def find_by_job(self, job) -> T | None:
@@ -47,6 +49,24 @@ class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
 
     def update(self, job, **values):
         self._table.update_item(**self._update_request(job, **values))
+
+    def transition(self, identity: HistoryIdentity, *, from_states, status, **values) -> bool:
+        """Compare and change one execution state atomically."""
+        request = self._update_request(identity, status=status, **values)
+        request["ExpressionAttributeNames"]["#state"] = "status"
+        allowed = []
+        for index, state in enumerate(from_states):
+            key = f":from{index}"
+            request["ExpressionAttributeValues"][key] = state.value
+            allowed.append(key)
+        try:
+            self._table.update_item(**request,
+                ConditionExpression="attribute_exists(PK) AND #state IN (" + ", ".join(allowed) + ")")
+            return True
+        except ClientError as error:
+            if not conditional(error):
+                raise
+            return False
 
     def claim(self, job, now) -> T | None:
         try:

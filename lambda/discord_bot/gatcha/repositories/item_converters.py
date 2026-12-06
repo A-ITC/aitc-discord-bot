@@ -89,6 +89,9 @@ def timer(item: Mapping[str, object]) -> Timer:
 
 
 class HistoryFields(TypedDict):
+    """各種履歴の変換処理で共有する属性の型。
+    ジョブ識別情報・実行状態・リース・通知結果を宣言する。
+    DynamoDBの属性を検証した後、履歴の値オブジェクト生成へ渡す。"""
     job_id: str
     timestamp: int
     guild_id: str
@@ -97,6 +100,8 @@ class HistoryFields(TypedDict):
     source_guild_id: str | None
     lease_until: int | None
     result: str | None
+    notification_text: str | None
+    completion_status: HistoryStatus | None
 
 
 def history_fields(item: Mapping[str, object]) -> HistoryFields:
@@ -104,7 +109,9 @@ def history_fields(item: Mapping[str, object]) -> HistoryFields:
                 guild_id=string(item, "guild_id"), channel_id=string(item, "channel_id"),
                 status=HistoryStatus(item.get("status")),
                 source_guild_id=string(item, "source_guild_id", optional=True),
-                lease_until=integer(item, "leaseUntil", optional=True), result=string(item, "result", optional=True))
+                lease_until=integer(item, "leaseUntil", optional=True), result=string(item, "result", optional=True),
+                notification_text=string(item, "notification_text", optional=True),
+                completion_status=HistoryStatus(item["completion_status"]) if "completion_status" in item else None)
 
 
 def gatcha_history(item: Mapping[str, object]) -> GatchaHistory:
