@@ -90,8 +90,6 @@ class MemoryTable:
                 allowed = old is None or old.get('status') not in protected
             elif ':delivered' in values:
                 allowed = old is not None and old.get('status') in (values[':delivered'], values[':done'])
-            elif ':next' in values:
-                allowed = old is None or old['nextAt'] <= values[':now'] or old['jobId'] == values[':job']
             elif ConditionExpression == 'attribute_exists(PK)':
                 allowed = old is not None
             else:

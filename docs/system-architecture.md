@@ -39,7 +39,7 @@ HTTP受付では `parse_interaction` が次の数値を `discord_bot/valueobject
 
 各型は整数値を持つEnumで、異なる種類の同じ数値を区別します。bool・float・文字列・未定義値は検証エラーとなり、HTTP受付では400を返します。元の数値は `.value` で取得できます。受信オブジェクトを変換しても元の辞書は変更せず、応答のtypeや引数のvalue、resolved内のメッセージのtypeなどはこの変換の対象にしません。定義値はDiscord公式の [Interaction Type](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-type) と [Application Command／Option Type](https://docs.discord.com/developers/interactions/application-commands#application-command-types) に合わせています。
 
-ObjectTableの7種のデータ操作は `discord_bot/gatcha/repositories/` へ集約し、ワーカー処理と定時起動handlerに `GatchaRepositories` を渡します。MasterTableは別の `MemberMappingRepository` が担当します。各Repositoryがキーと条件式を管理し、実行処理はデータのIDと状態を使って操作します。
+ObjectTableの6種のデータ操作は `discord_bot/gatcha/repositories/` へ集約し、ワーカー処理と定時起動handlerに `GatchaRepositories` を渡します。MasterTableは別の `MemberMappingRepository` が担当します。各Repositoryがキーと条件式を管理し、実行処理はデータのIDと状態を使って操作します。
 
 DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-${Environment}` です。stateful側の `Environment` は `dev` / `prod` を受け取り、既定値は `prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
 

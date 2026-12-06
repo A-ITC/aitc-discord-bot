@@ -291,15 +291,6 @@ class RepositoryTests(unittest.TestCase):
         locks.release('destination', 'source', 'MANUAL', 'new-owner')
         locks.acquire('destination', 'source', 'MANUAL', 'owner', 182)
 
-    def test_cooldown_is_per_destination_and_allows_the_same_job_to_retry(self):
-        cooldowns = self.repositories.cooldowns
-        self.assertTrue(cooldowns.try_acquire('destination', 'job', 100))
-        self.assertFalse(cooldowns.try_acquire('destination', 'other', 129))
-        self.assertTrue(cooldowns.try_acquire('other-destination', 'other', 100))
-        self.assertTrue(cooldowns.try_acquire('destination', 'job', 129))
-        self.assertFalse(cooldowns.try_acquire('destination', 'other', 130))
-        self.assertTrue(cooldowns.try_acquire('destination', 'other', 159))
-
     def test_unexpected_dynamodb_failures_are_never_treated_as_conditional_conflicts(self):
         cases = (
             ('sources', 'save', ('source', 'channel'), {'active': True, 'revision': '100'}, 'put_item'),
@@ -311,7 +302,6 @@ class RepositoryTests(unittest.TestCase):
             ('slash_commands_history', 'update_pending', (job('register'),), {'status': HistoryStatus.SUCCESS}, 'update_item'),
             ('delivery_locks', 'acquire', ('destination', 'source', 'MANUAL', 'job', 100), {}, 'put_item'),
             ('delivery_locks', 'release', ('destination', 'source', 'MANUAL', 'job'), {}, 'delete_item'),
-            ('cooldowns', 'try_acquire', ('destination', 'job', 100), {}, 'update_item'),
         )
         for name, method, args, kwargs, operation in cases:
             with self.subTest(repository=name, method=method):

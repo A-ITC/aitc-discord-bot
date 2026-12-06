@@ -313,7 +313,7 @@ Copy-Item .\config\member-mappings.example.csv .\config\member-mappings.csv
 | Webメンバー対応が登録済みの投稿者 | プロフィールボタンが表示され、ログイン後に閲覧できる |
 | 対応未登録の投稿者 | ボタンを省略して投稿される |
 | 設定したJSTの曜日・時刻 | 自動投稿される |
-| 同じ投稿先での手動連続抽選 | 30秒のクールダウンが適用される |
+| 同じ投稿先での手動連続抽選 | クールダウンなしで連続抽選できる。同時実行は配信ロックで順に処理する |
 | コマンド履歴 | `SLASH_COMMANDS_HISTORY` にpingやgatchaの受付・結果が記録される |
 | 投稿履歴 | `GATCHA_HISTORY` に投稿結果が記録され、成功時は `SUCCESS` になる |
 

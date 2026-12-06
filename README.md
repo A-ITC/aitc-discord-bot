@@ -8,7 +8,7 @@
 
 [新規環境へのデプロイ手順](docs/new-environment-deployment.md) に、Discord・AWSの準備、環境別設定、2つのスタックの作成、コマンド登録と初期データの登録を順にまとめています。
 
-[DynamoDBデータ設計](docs/data-tables.md) に、ObjectTableの7種類のデータとMasterTableのメンバー対応表、キー・属性・JSON例、履歴内の実行状態、保持方針をまとめています。[対応表の管理手順](docs/member-mappings.md) からCSV登録・更新・削除を行います。
+[DynamoDBデータ設計](docs/data-tables.md) に、ObjectTableの6種類のデータとMasterTableのメンバー対応表、キー・属性・JSON例、履歴内の実行状態、保持方針をまとめています。[対応表の管理手順](docs/member-mappings.md) からCSV登録・更新・削除を行います。
 
 ## システム構成
 
@@ -30,7 +30,7 @@ flowchart LR
 
 Lambdaのhandlerは `interactions_handler.py`（HTTP受付）、`gatcha_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルと共通の `discord_bot/` パッケージを同じZIPへ梱包します。
 
-DynamoDBへの読み書きは `discord_bot/gatcha/repositories/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロック・クールダウンの7つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
+DynamoDBへの読み書きは `discord_bot/gatcha/repositories/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロックの6つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
 
 メンバーIDの逆引きは `MemberMappingRepository` が別テーブルの `MasterTable` を直接参照します。Web側の逆引きAPI・API ID・SigV4呼び出しは使用しません。
 

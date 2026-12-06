@@ -38,6 +38,7 @@ APP = '111111111111111111'
 AUTHOR = '555555555555555555'
 SENT = '666666666666666666'
 NOW = 1000000
+ORIGINAL_URL = f'https://discord.com/channels/{SOURCE}/{CHANNEL}/444444444444444444'
 
 
 def history_partition(guild, source_guild, mode):
@@ -266,6 +267,7 @@ class DeliveryTests(unittest.TestCase):
             'timestamp': '2026-01-01T00:00:00Z',
             'author': {'id': AUTHOR, 'username': 'alice', 'avatar': None}}
         self.discord.attachments.return_value = []
+        self.discord.guild_member.return_value = None
         self.discord.reply.return_value = self.discord.post.return_value = {'id': SENT}
         self.lookup.resolve.return_value = 'alice'
         self.service = Service(self.repositories, self.discord, self.lookup, SOURCE, {SOURCE, DEST}, 'https://a-i-t-c.com', clock=lambda: NOW)
@@ -324,7 +326,28 @@ class DeliveryTests(unittest.TestCase):
         history = self.history(source=other_source)[0]
         self.assertEqual(history['message_id'], identifier)
         self.assertEqual(history['source_url'], source_url(other_source, CHANNEL, identifier))
+        self.discord.guild_member.assert_called_once_with(other_source, AUTHOR)
+        heading = self.discord.reply.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
+        self.assertEqual(heading, f'# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\naliceさん (<@{AUTHOR}>) からの投稿\n'
+                                 f'https://discord.com/channels/{other_source}/{CHANNEL}/{identifier}')
         self.assertEqual(self.history(), [])
+
+    def test_original_guild_nickname_is_used_in_the_delivered_work(self):
+        add_work(self.store)
+        self.discord.guild_member.return_value = {'nick': 'AITCの名前'}
+        self.service.process(job())
+        self.discord.guild_member.assert_called_once_with(SOURCE, AUTHOR)
+        heading = self.discord.reply.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
+        self.assertIn(f'\n🎲ガチャ結果\nAITCの名前さん (<@{AUTHOR}>) からの投稿\n', heading)
+        self.assertEqual(self.state(), 'SUCCESS')
+
+    def test_temporary_guild_member_failure_retries_before_sending(self):
+        add_work(self.store)
+        self.discord.guild_member.side_effect = Retryable('member_lookup')
+        with self.assertRaises(Retryable):
+            self.service.process(job())
+        self.assertEqual(self.state(), 'RETRY')
+        self.discord.reply.assert_not_called()
 
     def test_other_sources_and_destinations_do_not_exclude_current_works(self):
         ids = [add_work(self.store, i) for i in range(11)]
@@ -396,12 +419,24 @@ class DeliveryTests(unittest.TestCase):
         self.service.process(job(job_id='manual'))
         self.assertEqual(self.history()[0]['message_id'], ids[10])
 
-    def test_cooldown_is_shared_between_users_and_channels_in_a_guild(self):
+    def test_manual_draws_can_run_repeatedly_at_the_same_time_in_different_channels(self):
         add_work(self.store)
+        self.service.clock = Mock(return_value=NOW + 0.25)
+        for index in range(3):
+            identifier = f'user-{index}'
+            self.service.process(job(job_id=identifier, channel_id=str(int(CHANNEL) + index)))
+            self.assertEqual(self.state(identifier), 'SUCCESS')
+        self.assertEqual(len(self.history()), 3)
+        self.assertEqual(self.discord.reply.call_count, 3)
+        self.assertFalse(any(pk.startswith('COOLDOWN#') for pk, _ in self.store.items))
+
+    def test_legacy_manual_cooldown_records_do_not_block_draws(self):
+        add_work(self.store)
+        self.store.put(f'COOLDOWN#{DEST}', 'MANUAL', nextAt=NOW + 3600, jobId='old-job')
         self.service.process(job())
-        self.service.process(job(job_id='other-user'))
         self.assertEqual(len(self.history()), 1)
-        self.assertEqual(self.state('other-user'), 'FAILED')
+        self.assertEqual(self.state(), 'SUCCESS')
+        self.assertEqual(self.store.get(f'COOLDOWN#{DEST}', 'MANUAL')['jobId'], 'old-job')
 
     def test_deleted_message_is_retained_disabled_and_redrawn(self):
         first, second = add_work(self.store), add_work(self.store, 1)
@@ -528,7 +563,7 @@ class DeliveryTests(unittest.TestCase):
         self.service.process(job())
         outgoing = self.discord.reply.call_args.args[1]
         self.assertEqual(len(outgoing['components'][0]['components']), 4)
-        self.assertEqual(outgoing['components'][0]['components'][-1]['content'], '元の投稿日時：<t:1767225600:f>')
+        self.assertEqual(outgoing['components'][0]['components'][-1]['content'], '-# 元の投稿日時：<t:1767225600:f>')
         self.assertEqual(self.state(), 'SUCCESS')
 
     def test_master_table_failure_retries_before_posting_and_recovery_uses_the_mapping(self):
@@ -572,12 +607,12 @@ class DeliveryTests(unittest.TestCase):
         self.service.process(job('register', job_id='denied', guild=SOURCE, args={'message_id': identifier}))
         self.assertEqual(self.state('denied'), 'FAILED')
 
-    def test_busy_guild_is_retried_before_consuming_cooldown(self):
+    def test_busy_guild_is_retried_before_preparing_delivery(self):
         self.repositories.delivery_locks.acquire(DEST, SOURCE, 'MANUAL', 'another-job', NOW)
         with self.assertRaises(Retryable):
             self.service.process(job())
         self.assertEqual(self.state(), 'RETRY')
-        self.assertIsNone(self.store.get(f'COOLDOWN#{DEST}', 'MANUAL'))
+        self.discord.message.assert_not_called()
         self.discord.reply.assert_not_called()
 
     def test_temporary_read_failure_retries_without_disabling_work(self):
@@ -686,26 +721,28 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(table.update_item.call_args.kwargs['Key'], update['Key'])
 
     def test_file_and_image_components_reference_uploaded_files(self):
-        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '作品 @everyone',
+        message = {'author': {'id': AUTHOR, 'username': 'alice', 'global_name': 'Alice *作品*'}, 'content': '作品 @everyone',
                    'timestamp': '2026-01-01T00:00:00Z', 'edited_timestamp': '2026-02-01T00:00:00Z'}
         files = [{'filename': 'image.png', 'gallery': True, 'spoiler': False},
                  {'filename': 'audio.mp3', 'gallery': False, 'spoiler': True}]
-        result = payload(message, files, 'https://a-i-t-c.com', 'alice')
+        result = payload(message, files, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
         self.assertEqual(result['flags'], 32768)
         self.assertEqual(result['allowed_mentions'], {'parse': []})
         parts = result['components'][0]['components']
         self.assertIs(result['components'][0]['type'], ComponentType.CONTAINER)
         self.assertIs(parts[0]['type'], ComponentType.SECTION)
         self.assertIs(parts[0]['components'][0]['type'], ComponentType.TEXT_DISPLAY)
-        self.assertEqual(parts[0]['components'][0]['content'], f'# ✉️ AITC 作品ランダムガチャ 🎲\n<@{AUTHOR}> の投稿')
+        self.assertEqual(parts[0]['components'][0]['content'],
+                         f'# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\nAlice \\*作品\\*さん (<@{AUTHOR}>) からの投稿\n{ORIGINAL_URL}')
         self.assertIs(parts[0]['accessory']['type'], ComponentType.THUMBNAIL)
-        self.assertIs(parts[1]['type'], ComponentType.TEXT_DISPLAY)
-        self.assertIs(parts[2]['type'], ComponentType.SEPARATOR)
-        self.assertTrue(parts[2]['divider'])
+        self.assertIs(parts[1]['type'], ComponentType.SEPARATOR)
+        self.assertTrue(parts[1]['divider'])
+        self.assertIs(parts[2]['type'], ComponentType.TEXT_DISPLAY)
+        self.assertEqual(parts[2]['content'], message['content'])
         self.assertIs(parts[3]['type'], ComponentType.MEDIA_GALLERY)
         self.assertIs(parts[4]['type'], ComponentType.FILE)
         self.assertIs(parts[5]['type'], ComponentType.TEXT_DISPLAY)
-        self.assertEqual(parts[5]['content'], '元の投稿日時：<t:1767225600:f>')
+        self.assertEqual(parts[5]['content'], '-# 元の投稿日時：<t:1767225600:f>')
         self.assertIs(parts[6]['type'], ComponentType.SEPARATOR)
         self.assertIs(parts[-1]['type'], ComponentType.SECTION)
         self.assertIs(parts[-1]['accessory']['type'], ComponentType.BUTTON)
@@ -721,11 +758,42 @@ class ProtocolTests(unittest.TestCase):
                                   ([{'filename': 'clip.mp4', 'gallery': True, 'spoiler': False}], ComponentType.MEDIA_GALLERY),
                                   ([{'filename': 'audio.mp3', 'gallery': False, 'spoiler': False}], ComponentType.FILE)):
             with self.subTest(media_type=media_type):
-                parts = payload(message, files, 'https://a-i-t-c.com', None)['components'][0]['components']
+                parts = payload(message, files, 'https://a-i-t-c.com', None, source_url=ORIGINAL_URL)['components'][0]['components']
                 self.assertIs(parts[0]['type'], ComponentType.SECTION)
                 self.assertEqual(parts[1], {'type': ComponentType.SEPARATOR, 'divider': True})
                 self.assertIs(parts[2]['type'], media_type)
-                self.assertEqual(parts[3], {'type': ComponentType.TEXT_DISPLAY, 'content': '元の投稿日時：<t:1767225600:f>'})
+                self.assertEqual(parts[3], {'type': ComponentType.TEXT_DISPLAY, 'content': '-# 元の投稿日時：<t:1767225600:f>'})
+
+    def test_author_name_prefers_guild_nickname_then_global_name_then_username(self):
+        for nickname, global_name, expected in (('名前*作品*', '全体表示名', '名前\\*作品\\*'),
+                                                (None, '全体表示名', '全体表示名'),
+                                                ('', '全体表示名', '全体表示名'),
+                                                (None, None, 'alice')):
+            with self.subTest(nickname=nickname, global_name=global_name):
+                message = {'author': {'id': AUTHOR, 'username': 'alice', 'global_name': global_name},
+                           'content': '作品', 'timestamp': '2026-01-01T00:00:00Z'}
+                result = payload(message, [], 'https://a-i-t-c.com', None,
+                                 source_url=ORIGINAL_URL, nickname=nickname)
+                heading = result['components'][0]['components'][0]['components'][0]['content']
+                self.assertEqual(heading.splitlines()[1], '🎲ガチャ結果')
+                self.assertEqual(heading.splitlines()[2], f'{expected}さん (<@{AUTHOR}>) からの投稿')
+                self.assertEqual(result['allowed_mentions'], {'parse': []})
+
+    def test_guild_member_lookup_handles_missing_nickname_and_unavailable_members(self):
+        client = Discord('bot-token')
+        for status, body, expected in ((200, b'{"nick":"guild nickname"}', {'nick': 'guild nickname'}),
+                                       (200, b'{"nick":null}', {'nick': None}),
+                                       (404, b'{"code":10007}', None), (403, b'{"code":50001}', None)):
+            with self.subTest(status=status, body=body), \
+                 patch('discord_bot.gatcha.transport.request', return_value=(status, body)) as network:
+                self.assertEqual(client.guild_member(SOURCE, AUTHOR), expected)
+                self.assertEqual(network.call_args.args[1:3], ('GET', f'/api/v10/guilds/{SOURCE}/members/{AUTHOR}'))
+                self.assertEqual(network.call_args.args[3]['Authorization'], 'Bot bot-token')
+        for status, error_type in ((429, Retryable), (503, Retryable), (404, DiscordError)):
+            with self.subTest(status=status), \
+                 patch('discord_bot.gatcha.transport.request', return_value=(status, b'{"code":10004}')), \
+                 self.assertRaises(error_type):
+                client.guild_member(SOURCE, AUTHOR)
 
     def test_transport_distinguishes_uncertain_writes_and_retryable_reads(self):
         client = Discord('private-token')
@@ -749,7 +817,7 @@ class ProtocolTests(unittest.TestCase):
             files = Discord('token').attachments(message)
         self.assertEqual(network.call_count, len(originals))
         self.assertTrue(all(file['data'] == b'data' for file in files))
-        parts = payload(message, files, 'https://a-i-t-c.com', 'alice')['components'][0]['components']
+        parts = payload(message, files, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)['components'][0]['components']
         gallery = next(part for part in parts if part['type'] == ComponentType.MEDIA_GALLERY)
         self.assertEqual([item['media']['url'] for item in gallery['items']], [
             'attachment://0-image.png', 'attachment://1-clip.mp4', 'attachment://2-SPOILER_clip.webm',
@@ -822,7 +890,7 @@ class ProtocolTests(unittest.TestCase):
                        {'filename': 'audio.mp3', 'gallery': False, 'spoiler': True, 'data': b'audio-data'}]
         for files in ([], attachments):
             with self.subTest(attachments=bool(files)):
-                outgoing = payload(message, files, 'https://a-i-t-c.com', 'alice')
+                outgoing = payload(message, files, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
                 with patch('discord_bot.gatcha.transport.request', return_value=(200, b'{"id":"123"}')) as network:
                     Discord('private-bot-token').reply(job(), outgoing, files)
                 headers, body = network.call_args.args[3:5]

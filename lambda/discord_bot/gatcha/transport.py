@@ -91,6 +91,15 @@ class Discord:
     def message(self, channel_id, message_id):
         return self.call("GET", f"/channels/{snowflake(channel_id)}/messages/{snowflake(message_id)}")
 
+    def guild_member(self, guild_id, user_id):
+        try:
+            return self.call("GET", f"/guilds/{snowflake(guild_id)}/members/{snowflake(user_id)}")
+        except DiscordError as error:
+            if error.status == 403 or (error.status == 404 and error.code == 10007):
+                # Nicknames are optional; a departed/inaccessible member must not hide a work.
+                return None
+            raise
+
     def acknowledge(self, job, payload) -> bool:
         try:
             self.call("POST", f"/interactions/{snowflake(job['id'])}/{job['token']}/callback",

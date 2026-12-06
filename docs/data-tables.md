@@ -18,7 +18,7 @@ CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc
 
 複数種類のアイテムを1つのテーブルに格納し、キーの接頭辞で識別します。登録元と作品は登録元ギルドごと、投稿履歴は投稿先ギルド・登録元ギルド・手動／自動ごとに分けます。作品の投稿履歴は `GATCHA_HISTORY`、全コマンドの受付・実行履歴は `SLASH_COMMANDS_HISTORY` に保存します。登録元の選択リストは現在 `AITC`（値 `aitc`）のみで、その実IDは `GatchaSourceGuildId` から解決します。
 
-DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX時刻のミリ秒、`leaseUntil`、`until`、`nextAt` は秒です。以下のJSON例はDynamoDBの型付き形式ではなく、通常のJSONで表します。
+DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX時刻のミリ秒、`leaseUntil` と `until` は秒です。以下のJSON例はDynamoDBの型付き形式ではなく、通常のJSONで表します。
 
 既存データはない前提の変更です。旧形式のキー・独立したジョブ状態・旧SQSジョブを読み替える互換処理や、データ移行処理は設けません。
 
@@ -32,7 +32,6 @@ DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX�
 | 投稿履歴・実行状態 | `GATCHA_HISTORY\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 投稿先・登録元・手動／自動 |
 | コマンド履歴・実行状態 | `SLASH_COMMANDS_HISTORY\|<execution-guild-id>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | コマンドを実行したギルド |
 | 配信ロック | `LOCK\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `STATE` | 投稿履歴と同じ単位 |
-| クールダウン | `COOLDOWN#<destination-guild-id>` | `MANUAL` | 投稿先ギルド |
 
 `mode` は `MANUAL` または `AUTO` です。表内の `\|` はMarkdown用のエスケープで、保存値には通常の `|` を使います。独立した `JOB#<job-id>` アイテムは作成しません。
 
@@ -272,9 +271,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 JSON例の時刻とIDは説明用です。Discord送信とDynamoDB更新は一括確定できません。`DELIVERED` の成功確定と `SENDING` の確認はジョブ期限判定より先に行います。`UNKNOWN` は実投稿と照合して判断し、機械的にリセットしないでください。
 
-## 配信ロックとクールダウン
-
-### 配信ロック
+## 配信ロック
 
 配信ロックは投稿先・登録元・手動／自動ごとに取得し、`owner` にジョブID、`until` に取得時刻から80秒後を保存します。アイテムがない、または期限切れの場合だけ条件付きPutで取得し、自分が所有する場合だけ削除します。管理操作はこのロックを取得しません。
 
@@ -283,20 +280,11 @@ JSON例の時刻とIDは説明用です。Discord送信とDynamoDB更新は一�
 - `PK`: `LOCK|<destination-guild-id>|<source-guild-id>|<mode>`。投稿先ギルドと元作品の登録元ギルドのDiscord IDに、手動の `MANUAL` または自動の `AUTO` を連結します。投稿履歴と同じ区分で配信を排他制御します。
 - `SK`: `STATE` の固定値です。区分ごとに1件のロックを保持し、所有するジョブIDはキーではなく `owner` 属性へ保存します。
 
-### クールダウン
-
-手動のクールダウンは投稿先ギルドごとに30秒です。`COOLDOWN#<guild-id>` / `MANUAL` に `nextAt` と `jobId` を保存し、ユーザー・実行チャンネル・登録元によらず共有します。ロック取得後、作品選択前に判定するため、最終的な投稿成功だけで決まる制限ではありません。自動投稿には適用しません。
-
-キーには次の値を保存します。
-
-- `PK`: `COOLDOWN#<destination-guild-id>`。`destination-guild-id` は手動抽選の投稿先ギルドのDiscord IDです。チャンネルIDやユーザーIDは含めません。
-- `SK`: `MANUAL` の固定値です。投稿先ギルドごとに手動抽選のクールダウンを1件保持し、直前に取得したジョブIDは `jobId` 属性へ保存します。
-
 ## 主なアクセスパターンと保持
 
 `repositories/DynamoRepository` の共通処理が強い整合性の読み取り、Queryのページング、管理世代を比較した保存を担当します。Scanやインデックスは使いません。ワーカーは種別別Repositoryを通じて作品・設定・履歴を読み書きし、定時起動Lambdaは `TimerRepository.list_active`、受付Lambdaはコマンド履歴のPut・UpdateとSQS送信を行います。受付LambdaのDynamoDB権限は `SLASH_COMMANDS_HISTORY|*` のみに限定します。
 
-TTLや定期削除はありません。登録元・作品の解除は無効化、タイマー停止は停止世代の保存です。ロックは解放時に削除し、履歴とクールダウンは処理後も残ります。`leaseUntil`、`until`、`nextAt` はアプリケーション上の判定時刻です。
+TTLや定期削除はありません。登録元・作品の解除は無効化、タイマー停止は停止世代の保存です。ロックは解放時に削除し、履歴は処理後も残ります。`leaseUntil` と `until` はアプリケーション上の判定時刻です。旧クールダウンの `COOLDOWN#` アイテムが残っていても参照・更新せず、抽選を制限しません。
 
 元投稿本文、添付本体、署名付きCDN URL、投稿者名・アイコンは配信時に取得し、DynamoDBへ保存しません。Interaction Token、アプリケーションID、受付時刻・期限はSQSで引き継ぎます。履歴へは上記の必要なメタデータと既知の管理操作対象だけを保存し、Tokenやジョブ本文全体は保存しません。Bot TokenはParameter StoreのSecureString、Discord IDとWebメンバーIDの対応はBot所有のMasterTableで管理します。
 
@@ -315,7 +303,7 @@ TTLや定期削除はありません。登録元・作品の解除は無効化�
 | `SlashCommandsHistoryRepository` | `SlashCommandsHistory`。`action` は `CommandAction`、`target_slots` は `ScheduleSlot` のタプル |
 | `MemberMappingRepository` | `MemberMapping`。`resolve` はメンバーIDの文字列または `None` |
 
-呼出側は `work.message_id` や `history.status` のように属性を参照します。履歴の `lease_until` は保存属性 `leaseUntil` に対応します。停止済みの `Timer` では投稿先チャンネル・登録元が `None`、`slots` が空タプルになり、未確定の履歴項目も `None` で表します。配信ロックとクールダウンの操作はアイテムを返さず、既存の成功・競合判定を維持します。
+呼出側は `work.message_id` や `history.status` のように属性を参照します。履歴の `lease_until` は保存属性 `leaseUntil` に対応します。停止済みの `Timer` では投稿先チャンネル・登録元が `None`、`slots` が空タプルになり、未確定の履歴項目も `None` で表します。配信ロックの操作はアイテムを返さず、既存の成功・競合判定を維持します。
 
 | 種別 | Repository | 主な操作 |
 | --- | --- | --- |
@@ -325,7 +313,6 @@ TTLや定期削除はありません。登録元・作品の解除は無効化�
 | 投稿履歴・実行状態 | `GatchaHistoryRepository` | `find_by_job`、`claim`、`update`、`list_recent_successes`、`complete_delivery` |
 | 全コマンド履歴・実行状態 | `SlashCommandsHistoryRepository` | `receive`、`find_by_job`、`claim`、`update`、`update_pending` |
 | 配信ロック | `DeliveryLockRepository` | `acquire`、`release` |
-| クールダウン | `CooldownRepository` | `try_acquire` |
 | メンバー対応表（MasterTable） | `MemberMappingRepository` | `find_by_discord_id`、`resolve`、`save`、`delete` |
 
 履歴2種は `JobHistoryRepository` を共通の親とし、生成時刻で固定したキー、リース取得、更新可能属性とaction mapの検証を共有します。投稿先・登録元・実行種別の投稿履歴区分と、実行ギルドごとのコマンド履歴区分は、それぞれの具体Repositoryが決めます。履歴の更新ではTokenやジョブID・生成時刻の書き換えを受け付けません。

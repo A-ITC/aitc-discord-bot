@@ -54,6 +54,7 @@ class CommandHistoryTests(unittest.TestCase):
                                              'content': 'work', 'attachments': [],
                                              'author': {'id': '555555555555555555', 'username': 'author'}}
         self.discord.attachments.return_value = []
+        self.discord.guild_member.return_value = None
         self.discord.reply.return_value = {'id': '666666666666666666'}
         self.service = Service(self.repositories, self.discord, Mock(resolve=Mock(return_value=None)),
                                GUILD, {GUILD}, 'https://example.com', clock=lambda: NOW)

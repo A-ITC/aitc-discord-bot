@@ -129,9 +129,6 @@ class Service:
             return
         self.repositories.delivery_locks.acquire(guild, source_guild, mode, job_id, int(self.clock()))
         try:
-            if mode == "MANUAL" and not self.repositories.cooldowns.try_acquire(guild, job_id, int(self.clock())):
-                self.fail(job, "このサーバーの抽選は30秒に1回です。少し待ってから実行してください。")
-                return
             channels = {c.channel_id for c in self.repositories.sources.list_active(source_guild)}
             works = [work for channel in sorted(channels)
                      for work in self.repositories.works.list_by_channel(source_guild, channel)]
@@ -153,9 +150,13 @@ class Service:
                     if not message.get("content") and not message.get("attachments"):
                         skipped.add(work.message_id)
                         continue
+                    author_member = self.discord.guild_member(source_guild, message["author"]["id"])
+                    nickname = author_member.get("nick") if author_member is not None else None
                     files = self.discord.attachments(message, int(job.get("attachment_limit", 24 * 1024 * 1024)))
                     member_id = self.lookup.resolve(message["author"]["id"])
-                    outgoing = payload(message, files, self.profile_base, member_id)
+                    original_url = source_url(source_guild, work.channel_id, work.message_id)
+                    outgoing = payload(message, files, self.profile_base, member_id,
+                                       source_url=original_url, nickname=nickname)
                 except DiscordError as error:
                     if error.status == 404 and error.code == 10008:
                         self.repositories.works.disable(source_guild, work.channel_id, work.message_id)
@@ -180,7 +181,7 @@ class Service:
                     history.update(job, status=HistoryStatus.EXPIRED)
                     return
                 delivery = {"source_channel_id": work.channel_id, "message_id": work.message_id,
-                            "source_url": source_url(source_guild, work.channel_id, work.message_id)}
+                            "source_url": original_url}
                 # This durable boundary precedes every write that could publish a work.
                 history.update(job, status=HistoryStatus.SENDING, **delivery)
                 try:
