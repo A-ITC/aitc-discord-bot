@@ -44,7 +44,7 @@ function Get-StatefulParameters {
         throw 'Stateful stack is not ready; deploy or import it before deploying the application'
     }
     $parameters = @{}
-    foreach ($name in 'GatchaTableName','GatchaTableArn','GatchaQueueUrl','GatchaQueueArn','GatchaDeadLetterQueueUrl') {
+    foreach ($name in 'MasterTableName','MasterTableArn','GatchaTableName','GatchaTableArn','GatchaQueueUrl','GatchaQueueArn','GatchaDeadLetterQueueUrl') {
         $output = @($response.Stacks[0].Outputs | Where-Object OutputKey -CEQ $name)
         if ($output.Count -ne 1 -or $output[0].OutputValue -isnot [string] -or [string]::IsNullOrWhiteSpace($output[0].OutputValue)) { throw "Missing stateful stack output: $name" }
         $parameters[$name] = $output[0].OutputValue
@@ -167,12 +167,74 @@ function Get-CommandDefinition {
     return $definition
 }
 
+function ConvertTo-ComparableCommandOptions {
+    param($Options)
+    if ($null -eq $Options) { return ,@() }
+    if ($Options -isnot [array]) { return ,$Options }
+    $normalized = foreach ($option in $Options) {
+        if ($option -isnot [Collections.IDictionary]) { $option; continue }
+        $copy = @{}
+        foreach ($key in $option.Keys) {
+            $value = $option[$key]
+            if ($key -in 'required','autocomplete' -and $value -is [bool] -and -not $value) { continue }
+            if ($key -in 'name_localizations','description_localizations' -and
+                ($null -eq $value -or ($value -is [Collections.IDictionary] -and $value.Count -eq 0))) { continue }
+            if ($key -in 'options','choices','channel_types' -and
+                ($null -eq $value -or ($value -is [array] -and $value.Count -eq 0))) { continue }
+            if ($key -eq 'options') { $value = ConvertTo-ComparableCommandOptions $value }
+            if ($key -eq 'choices' -and $value -is [array]) {
+                $value = @(foreach ($choice in $value) {
+                    if ($choice -isnot [Collections.IDictionary]) { $choice; continue }
+                    $normalizedChoice = @{}
+                    foreach ($choiceKey in $choice.Keys) {
+                        $choiceValue = $choice[$choiceKey]
+                        if ($choiceKey -eq 'name_localizations' -and
+                            ($null -eq $choiceValue -or ($choiceValue -is [Collections.IDictionary] -and $choiceValue.Count -eq 0))) { continue }
+                        $normalizedChoice[$choiceKey] = $choiceValue
+                    }
+                    $normalizedChoice
+                })
+            }
+            $copy[$key] = $value
+        }
+        $copy
+    }
+    return ,@($normalized)
+}
+
+function Find-CommandDefinitionDifference {
+    param($Actual, $Expected, [string]$Path)
+    if ($Actual -is [Collections.IDictionary] -and $Expected -is [Collections.IDictionary]) {
+        foreach ($key in @(@($Actual.Keys) + @($Expected.Keys) | Sort-Object -Unique -CaseSensitive)) {
+            if (-not $Actual.Contains($key) -or -not $Expected.Contains($key)) { return "$Path.$key" }
+            $difference = Find-CommandDefinitionDifference $Actual[$key] $Expected[$key] "$Path.$key"
+            if ($null -ne $difference) { return $difference }
+        }
+        return $null
+    }
+    if ($Actual -is [array] -and $Expected -is [array]) {
+        if ($Actual.Count -ne $Expected.Count) { return "$Path.Count" }
+        for ($index = 0; $index -lt $Expected.Count; $index++) {
+            $difference = Find-CommandDefinitionDifference $Actual[$index] $Expected[$index] "$Path[$index]"
+            if ($null -ne $difference) { return $difference }
+        }
+        return $null
+    }
+    if ((ConvertTo-CanonicalJson $Actual) -cne (ConvertTo-CanonicalJson $Expected)) { return $Path }
+    return $null
+}
+
 function Assert-CommandDefinition {
     param([hashtable]$Actual, [hashtable]$Expected)
     foreach ($key in $Expected.Keys) {
         $actualValue = $Actual[$key]
-        if ($key -eq 'options' -and $null -eq $actualValue) { $actualValue = @() }
-        if ((ConvertTo-CanonicalJson $actualValue) -cne (ConvertTo-CanonicalJson $Expected[$key])) { throw "Registered command differs: $key" }
+        $expectedValue = $Expected[$key]
+        if ($key -eq 'options') {
+            $actualValue = ConvertTo-ComparableCommandOptions $actualValue
+            $expectedValue = ConvertTo-ComparableCommandOptions $expectedValue
+        }
+        $difference = Find-CommandDefinitionDifference $actualValue $expectedValue $key
+        if ($null -ne $difference) { throw "Registered command differs: $difference" }
     }
 }
 
@@ -335,8 +397,6 @@ function Restore-CommandSnapshot {
 function Assert-GatchaConfig {
     param([hashtable]$Config)
     if ($Config['GatchaSourceGuildId'] -isnot [string] -or $Config.GatchaSourceGuildId -cnotmatch '^[0-9]{17,20}$' -or $Config.GatchaSourceGuildId -cnotin $Config.AllowedGuildIds) { throw 'GatchaSourceGuildId must be an allowed guild ID string' }
-    if ($Config['WebLookupApiId'] -isnot [string] -or $Config.WebLookupApiId -cnotmatch '^[a-z0-9]+$') { throw 'Invalid WebLookupApiId' }
-    if ($Config['WebLookupRegion'] -isnot [string] -or $Config.WebLookupRegion -cnotmatch '^[a-z]{2}(-[a-z]+)+-[0-9]+$') { throw 'Invalid WebLookupRegion' }
     if ($Config['WebProfileBaseUrl'] -isnot [string] -or $Config.WebProfileBaseUrl -cnotmatch '^https://[A-Za-z0-9.-]+/?$') { throw 'Invalid WebProfileBaseUrl' }
 }
 

@@ -1,6 +1,6 @@
 # gatcha コマンドと配信基盤
 
-issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に、本書のDynamoDB・SQS・ワーカー・Schedulerを追加します。`/ping` は引き続きネットワークを呼ばず、本人向けに応答します。
+issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に、本書のDynamoDB・SQS・ワーカー・Schedulerを追加します。`/ping` は本人向けに応答し、コマンド履歴を保存します。
 
 ## コマンドと権限
 
@@ -29,16 +29,22 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 - 選択した登録元ギルドの全有効チャンネルにある登録済み有効作品を集め、作品ごとに等確率で抽選します。有効作品が10件以下なら全作品、11件以上なら同じ投稿先ギルド・登録元ギルド・実行種別の成功履歴の直近10件を除外します。直近は固定のジョブ生成時刻順です。失敗・処理中の履歴や、別の登録元・投稿先・手動／自動の履歴は混ぜません。
 - 配信時に元投稿を取得し、最新の本文と添付を使用します。`Unknown Message`（404、Discordコード10008）の作品は情報を残して無効化し、引き直します。権限不足や一時障害を削除と見なしません。
 - 取得できない作品、空の作品、容量制限を超える作品は、その回だけスキップします。候補がなくなった場合は配信せず、手動では実行者へ案内します。
-- Components V2のContainer内に、投稿者名・アイコン、本文、画像のMedia Gallery、音声等のFile、プロフィールへのリンクを表示します。画像もファイルも再添付し、元の署名付きCDN URLを長期保存しません。
+- Components V2のContainer内に、投稿者名・アイコンと本文、区切り線、画像・動画のMedia Gallery・音声等のFile、元の投稿日時、区切り線、プロフィールへのリンクの順で表示します。添付の `content_type` が `image/*` または `video/*` ならMedia Gallery、それ以外はFileへ振り分けます。投稿日時は元メッセージの `timestamp` をDiscordの `<t:...:f>` 形式で表示し、閲覧者のタイムゾーン・言語設定に合わせます。プロフィール対応がない場合も投稿日時を表示し、その後の区切り線・プロフィール欄を省略します。画像・動画・その他のファイルを再添付し、元の署名付きCDN URLを長期保存しません。
 
 - 本文や名前から通知を発生させません。スポイラー指定を維持します。Discordの本文・添付・送信容量上限に収まらない作品は分割・切り捨てず、その回の抽選から外します。最大送信要求25 MiBに対し、ダウンロード合計は24 MiBまでとします。
-- BotはIAM署名でWeb APIの逆引きルートを呼び、既存の `/members-only/members/profile?id=<member-id>` にリンクします。対応が404ならボタンを省略し、API障害なら配信前の再試行に回します。
+- BotのMasterTableからDiscord IDとWebメンバーIDの対応を読み、既存の `/members-only/members/profile?id=<member-id>` にリンクします。未登録ならボタンを省略し、DynamoDBの障害や不正データなら配信前の再試行に回します。
 
 描画処理 `gatcha/render.py` はコンポーネントのtypeを `discord_bot/valueobjects/ComponentType` として保持します。Discordへの送信処理がJSON化する際に整数の `.value` へ変換し、添付ファイルを含むmultipartの `payload_json` でも同じ変換を使います。定義値は [Discord Component Types](https://docs.discord.com/developers/components/reference#component-types) に合わせています。
 
 ## 実行と保存
 
-受付LambdaはDiscordの署名・許可サーバー・管理者ロール・引数を検証してSQSへ投入し、遅延応答を返します。キューは3秒遅延して、Discordが受付応答を保存する前の編集を避けます。本文取得・再添付・公開はワーカーLambdaが担当します。
+受付LambdaはDiscordの署名・許可サーバー・管理者ロール・引数を検証し、gatchaのコマンドについてはAWS SDKを初期化する前に `POST /interactions/<id>/<token>/callback` で仮応答（type 5）を送信します。手動抽選は公開、それ以外は本人向けの「処理中」表示です。Bot TokenやSSMの取得は不要で、この通信のタイムアウトは2秒です。初回応答はDiscordの3秒制限内に完了する必要があります。
+
+仮応答後にDynamoDBへコマンド履歴を保存し、SQSへ投入します。受信HTTPリクエストには本文なしの202を返し、本文取得・再添付・公開や管理操作はワーカーLambdaが担当します。実行結果は既存の `PATCH /webhooks/<application-id>/<token>/messages/@original` で仮応答を編集して伝えます。SQSの3秒遅延は維持します。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
+
+ロールや引数の不備はCallback APIで本人向けのエラー（type 4）を先に送り、履歴を `FAILED` にしてジョブを投入しません。Callbackの失敗・送信結果不明時もジョブは投入しません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenには従来のHTTP本文によるエラー応答と履歴保存を使用します。
+
+仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付ログの `stage=acknowledged` と `stage=queued`、コマンド履歴を照合してください。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
 
 共通のEventBridge Schedulerが1時間ごと（JSTの毎正時の枠、柔軟な時間枠OFF）に起動します。設定テーブルから該当するサーバーを選び、配信先ごとのジョブをSQSへ投入します。タイマー設定の世代をジョブに含め、待機中に変更・削除された設定による投稿を止めます。
 
@@ -65,10 +71,10 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 
 ## 導入・更新
 
-1. `aitc-web-infra` の逆引きAPIを先にデプロイします。メンバーCSVへ任意の `discordId` 列を追加し、既存の変換・インポートで取り込みます。ID未登録のメンバーはそのまま利用できます。
-2. Webスタック出力 `DiscordMemberLookupApiId` とリージョンをBot設定の `WebLookupApiId`／`WebLookupRegion` に設定します。同じAWSアカウントのAPI Gatewayへ直接IAM署名して呼びます。`GatchaSourceGuildId` はAITCサーバーIDで、`AllowedGuildIds` に含めます。`WebProfileBaseUrl` は既存WebサイトのHTTPS Originです。
+1. Web側で使用しているメンバーIDとDiscord IDの対応CSVを用意します。BotのMasterTableへの [登録・更新・削除手順](member-mappings.md) を使用し、Web側の逆引きAPIはデプロイしません。
+2. `GatchaSourceGuildId` はAITCサーバーIDで、`AllowedGuildIds` に含めます。`WebProfileBaseUrl` は既存WebサイトのHTTPS Originです。`WebLookupApiId`／`WebLookupRegion` は不要です。
 3. Discord Developer Portalで **MESSAGE CONTENT INTENT** を有効化します。Botに登録元の閲覧・メッセージ履歴の閲覧、配信先のメッセージ送信・ファイル添付・埋め込みリンクの権限を付けます。Botが必要な全サーバーに導入されていることを確認します。
-4. 既存のBot TokenをSecureStringに保存し、初回は `scripts/deploy-stateful.ps1` で `stateful.template.yaml` の変更セットを作成・適用してDynamoDB・SQSを準備します。その後 `scripts/deploy.ps1` でテスト・ビルドとアプリ側の変更セット作成・適用を行います。stateful出力はアプリのパラメーターへ自動で渡します。既存一体型スタックからの移管は [READMEの手順](../README.md#既存スタックからstatefulリソースを移管する場合) を参照してください。AWS SDKも `requirements.txt` の固定版をZIPへ含めます。通常デプロイではDiscordコマンドを変更しません。
+4. 既存のBot TokenをSecureStringに保存し、初回は `scripts/deploy-stateful.ps1` で `stateful.template.yaml` の変更セットを作成・適用してObjectTable・MasterTable・SQSを準備します。その後 `scripts/deploy.ps1` でテスト・ビルドとアプリ側の変更セット作成・適用を行い、対応CSVをMasterTableへ登録します。既存環境へのMasterTable追加もstatefulを先に適用します。stateful出力はアプリのパラメーターへ自動で渡します。既存一体型スタックからの移管は [READMEの手順](../README.md#既存スタックからstatefulリソースを移管する場合) を参照してください。AWS SDKも `requirements.txt` の固定版をZIPへ含めます。通常デプロイではDiscordコマンドを変更しません。
 5. `scripts/sync-commands.ps1` を明示的に実行してコマンドを登録します。登録元・曜日・時刻の選択リストへの更新時も、Lambdaをデプロイした後にこの同期が必要です。`/ping` と同名upsertを使用し、無関係なコマンドを一括削除しません。
 6. AITCの作品チャンネルで `channel add` を実行し、投稿のアプリメニューから作品を登録します。手動抽選と、サーバーを指定した `timer config` を確認します。
 

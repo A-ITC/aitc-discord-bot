@@ -10,6 +10,7 @@ from ..valueobjects.application_command_type import ApplicationCommandType
 from ..valueobjects.command_option_type import CommandOptionType
 from .errors import InvalidCommand
 from .valueobjects.weekday import Weekday
+from .valueobjects.work import Work
 
 ADMIN_ROLE_ID = "840827308251283456"
 JST = timezone(timedelta(hours=9))
@@ -18,6 +19,12 @@ JST = timezone(timedelta(hours=9))
 def snowflake(value):
     if not isinstance(value, str) or not SNOWFLAKE.fullmatch(value):
         raise InvalidCommand("IDは文字列のDiscord IDを指定してください。")
+    return value
+
+
+def interaction_token(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,256}", value):
+        raise InvalidCommand("Interaction Tokenが不正です。")
     return value
 
 
@@ -102,9 +109,7 @@ def command(interaction, source_guild, allowed_guilds, now):
         roles = interaction.get("member", {}).get("roles", [])
         if interaction["guild_id"] != source_guild or not isinstance(roles, list) or ADMIN_ROLE_ID not in roles:
             raise InvalidCommand("AITCサーバーの指定管理者ロールが必要です。")
-    token = interaction.get("token")
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,256}", token):
-        raise InvalidCommand("Interaction Tokenが不正です。")
+    token = interaction_token(interaction.get("token"))
     interaction_id = snowflake(interaction.get("id"))
     return {
         "id": interaction_id, "action": command_action(data), "source_guild_id": source_guild,
@@ -117,10 +122,10 @@ def command(interaction, source_guild, allowed_guilds, now):
     }
 
 
-def candidates(works, channels, recent, skipped=()):
-    live = [w for w in works if w.get("active") and w["channel_id"] in channels]
+def candidates(works: list[Work], channels: set[str], recent: list[str], skipped=()) -> list[Work]:
+    live = [w for w in works if w.active and w.channel_id in channels]
     excluded = set(recent) if len(live) > 10 else set()
-    return [w for w in live if w["message_id"] not in excluded and w["message_id"] not in skipped]
+    return [w for w in live if w.message_id not in excluded and w.message_id not in skipped]
 
 
 def choose(values):

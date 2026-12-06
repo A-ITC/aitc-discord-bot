@@ -2,18 +2,12 @@
 from botocore.exceptions import ClientError
 
 from ..valueobjects.history_status import HistoryStatus
+from ..valueobjects.job_history import JobHistory
 from .dynamo_repository import DynamoRepository, conditional
 
 
-class JobHistoryRepository(DynamoRepository):
+class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
     _UPDATE_FIELDS = frozenset(("status", "leaseUntil", "result"))
-
-    @staticmethod
-    def _data(item):
-        data = DynamoRepository._data(item)
-        if "status" in data:
-            data["status"] = HistoryStatus(data["status"])
-        return data
 
     def _partition(self, job):
         raise NotImplementedError
@@ -34,7 +28,7 @@ class JobHistoryRepository(DynamoRepository):
             metadata["source_guild_id"] = job["source_guild_id"]
         return metadata
 
-    def find_by_job(self, job):
+    def find_by_job(self, job) -> T | None:
         key = self._key(job)
         return self._get(key["PK"], key["SK"])
 
@@ -54,7 +48,7 @@ class JobHistoryRepository(DynamoRepository):
     def update(self, job, **values):
         self._table.update_item(**self._update_request(job, **values))
 
-    def claim(self, job, now):
+    def claim(self, job, now) -> T | None:
         try:
             update = self._update_request(job, status=HistoryStatus.RUNNING, leaseUntil=now + 80)
             update["ExpressionAttributeNames"]["#s"] = "status"

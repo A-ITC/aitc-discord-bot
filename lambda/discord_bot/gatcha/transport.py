@@ -3,10 +3,7 @@ import json
 from http.client import HTTPSConnection, HTTPException
 import re
 import uuid
-from urllib.parse import urlsplit, urlencode
-
-from botocore.auth import SigV4Auth
-from botocore.awsrequest import AWSRequest
+from urllib.parse import urlsplit
 
 from .domain import snowflake
 from .errors import Retryable, UnknownDelivery, TooLarge
@@ -27,8 +24,8 @@ class DiscordError(Exception):
         super().__init__(f"discord_http_{status}")
 
 
-def request(host, method, path, headers, body=None, *, limit=1024 * 1024, writing=False):
-    connection = HTTPSConnection(host, timeout=5)
+def request(host, method, path, headers, body=None, *, limit=1024 * 1024, writing=False, timeout=5):
+    connection = HTTPSConnection(host, timeout=timeout)
     try:
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
@@ -48,7 +45,7 @@ class Discord:
     def __init__(self, token):
         self.token = token
 
-    def call(self, method, path, payload=None, files=(), *, webhook=False):
+    def call(self, method, path, payload=None, files=(), *, webhook=False, timeout=5):
         writing = method in ("POST", "PATCH")
         headers = {"User-Agent": "DiscordBot (https://github.com/A-ITC/aitc-discord-bot, 2.0)"}
         if not webhook:
@@ -71,7 +68,7 @@ class Discord:
             else:
                 headers["Content-Type"] = "application/json"
                 body = json.dumps(data, ensure_ascii=False, default=_json_default).encode()
-        status, raw = request("discord.com", method, "/api/v10" + path, headers, body, writing=writing)
+        status, raw = request("discord.com", method, "/api/v10" + path, headers, body, writing=writing, timeout=timeout)
         try:
             result = json.loads(raw) if raw else {}
         except (ValueError, UnicodeError):
@@ -94,9 +91,20 @@ class Discord:
     def message(self, channel_id, message_id):
         return self.call("GET", f"/channels/{snowflake(channel_id)}/messages/{snowflake(message_id)}")
 
-    def reply(self, job, payload, files=()):
+    def acknowledge(self, job, payload) -> bool:
+        try:
+            self.call("POST", f"/interactions/{snowflake(job['id'])}/{job['token']}/callback",
+                      payload, webhook=True, timeout=2)
+        except DiscordError as error:
+            if error.status == 400 and error.code == 40060:
+                # Discord retried an interaction whose initial response already exists.
+                return False
+            raise
+        return True
+
+    def reply(self, job, payload, files=(), *, timeout=5):
         return self.call("PATCH", f"/webhooks/{job['application_id']}/{job['token']}/messages/@original",
-                         payload, files, webhook=True)
+                         payload, files, webhook=True, timeout=timeout)
 
     def post(self, job, payload, files=()):
         return self.call("POST", f"/channels/{snowflake(job['channel_id'])}/messages",
@@ -124,29 +132,6 @@ class Discord:
             original = attachment.get("filename", "file")
             filename = f"{i}-" + re.sub(r"[^A-Za-z0-9._-]", "_", original)[:100]
             result.append({"filename": filename, "data": data,
-                           "image": attachment.get("content_type", "").startswith("image/"),
+                           "gallery": (attachment.get("content_type") or "").lower().startswith(("image/", "video/")),
                            "spoiler": original.startswith("SPOILER_")})
         return result
-
-
-class MemberLookup:
-    def __init__(self, session, api_id, region):
-        self.session, self.region = session, region
-        self.host = f"{api_id}.execute-api.{region}.amazonaws.com"
-
-    def resolve(self, discord_id):
-        path = "/members-only/members/discord?" + urlencode({"id": snowflake(discord_id)})
-        signed = AWSRequest(method="GET", url="https://" + self.host + path)
-        SigV4Auth(self.session.get_credentials().get_frozen_credentials(), "execute-api", self.region).add_auth(signed)
-        status, raw = request(self.host, "GET", path, dict(signed.headers), limit=8192)
-        if status == 404:
-            return None
-        if status != 200:
-            raise Retryable("member_lookup_unavailable")
-        try:
-            member_id = json.loads(raw)["id"]
-            if not isinstance(member_id, str) or not 1 <= len(member_id) <= 128 or re.search(r"[/\\?#\x00-\x1f]", member_id):
-                raise ValueError()
-            return member_id
-        except (ValueError, KeyError, TypeError):
-            raise Retryable("member_lookup_invalid") from None

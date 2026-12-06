@@ -40,7 +40,7 @@ def _typed_interaction(interaction):
         raise RequestError(400, "invalid_options") from None
 
 
-def dispatch(interaction: dict, config: Config) -> dict:
+def dispatch(interaction: dict, config: Config) -> dict | None:
     interaction = _typed_interaction(interaction)
     kind = interaction["type"]
     if kind == InteractionType.PING:
@@ -60,10 +60,14 @@ def dispatch(interaction: dict, config: Config) -> dict:
             or not isinstance(data.get("name"), str)
             or not data["name"] or len(data["name"]) > 32):
         raise RequestError(400, "invalid_command")
-    from .gatcha.runtime import accept, aws
+    job = history_job(interaction)
+    if ((data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "gatcha")
+            or (data["type"] == ApplicationCommandType.MESSAGE and data["name"] in ("gatcha register", "gatcha remove"))):
+        from .gatcha.intake import accept
+        return accept(interaction, config, job)
+    from .gatcha.runtime import aws
     from .gatcha.errors import InvalidCommand
     from .gatcha.valueobjects.history_status import HistoryStatus
-    job = history_job(interaction)
     history = aws()[0].slash_commands_history
     history.receive(job)
     try:
@@ -73,9 +77,6 @@ def dispatch(interaction: dict, config: Config) -> dict:
             response = execute()
             history.update_pending(job, status=HistoryStatus.SUCCESS)
             return response
-        if ((data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "gatcha")
-                or (data["type"] == ApplicationCommandType.MESSAGE and data["name"] in ("gatcha register", "gatcha remove"))):
-            return accept(interaction, config)
         history.update_pending(job, status=HistoryStatus.FAILED, result="unsupported_command")
         return message("このコマンドは現在利用できません。")
     except InvalidCommand as error:

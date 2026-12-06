@@ -59,9 +59,11 @@ class MemoryTable:
             result['LastEvaluatedKey'] = {name: evaluated[-1][name] for name in ('PK', 'SK')}
         return result
 
-    def put_item(self, *, Item, ConditionExpression, ExpressionAttributeValues=None, **kwargs):
+    def put_item(self, *, Item, ConditionExpression=None, ExpressionAttributeValues=None, **kwargs):
         old = self.get(Item['PK'], Item['SK'])
-        if '#revision' in ConditionExpression:
+        if ConditionExpression is None:
+            pass
+        elif '#revision' in ConditionExpression:
             if old is not None and old.get('revision', '') > ExpressionAttributeValues[':revision']:
                 self._conflict('PutItem')
         elif '#until' in ConditionExpression:
@@ -104,10 +106,11 @@ class MemoryTable:
         self.items[Key['PK'], Key['SK']] = item
         return {'Attributes': copy.deepcopy(item)} if ReturnValues == 'ALL_NEW' else {}
 
-    def delete_item(self, *, Key, ConditionExpression, ExpressionAttributeValues, **kwargs):
-        assert ConditionExpression == '#owner = :owner'
-        old = self.get(Key['PK'], Key['SK'])
-        if old is None or old.get('owner') != ExpressionAttributeValues[':owner']:
-            self._conflict('DeleteItem')
-        self.items.pop((Key['PK'], Key['SK']))
+    def delete_item(self, *, Key, ConditionExpression=None, ExpressionAttributeValues=None, **kwargs):
+        if ConditionExpression is not None:
+            assert ConditionExpression == '#owner = :owner'
+            old = self.get(Key['PK'], Key['SK'])
+            if old is None or old.get('owner') != ExpressionAttributeValues[':owner']:
+                self._conflict('DeleteItem')
+        self.items.pop((Key['PK'], Key['SK']), None)
         return {}

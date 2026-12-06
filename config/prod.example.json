@@ -12,7 +12,5 @@
   ],
   "BotTokenParameterName": "/aitc-discord-bot/prod/bot-token",
   "GatchaSourceGuildId": "222222222222222222",
-  "WebLookupApiId": "replacewithwebapiid",
-  "WebLookupRegion": "ap-northeast-1",
   "WebProfileBaseUrl": "https://a-i-t-c.com"
 }

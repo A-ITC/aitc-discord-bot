@@ -1,13 +1,17 @@
 from botocore.exceptions import ClientError
 
 from .dynamo_repository import DynamoRepository, conditional
+from .item_converters import work
+from ..valueobjects.work import Work
 
 
-class WorkRepository(DynamoRepository):
-    def find_by_id(self, guild_id, channel_id, message_id):
+class WorkRepository(DynamoRepository[Work]):
+    _data = staticmethod(work)
+
+    def find_by_id(self, guild_id: str, channel_id: str, message_id: str) -> Work | None:
         return self._get(f"WORKS|{guild_id}", f"{channel_id}|{message_id}")
 
-    def list_by_channel(self, guild_id, channel_id):
+    def list_by_channel(self, guild_id: str, channel_id: str) -> list[Work]:
         return self._query(f"WORKS|{guild_id}", prefix=f"{channel_id}|")
 
     def save(self, guild_id, channel_id, message_id, *, active, revision):

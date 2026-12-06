@@ -4,7 +4,7 @@ from ..errors import Retryable
 from .dynamo_repository import DynamoRepository, conditional
 
 
-class DeliveryLockRepository(DynamoRepository):
+class DeliveryLockRepository(DynamoRepository[None]):
     def acquire(self, guild_id, source_guild_id, mode, job_id, now):
         try:
             self._table.put_item(

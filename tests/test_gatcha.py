@@ -6,7 +6,6 @@ from pathlib import Path
 import sys
 import unittest
 from unittest.mock import Mock, patch
-from botocore.credentials import Credentials
 from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
@@ -22,7 +21,12 @@ from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, Unkno
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 from discord_bot.gatcha.service import Service
 from discord_bot.gatcha.repositories import GatchaRepositories, SlashCommandsHistoryRepository, GatchaHistoryRepository, WorkRepository
-from discord_bot.gatcha.transport import Discord, DiscordError, MemberLookup
+from discord_bot.gatcha.repositories.member_mapping_repository import MemberMappingRepository
+from discord_bot.gatcha.valueobjects.member_mapping import MemberMapping
+from discord_bot.gatcha.valueobjects.work import Work
+from discord_bot.gatcha.valueobjects.gatcha_history import GatchaHistory
+from discord_bot.gatcha.valueobjects.slash_commands_history import SlashCommandsHistory
+from discord_bot.gatcha.transport import Discord, DiscordError
 from discord_bot.gatcha.render import payload
 from discord_bot.gatcha import runtime
 from fake_dynamodb import MemoryTable
@@ -38,6 +42,11 @@ NOW = 1000000
 
 def history_partition(guild, source_guild, mode):
     return f'GATCHA_HISTORY|{guild}|{source_guild}|{mode}'
+
+
+def posting_item(message_id, *, guild=DEST, source=SOURCE):
+    return {'job_id': 'old', 'timestamp': 0, 'guild_id': guild, 'channel_id': CHANNEL,
+            'source_guild_id': source, 'mode': 'MANUAL', 'message_id': message_id, 'status': 'SUCCESS'}
 
 
 def history_key(job):
@@ -211,30 +220,37 @@ class CommandTests(unittest.TestCase):
                 command(request, SOURCE, {SOURCE, DEST}, NOW)
 
     def test_history_threshold_is_ten_and_disabled_channels_do_not_count(self):
-        works = [{'message_id': str(i), 'channel_id': CHANNEL, 'active': True} for i in range(11)]
+        works = [Work(message_id=str(i), channel_id=CHANNEL, active=True) for i in range(11)]
         recent = [str(i) for i in range(10)]
         self.assertEqual(len(candidates(works[:10], {CHANNEL}, recent)), 10)
-        self.assertEqual([w['message_id'] for w in candidates(works, {CHANNEL}, recent)], ['10'])
+        self.assertEqual([w.message_id for w in candidates(works, {CHANNEL}, recent)], ['10'])
         self.assertEqual(candidates(works, set(), recent), [])
 
     def test_intake_defers_public_draw_and_delays_worker_until_ack(self):
+        from discord_bot.interactions import dispatch
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         queue = Mock()
-        with patch.object(runtime, 'settings', return_value=(SOURCE, 'api123', 'ap-northeast-1', 'https://a-i-t-c.com')), \
-             patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
-            result = runtime.accept(request, Config(APP, b'0' * 32, frozenset({SOURCE})))
-        self.assertEqual(result, {'type': 5, 'data': {'flags': 0}})
+        with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
+             patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), \
+             patch('discord_bot.gatcha.intake.Discord.acknowledge', return_value=True) as callback, \
+             patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
+            result = dispatch(request, Config(APP, b'0' * 32, frozenset({SOURCE})))
+        self.assertIsNone(result)
+        self.assertEqual(callback.call_args.args[1], {'type': 5, 'data': {'flags': 0}})
         self.assertEqual(queue.send_message.call_args.kwargs['DelaySeconds'], 3)
 
     def test_signed_http_gatcha_call_reaches_queue(self):
         from test_interactions import interactions, event_for
         queue = Mock()
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
-        with patch.object(runtime, 'settings', return_value=(SOURCE, 'api123', 'ap-northeast-1', 'https://a-i-t-c.com')), \
-             patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
+        with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
+             patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), \
+             patch('discord_bot.gatcha.transport.request', return_value=(204, b'')) as network, \
+             patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
             response = interactions.lambda_handler(event_for(request), Mock(aws_request_id='request'))
-        self.assertEqual(response['statusCode'], 200)
-        self.assertEqual(json.loads(response['body'])['type'], 5)
+        self.assertEqual(response['statusCode'], 202)
+        self.assertEqual(response['body'], '')
+        self.assertEqual(network.call_args.args[1:3], ('POST', f"/api/v10/interactions/{request['id']}/{request['token']}/callback"))
         self.assertEqual(queue.send_message.call_count, 1)
 
 
@@ -247,6 +263,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.channel.side_effect = lambda channel: {'id': channel, 'guild_id': SOURCE, 'type': 0}
         self.discord.message.side_effect = lambda channel, message: {
             'id': message, 'channel_id': channel, 'content': '最新の作品本文', 'attachments': [],
+            'timestamp': '2026-01-01T00:00:00Z',
             'author': {'id': AUTHOR, 'username': 'alice', 'avatar': None}}
         self.discord.attachments.return_value = []
         self.discord.reply.return_value = self.discord.post.return_value = {'id': SENT}
@@ -294,7 +311,7 @@ class DeliveryTests(unittest.TestCase):
         with patch('discord_bot.gatcha.service.choose', side_effect=lambda values: values[0]) as choose_work:
             self.service.process(job())
         choices = choose_work.call_args.args[0]
-        self.assertCountEqual([work['message_id'] for work in choices], expected)
+        self.assertCountEqual([work.message_id for work in choices], expected)
         self.assertEqual(self.discord.message.call_count, 1)
 
     def test_selected_source_controls_work_lookup_channel_validation_and_url(self):
@@ -314,7 +331,7 @@ class DeliveryTests(unittest.TestCase):
         for guild, source in ((DEST, str(int(SOURCE) + 10)), (SOURCE, SOURCE)):
             for i, identifier in enumerate(ids[:10]):
                 self.store.put(history_partition(guild, source, 'MANUAL'), f'{i:016d}|old',
-                               message_id=identifier, status='SUCCESS')
+                               **posting_item(identifier, guild=guild, source=source))
         self.service.process(job())
         self.assertEqual(self.history()[0]['message_id'], ids[0])
 
@@ -358,10 +375,10 @@ class DeliveryTests(unittest.TestCase):
         session = Mock()
         session.client.return_value.get_parameter.return_value = {'Parameter': {'Type': 'SecureString', 'Value': 'bot-token'}}
         event = {'Records': [{'messageId': 'sqs-id', 'eventSource': 'aws:sqs', 'body': json.dumps(job())}]}
-        with patch.object(runtime, 'settings', return_value=(SOURCE, 'api', 'ap-northeast-1', 'https://a-i-t-c.com')), \
+        with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(self.repositories, None, session)), \
              patch('discord_bot.gatcha.transport.Discord', return_value=self.discord), \
-             patch('discord_bot.gatcha.transport.MemberLookup', return_value=self.lookup), \
+             patch.object(runtime, 'member_mappings', return_value=self.lookup), \
              patch('discord_bot.gatcha.service.Service', side_effect=lambda *args: Service(*args, clock=lambda: NOW)), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', BOT_TOKEN_PARAMETER_NAME='/bot/token'):
             for _ in range(2):
@@ -372,7 +389,7 @@ class DeliveryTests(unittest.TestCase):
     def test_manual_and_automatic_histories_are_independent(self):
         ids = [add_work(self.store, i) for i in range(11)]
         for i, identifier in enumerate(ids[:10]):
-            self.store.put(history_partition(DEST, SOURCE, 'MANUAL'), f'{i:016d}|old', message_id=identifier, status='SUCCESS')
+            self.store.put(history_partition(DEST, SOURCE, 'MANUAL'), f'{i:016d}|old', **posting_item(identifier))
         self.timer()
         self.service.process(job('auto', timer_version='v1'))
         self.assertEqual(self.history('AUTO')[0]['message_id'], ids[0])
@@ -393,6 +410,20 @@ class DeliveryTests(unittest.TestCase):
         self.service.process(job())
         self.assertFalse(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{first}')['active'])
         self.assertEqual(self.history()[0]['message_id'], second)
+
+    def test_deleted_work_reduces_live_count_and_releases_recent_history_at_ten_works(self):
+        identifiers = [add_work(self.store, i) for i in range(11)]
+        for i, identifier in enumerate(identifiers[:10]):
+            self.store.put(history_partition(DEST, SOURCE, 'MANUAL'), f'{i:016d}|old', **posting_item(identifier))
+        normal = self.discord.message.side_effect
+        self.discord.message.side_effect = lambda channel, identifier: (
+            (_ for _ in ()).throw(DiscordError(404, 10008)) if identifier == identifiers[10] else normal(channel, identifier))
+        with patch('discord_bot.gatcha.service.choose', side_effect=lambda values: values[0]):
+            self.service.process(job())
+        self.assertEqual(self.state(), 'SUCCESS')
+        self.assertEqual(self.discord.message.call_count, 2)
+        self.assertFalse(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{identifiers[10]}')['active'])
+        self.assertEqual(self.history()[0]['message_id'], identifiers[0])
 
     def test_oversize_is_only_skipped_for_this_draw(self):
         first, second = add_work(self.store), add_work(self.store, 1)
@@ -496,8 +527,25 @@ class DeliveryTests(unittest.TestCase):
         self.lookup.resolve.return_value = None
         self.service.process(job())
         outgoing = self.discord.reply.call_args.args[1]
-        self.assertEqual(len(outgoing['components'][0]['components']), 2)
+        self.assertEqual(len(outgoing['components'][0]['components']), 4)
+        self.assertEqual(outgoing['components'][0]['components'][-1]['content'], '元の投稿日時：<t:1767225600:f>')
         self.assertEqual(self.state(), 'SUCCESS')
+
+    def test_master_table_failure_retries_before_posting_and_recovery_uses_the_mapping(self):
+        add_work(self.store)
+        master = MemoryTable()
+        repository = MemberMappingRepository(table=master)
+        repository.save(MemberMapping(AUTHOR, 'alice'))
+        self.service.lookup = repository
+        with patch.object(master, 'get_item', side_effect=ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'GetItem')):
+            with self.assertRaises(ClientError):
+                self.service.process(job())
+        self.assertEqual(self.state(), 'RETRY')
+        self.discord.reply.assert_not_called()
+        self.service.process(job())
+        self.assertEqual(self.state(), 'SUCCESS')
+        outgoing = self.discord.reply.call_args.args[1]
+        self.assertTrue(outgoing['components'][0]['components'][-1]['accessory']['url'].endswith('profile?id=alice'))
 
     def test_timer_config_replaces_all_slots_and_timer_remove_stops_it(self):
         self.discord.channel.side_effect = lambda channel: {'id': channel, 'guild_id': DEST, 'type': 0}
@@ -572,14 +620,15 @@ class ProtocolTests(unittest.TestCase):
         table = Mock()
         pk = history_partition(DEST, SOURCE, 'MANUAL')
         first_key, second_key = {'PK': pk, 'SK': '30'}, {'PK': pk, 'SK': '20'}
-        successes = [{'message_id': str(i), 'status': 'SUCCESS'} for i in range(10)]
+        successes = [posting_item(str(i)) for i in range(10)]
         table.query.side_effect = [
             {'Items': [], 'LastEvaluatedKey': first_key},
             {'Items': successes[:3], 'LastEvaluatedKey': second_key},
             {'Items': successes[3:], 'LastEvaluatedKey': {'PK': pk, 'SK': '10'}},
         ]
-        self.assertEqual(GatchaHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'),
-                         [{**item, 'status': HistoryStatus.SUCCESS} for item in successes])
+        records = GatchaHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL')
+        self.assertEqual([record.message_id for record in records], [str(i) for i in range(10)])
+        self.assertTrue(all(isinstance(record, GatchaHistory) and record.status is HistoryStatus.SUCCESS for record in records))
         calls = [call.kwargs for call in table.query.call_args_list]
         self.assertEqual([call['Limit'] for call in calls], [10, 10, 7])
         self.assertEqual(calls[1]['ExclusiveStartKey'], first_key)
@@ -592,10 +641,11 @@ class ProtocolTests(unittest.TestCase):
         table = Mock()
         pk = history_partition(DEST, SOURCE, 'MANUAL')
         table.query.side_effect = [
-            {'Items': [{'message_id': 'work'}], 'LastEvaluatedKey': {'PK': pk, 'SK': '20'}},
+            {'Items': [posting_item('work')], 'LastEvaluatedKey': {'PK': pk, 'SK': '20'}},
             {'Items': []},
         ]
-        self.assertEqual(GatchaHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL'), [{'message_id': 'work'}])
+        records = GatchaHistoryRepository(table=table).list_recent_successes(DEST, SOURCE, 'MANUAL')
+        self.assertEqual([record.message_id for record in records], ['work'])
         self.assertEqual(table.query.call_count, 2)
 
     def test_active_channel_work_queries_keep_prefix_across_pages(self):
@@ -605,7 +655,7 @@ class ProtocolTests(unittest.TestCase):
         work = {**key, 'message_id': '1', 'channel_id': CHANNEL, 'active': True}
         table.query.side_effect = [{'Items': [work], 'LastEvaluatedKey': key}, {'Items': []}]
         self.assertEqual(WorkRepository(table=table).list_by_channel(SOURCE, CHANNEL),
-                         [{'message_id': '1', 'channel_id': CHANNEL, 'active': True}])
+                         [Work(message_id='1', channel_id=CHANNEL, active=True)])
         calls = [call.kwargs for call in table.query.call_args_list]
         self.assertEqual(calls[0]['ExpressionAttributeValues'][':prefix'], prefix)
         self.assertIn('begins_with(SK, :prefix)', calls[0]['KeyConditionExpression'])
@@ -613,11 +663,16 @@ class ProtocolTests(unittest.TestCase):
 
     def test_claim_and_status_updates_use_history_key_and_safe_metadata(self):
         table = Mock()
-        table.update_item.return_value = {'Attributes': {'status': 'RUNNING'}}
         repository = SlashCommandsHistoryRepository(table=table)
         request = job('timer_config', guild=SOURCE,
                       args={'guild': DEST, 'channel': CHANNEL, 'slots': [{'day': 0, 'hour': 9}]})
-        self.assertEqual(repository.claim(request, NOW), {'status': HistoryStatus.RUNNING})
+        table.update_item.return_value = {'Attributes': {
+            'job_id': request['id'], 'timestamp': request['timestamp'], 'guild_id': SOURCE, 'channel_id': CHANNEL,
+            'source_guild_id': SOURCE, 'action': request['action'], 'status': 'RUNNING', 'leaseUntil': NOW + 80,
+            'target_guild_id': DEST, 'target_channel_id': CHANNEL, 'target_slots': [{'day': 0, 'hour': 9}]}}
+        record = repository.claim(request, NOW)
+        self.assertIsInstance(record, SlashCommandsHistory)
+        self.assertIs(record.status, HistoryStatus.RUNNING)
         update = table.update_item.call_args.kwargs
         self.assertEqual(update['Key'], history_key(request))
         fields = {update['ExpressionAttributeNames'][name]: update['ExpressionAttributeValues'][value]
@@ -631,9 +686,10 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(table.update_item.call_args.kwargs['Key'], update['Key'])
 
     def test_file_and_image_components_reference_uploaded_files(self):
-        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '作品 @everyone'}
-        files = [{'filename': 'image.png', 'image': True, 'spoiler': False},
-                 {'filename': 'audio.mp3', 'image': False, 'spoiler': True}]
+        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '作品 @everyone',
+                   'timestamp': '2026-01-01T00:00:00Z', 'edited_timestamp': '2026-02-01T00:00:00Z'}
+        files = [{'filename': 'image.png', 'gallery': True, 'spoiler': False},
+                 {'filename': 'audio.mp3', 'gallery': False, 'spoiler': True}]
         result = payload(message, files, 'https://a-i-t-c.com', 'alice')
         self.assertEqual(result['flags'], 32768)
         self.assertEqual(result['allowed_mentions'], {'parse': []})
@@ -641,17 +697,35 @@ class ProtocolTests(unittest.TestCase):
         self.assertIs(result['components'][0]['type'], ComponentType.CONTAINER)
         self.assertIs(parts[0]['type'], ComponentType.SECTION)
         self.assertIs(parts[0]['components'][0]['type'], ComponentType.TEXT_DISPLAY)
+        self.assertEqual(parts[0]['components'][0]['content'], f'# ✉️ AITC 作品ランダムガチャ 🎲\n<@{AUTHOR}> の投稿')
         self.assertIs(parts[0]['accessory']['type'], ComponentType.THUMBNAIL)
         self.assertIs(parts[1]['type'], ComponentType.TEXT_DISPLAY)
-        self.assertIs(parts[2]['type'], ComponentType.MEDIA_GALLERY)
-        self.assertIs(parts[3]['type'], ComponentType.FILE)
-        self.assertIs(parts[4]['type'], ComponentType.SEPARATOR)
+        self.assertIs(parts[2]['type'], ComponentType.SEPARATOR)
+        self.assertTrue(parts[2]['divider'])
+        self.assertIs(parts[3]['type'], ComponentType.MEDIA_GALLERY)
+        self.assertIs(parts[4]['type'], ComponentType.FILE)
+        self.assertIs(parts[5]['type'], ComponentType.TEXT_DISPLAY)
+        self.assertEqual(parts[5]['content'], '元の投稿日時：<t:1767225600:f>')
+        self.assertIs(parts[6]['type'], ComponentType.SEPARATOR)
         self.assertIs(parts[-1]['type'], ComponentType.SECTION)
         self.assertIs(parts[-1]['accessory']['type'], ComponentType.BUTTON)
-        self.assertEqual(parts[2]['items'][0]['media']['url'], 'attachment://image.png')
-        self.assertEqual(parts[3]['file']['url'], 'attachment://audio.mp3')
-        self.assertTrue(parts[3]['spoiler'])
+        self.assertEqual(parts[3]['items'][0]['media']['url'], 'attachment://image.png')
+        self.assertEqual(parts[4]['file']['url'], 'attachment://audio.mp3')
+        self.assertTrue(parts[4]['spoiler'])
         self.assertTrue(parts[-1]['accessory']['url'].endswith('profile?id=alice'))
+
+    def test_original_time_follows_media_without_description_or_profile_mapping(self):
+        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '',
+                   'timestamp': '2026-01-01T09:00:00+09:00', 'edited_timestamp': '2026-02-01T00:00:00Z'}
+        for files, media_type in (([{'filename': 'image.png', 'gallery': True, 'spoiler': False}], ComponentType.MEDIA_GALLERY),
+                                  ([{'filename': 'clip.mp4', 'gallery': True, 'spoiler': False}], ComponentType.MEDIA_GALLERY),
+                                  ([{'filename': 'audio.mp3', 'gallery': False, 'spoiler': False}], ComponentType.FILE)):
+            with self.subTest(media_type=media_type):
+                parts = payload(message, files, 'https://a-i-t-c.com', None)['components'][0]['components']
+                self.assertIs(parts[0]['type'], ComponentType.SECTION)
+                self.assertEqual(parts[1], {'type': ComponentType.SEPARATOR, 'divider': True})
+                self.assertIs(parts[2]['type'], media_type)
+                self.assertEqual(parts[3], {'type': ComponentType.TEXT_DISPLAY, 'content': '元の投稿日時：<t:1767225600:f>'})
 
     def test_transport_distinguishes_uncertain_writes_and_retryable_reads(self):
         client = Discord('private-token')
@@ -660,6 +734,29 @@ class ProtocolTests(unittest.TestCase):
                 client.call('POST', '/channels/x/messages', {'content': 'work'})
             with self.assertRaises(Retryable):
                 client.call('GET', '/channels/x/messages/y')
+
+    def test_downloaded_images_and_videos_share_gallery_while_audio_and_documents_use_files(self):
+        originals = [('image.png', 'image/png'), ('clip.mp4', 'video/mp4'),
+                     ('SPOILER_clip.webm', 'video/webm'), ('clip.mov', 'video/quicktime'),
+                     ('audio.mp3', 'audio/mpeg'), ('document.pdf', 'application/pdf'),
+                     ('unknown.bin', None), ('uppercase.mp4', 'Video/MP4')]
+        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '画像と動画',
+                   'timestamp': '2026-01-01T00:00:00Z',
+                   'attachments': [{'filename': filename, 'content_type': media_type, 'size': 4,
+                                    'url': f'https://cdn.discordapp.com/attachments/{CHANNEL}/{AUTHOR}/{filename}'}
+                                   for filename, media_type in originals]}
+        with patch('discord_bot.gatcha.transport.request', return_value=(200, b'data')) as network:
+            files = Discord('token').attachments(message)
+        self.assertEqual(network.call_count, len(originals))
+        self.assertTrue(all(file['data'] == b'data' for file in files))
+        parts = payload(message, files, 'https://a-i-t-c.com', 'alice')['components'][0]['components']
+        gallery = next(part for part in parts if part['type'] == ComponentType.MEDIA_GALLERY)
+        self.assertEqual([item['media']['url'] for item in gallery['items']], [
+            'attachment://0-image.png', 'attachment://1-clip.mp4', 'attachment://2-SPOILER_clip.webm',
+            'attachment://3-clip.mov', 'attachment://7-uppercase.mp4'])
+        self.assertTrue(gallery['items'][2]['spoiler'])
+        self.assertEqual([part['file']['url'] for part in parts if part['type'] == ComponentType.FILE], [
+            'attachment://4-audio.mp3', 'attachment://5-document.pdf', 'attachment://6-unknown.bin'])
 
     def test_large_metadata_skips_download_and_untrusted_hosts_are_rejected(self):
         client = Discord('token')
@@ -687,7 +784,7 @@ class ProtocolTests(unittest.TestCase):
         store.put('TIMERS', f'GUILD#{DEST}', guild_id=DEST, channel_id=CHANNEL,
                   source_guild_id=SOURCE, slots=[{'day': 0, 'hour': 0}], version='v1')
         store.put('TIMERS', f'GUILD#{SOURCE}', guild_id=SOURCE, active=False, version='stopped')
-        with patch.object(runtime, 'settings', return_value=(SOURCE, 'api', 'ap-northeast-1', 'https://a-i-t-c.com')), \
+        with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(repositories, queue, None)), \
              patch.object(scheduler.time, 'time', return_value=stamp.timestamp() + 30), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', GATCHA_QUEUE_URL='queue'):
@@ -707,21 +804,6 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(ClientError):
             GatchaHistoryRepository(table=table).claim(job(), NOW)
 
-    def test_lookup_is_sigv4_signed_and_only_404_omits_profile(self):
-        session = Mock()
-        session.get_credentials.return_value = Credentials('test-key', 'test-secret', 'session-token')
-        lookup = MemberLookup(session, 'abc123', 'ap-northeast-1')
-        with patch('discord_bot.gatcha.transport.request', return_value=(200, b'{"id":"alice"}')) as network:
-            self.assertEqual(lookup.resolve(AUTHOR), 'alice')
-            host, method, path, headers = network.call_args.args
-            self.assertEqual(host, 'abc123.execute-api.ap-northeast-1.amazonaws.com')
-            self.assertEqual(path, '/members-only/members/discord?id=' + AUTHOR)
-            self.assertIn('AWS4-HMAC-SHA256', headers['Authorization'])
-        with patch('discord_bot.gatcha.transport.request', return_value=(404, b'{}')):
-            self.assertIsNone(lookup.resolve(AUTHOR))
-        with patch('discord_bot.gatcha.transport.request', return_value=(503, b'{}')), self.assertRaises(Retryable):
-            lookup.resolve(AUTHOR)
-
     def test_webhook_multipart_contains_real_files_without_bot_authorization(self):
         file = {'filename': 'audio.mp3', 'data': b'audio-data'}
         with patch('discord_bot.gatcha.transport.request', return_value=(200, b'{"id":"123"}')) as network:
@@ -733,9 +815,11 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn(b'"filename": "audio.mp3"', body)
 
     def test_component_types_are_integers_in_json_and_multipart_requests(self):
-        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '作品本文'}
-        attachments = [{'filename': 'image.png', 'image': True, 'spoiler': False, 'data': b'image-data'},
-                       {'filename': 'audio.mp3', 'image': False, 'spoiler': True, 'data': b'audio-data'}]
+        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '作品本文',
+                   'timestamp': '2026-01-01T00:00:00Z'}
+        attachments = [{'filename': 'image.png', 'gallery': True, 'spoiler': False, 'data': b'image-data'},
+                       {'filename': 'clip.mp4', 'gallery': True, 'spoiler': False, 'data': b'video-data'},
+                       {'filename': 'audio.mp3', 'gallery': False, 'spoiler': True, 'data': b'audio-data'}]
         for files in ([], attachments):
             with self.subTest(attachments=bool(files)):
                 outgoing = payload(message, files, 'https://a-i-t-c.com', 'alice')
@@ -745,6 +829,8 @@ class ProtocolTests(unittest.TestCase):
                 if files:
                     self.assertTrue(headers['Content-Type'].startswith('multipart/form-data;'))
                     encoded = body.split(b'\r\n\r\n', 1)[1].split(b'\r\n--', 1)[0]
+                    self.assertIn(b'video-data', body)
+                    self.assertIn(b'attachment://clip.mp4', encoded)
                 else:
                     self.assertEqual(headers['Content-Type'], 'application/json')
                     encoded = body

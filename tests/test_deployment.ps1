@@ -5,14 +5,14 @@ $temporaryDirectory = Join-Path $PSScriptRoot ('tmp-' + [guid]::NewGuid().ToStri
 New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null
 $config = @{AwsProfile='test';AwsRegion='ap-northeast-1';StackName='bot-prod';ArtifactBucket='bucket';BotTokenParameterName='/bot/token';DiscordApplicationId='111111111111111111';DiscordPublicKey=('a'*64);AllowedGuildIds=@('222222222222222222')}
 $config.GatchaSourceGuildId = '222222222222222222'
-$config.WebLookupApiId = 'webapi123'
-$config.WebLookupRegion = 'ap-northeast-1'
 $config.WebProfileBaseUrl = 'https://a-i-t-c.com'
 $configPath = Join-Path $temporaryDirectory 'config.json'
 [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
 $global:aitcDeployTestState = @{
     Status='REVIEW_IN_PROGRESS';StatefulStatus='CREATE_COMPLETE';Requests=@();WrongApplication=$false;FailExecute=$false
     StatefulOutputs=@{
+        MasterTableName='aitc-discord-bot-master-prod'
+        MasterTableArn='arn:aws:dynamodb:ap-northeast-1:123456789012:table/aitc-discord-bot-master-prod'
         GatchaTableName='aitc-discord-bot-object-prod'
         GatchaTableArn='arn:aws:dynamodb:ap-northeast-1:123456789012:table/aitc-discord-bot-object-prod'
         GatchaQueueUrl='https://sqs.ap-northeast-1.amazonaws.com/123456789012/gatcha'
@@ -35,8 +35,6 @@ function aws {
                 @{ParameterKey='AllowedGuildIds';ParameterValue='222222222222222222'},
                 @{ParameterKey='GatchaSourceGuildId';ParameterValue='222222222222222222'},
                 @{ParameterKey='BotTokenParameterName';ParameterValue='/bot/token'},
-                @{ParameterKey='WebLookupApiId';ParameterValue='webapi123'},
-                @{ParameterKey='WebLookupRegion';ParameterValue='ap-northeast-1'},
                 @{ParameterKey='WebProfileBaseUrl';ParameterValue='https://a-i-t-c.com'}
             ) + @($state.StatefulOutputs.GetEnumerator() | ForEach-Object {
                 @{ParameterKey=$_.Key;ParameterValue=$(if ($state.WrongStatefulOutput -and $_.Key -eq 'GatchaQueueArn') {'wrong-queue'} else {$_.Value})}

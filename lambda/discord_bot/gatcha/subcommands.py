@@ -51,8 +51,8 @@ class RegisterSubcommand(Subcommand):
     def execute(self, job):
         channel_id = self.source_channel(job)
         message_id = job["args"]["message_id"]
-        source = self.repositories.sources.find_by_id(self.source_guild, channel_id) or {}
-        if not source.get("active"):
+        source = self.repositories.sources.find_by_id(self.source_guild, channel_id)
+        if source is None or not source.active:
             raise InvalidCommand("先に gatcha channel add でこのチャンネルを登録してください。")
         message = self.discord.message(channel_id, message_id)
         if message.get("channel_id") != channel_id or message.get("id") != message_id:
@@ -69,7 +69,7 @@ class RemoveSubcommand(Subcommand):
         channel_id = self.source_channel(job)
         message_id = job["args"]["message_id"]
         work = self.repositories.works.find_by_id(self.source_guild, channel_id, message_id)
-        if work is not None and work["channel_id"] != channel_id:
+        if work is not None and work.channel_id != channel_id:
             raise InvalidCommand("対象メッセージが一致しません。")
         self.require_applied(self.repositories.works.save(
             self.source_guild, channel_id, message_id, active=False, revision=job["id"]))

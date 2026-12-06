@@ -11,6 +11,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'CloudFormation lint failed' }
     & (Join-Path $projectRoot 'tests/test_management.ps1')
     & (Join-Path $projectRoot 'tests/test_gatcha_management.ps1')
+    & (Join-Path $projectRoot 'tests/test_member_mapping_management.ps1')
     & (Join-Path $projectRoot 'tests/test_build.ps1')
     & (Join-Path $projectRoot 'tests/test_deployment.ps1')
     & (Join-Path $projectRoot 'tests/test_secret.ps1')

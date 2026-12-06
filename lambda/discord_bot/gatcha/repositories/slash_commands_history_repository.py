@@ -3,9 +3,13 @@ from botocore.exceptions import ClientError
 from ..valueobjects.history_status import HistoryStatus
 from .dynamo_repository import conditional
 from .job_history_repository import JobHistoryRepository
+from .item_converters import slash_commands_history
+from ..valueobjects.slash_commands_history import SlashCommandsHistory
 
 
-class SlashCommandsHistoryRepository(JobHistoryRepository):
+class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory]):
+    _data = staticmethod(slash_commands_history)
+
     def _partition(self, job):
         if job["action"] == {"command": "gatcha", "sub_command": "auto"}:
             raise ValueError("Automatic posts are not slash commands")
@@ -29,7 +33,7 @@ class SlashCommandsHistoryRepository(JobHistoryRepository):
             if not conditional(error):
                 raise
 
-    def update_pending(self, job, *, status, **values):
+    def update_pending(self, job, *, status, **values) -> bool:
         """Record a result without regressing an already completed command."""
         if status == HistoryStatus.SUCCESS:
             values.setdefault("result", "completed")
@@ -46,6 +50,8 @@ class SlashCommandsHistoryRepository(JobHistoryRepository):
         try:
             self._table.update_item(**update,
                 ConditionExpression="attribute_not_exists(PK) OR (" + " AND ".join(conditions) + ")")
+            return True
         except ClientError as error:
             if not conditional(error):
                 raise
+            return False

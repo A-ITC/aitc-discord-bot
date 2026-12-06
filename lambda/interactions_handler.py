@@ -43,8 +43,14 @@ def lambda_handler(event, context):
             record["interaction_id"] = interaction_id
         if isinstance(interaction.get("data"), dict) and interaction["data"].get("name") == "ping":
             record["command"] = "ping"
-        response = http_response(200, dispatch(interaction, CONFIG))
-        status, reason = 200, "ok"
+        result = dispatch(interaction, CONFIG)
+        if result is None:
+            # Callback API responses require an empty 202 on the incoming webhook.
+            status, reason = 202, "acknowledged"
+            response = {"statusCode": 202, "body": "", "isBase64Encoded": False}
+        else:
+            response = http_response(200, result)
+            status, reason = 200, "ok"
     except RequestError as error:
         status, reason = error.status, error.reason
         response = http_response(status, {"error": reason})

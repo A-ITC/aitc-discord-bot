@@ -1,9 +1,13 @@
 from ..valueobjects.history_status import HistoryStatus
 from ...commands.history import is_gatcha_post
 from .job_history_repository import JobHistoryRepository
+from .item_converters import gatcha_history
+from ..valueobjects.gatcha_history import GatchaHistory
 
 
-class GatchaHistoryRepository(JobHistoryRepository):
+class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
+    _data = staticmethod(gatcha_history)
+
     _UPDATE_FIELDS = JobHistoryRepository._UPDATE_FIELDS | {
         "source_channel_id", "message_id", "source_url", "posted_message_id",
         "posted_timestamp_ms", "posted_at",
@@ -24,7 +28,7 @@ class GatchaHistoryRepository(JobHistoryRepository):
         metadata.pop("action")
         return {**metadata, "mode": "AUTO" if job["action"]["sub_command"] == "auto" else "MANUAL"}
 
-    def list_recent_successes(self, guild_id, source_guild_id, mode, *, limit=10):
+    def list_recent_successes(self, guild_id: str, source_guild_id: str, mode: str, *, limit: int = 10) -> list[GatchaHistory]:
         return self._query(self._history_partition(guild_id, source_guild_id, mode),
                            latest=limit, status=HistoryStatus.SUCCESS.value)
 

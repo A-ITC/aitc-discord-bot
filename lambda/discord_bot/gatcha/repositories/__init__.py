@@ -18,6 +18,6 @@ class GatchaRepositories:
         self.delivery_locks = DeliveryLockRepository(table=table)
         self.cooldowns = CooldownRepository(table=table)
 
-    def history_for(self, job):
+    def history_for(self, job) -> GatchaHistoryRepository | SlashCommandsHistoryRepository:
         from ...commands.history import is_gatcha_post
         return self.gatcha_history if is_gatcha_post(job) else self.slash_commands_history

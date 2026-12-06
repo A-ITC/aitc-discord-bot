@@ -1,0 +1,223 @@
+"""Signed callback-first intake, persistence and failure recovery without real HTTP/AWS."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'lambda'))
+from discord_bot.gatcha import runtime
+from discord_bot.gatcha.domain import ADMIN_ROLE_ID
+from discord_bot.gatcha.repositories import GatchaRepositories
+from discord_bot.gatcha.service import Service
+from discord_bot.gatcha.transport import DiscordError
+from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
+from discord_bot.commands.history import history_job
+from fake_dynamodb import MemoryTable
+from test_interactions import interactions, event_for, APP_ID, GUILD_ID
+
+CHANNEL = '333333333333333333'
+NOW = 1000000
+
+
+class CallbackIntakeTests(unittest.TestCase):
+    def setUp(self):
+        self.table, self.queue = MemoryTable(), Mock()
+        self.repositories = GatchaRepositories(table=self.table)
+        self.events = []
+        self.request = {'type': 2, 'id': '777777777777777777', 'application_id': APP_ID,
+                        'guild_id': GUILD_ID, 'channel_id': CHANNEL, 'token': 'private-interaction-token',
+                        'member': {'roles': [ADMIN_ROLE_ID]}, 'data': {'type': 1, 'name': 'gatcha',
+                        'options': [{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}]}}
+        self.network = self.enter(patch('discord_bot.gatcha.transport.request', side_effect=self.http))
+        self.aws = self.enter(patch.object(runtime, 'aws', side_effect=self.aws_clients))
+        self.enter(patch.object(runtime, 'settings', return_value=(GUILD_ID, 'https://example.com')))
+        self.enter(patch.object(runtime.time, 'time', return_value=NOW))
+        self.enter(patch.dict(os.environ, GATCHA_QUEUE_URL='queue'))
+        self.queue.send_message.side_effect = lambda **kwargs: self.events.append('queue')
+
+    def enter(self, context):
+        value = context.start()
+        self.addCleanup(context.stop)
+        return value
+
+    def http(self, host, method, path, headers, body, **kwargs):
+        self.assertNotIn('Authorization', headers)
+        if method == 'POST' and path.endswith('/callback'):
+            self.events.append('callback')
+            self.assertEqual(kwargs['timeout'], 2)
+            return 204, b''
+        if method == 'PATCH' and path.endswith('/messages/@original'):
+            self.events.append('error_reply')
+            return 200, b'{"id":"888888888888888888"}'
+        raise AssertionError('Unexpected HTTP request')
+
+    def aws_clients(self):
+        self.assertIn('callback', self.events, 'AWS must not initialize before the callback completes')
+        self.events.append('aws')
+        return self.repositories, self.queue, None
+
+    def invoke(self, request=None):
+        response = interactions.lambda_handler(event_for(request or self.request), Mock(aws_request_id='request'))
+        return response
+
+    def record(self):
+        return self.repositories.slash_commands_history.find_by_job(history_job(self.request))
+
+    def worker(self):
+        discord = Mock()
+        discord.channel.return_value = {'guild_id': GUILD_ID, 'type': 0}
+        service = Service(self.repositories, discord, Mock(), GUILD_ID, {GUILD_ID}, 'https://example.com', clock=lambda: NOW)
+        return service, discord
+
+    def test_signed_management_call_acknowledges_before_aws_and_finishes_by_editing_original(self):
+        response = self.invoke()
+        self.assertEqual(response, {'statusCode': 202, 'body': '', 'isBase64Encoded': False})
+        self.assertEqual(self.events, ['callback', 'aws', 'queue'])
+        payload = json.loads(self.network.call_args.args[4])
+        self.assertEqual(payload, {'type': 5, 'data': {'flags': 64}})
+        self.assertIs(self.record().status, HistoryStatus.QUEUED)
+        job = json.loads(self.queue.send_message.call_args.kwargs['MessageBody'])
+        service, discord = self.worker()
+        service.process(job)
+        self.assertTrue(self.repositories.sources.find_by_id(GUILD_ID, CHANNEL).active)
+        self.assertIs(self.record().status, HistoryStatus.SUCCESS)
+        discord.reply.assert_called_once()
+        self.assertIn('登録元に追加', discord.reply.call_args.args[1]['content'])
+
+    def test_invalid_signature_and_context_make_no_callback_or_aws_calls(self):
+        event = event_for(self.request)
+        event['body'] += ' '
+        self.assertEqual(interactions.lambda_handler(event, None)['statusCode'], 401)
+        self.assertEqual(self.invoke({**self.request, 'guild_id': '999999999999999999'})['statusCode'], 403)
+        self.network.assert_not_called()
+        self.aws.assert_not_called()
+
+    def test_invalid_management_role_is_not_queued_and_error_is_sent_before_history(self):
+        response = self.invoke({**self.request, 'member': {'roles': []}})
+        self.assertEqual(response['statusCode'], 202)
+        payload = json.loads(self.network.call_args.args[4])
+        self.assertEqual(payload['type'], 4)
+        self.assertIn('指定管理者ロール', payload['data']['content'])
+        self.assertEqual(self.events, ['callback', 'aws'])
+        self.assertEqual(self.record().result, 'invalid_command')
+        self.queue.send_message.assert_not_called()
+
+    def test_invalid_callback_token_uses_inline_rejection_and_preserves_audit_history(self):
+        self.aws.side_effect = None
+        self.aws.return_value = (self.repositories, self.queue, None)
+        response = self.invoke({**self.request, 'token': 'bad/token'})
+        self.assertEqual(response['statusCode'], 200)
+        self.assertIn('Interaction Token', json.loads(response['body'])['data']['content'])
+        self.assertIs(self.record().status, HistoryStatus.FAILED)
+        self.assertEqual(self.record().result, 'invalid_command')
+        self.network.assert_not_called()
+        self.queue.send_message.assert_not_called()
+
+    def test_callback_failure_does_not_persist_or_execute_a_command(self):
+        self.network.return_value = (404, b'{"code":10062}')
+        self.network.side_effect = None
+        with self.assertLogs('discord_bot', 'INFO') as logs:
+            response = self.invoke()
+        self.assertEqual(response['statusCode'], 500)
+        self.aws.assert_not_called()
+        self.queue.send_message.assert_not_called()
+        self.assertEqual(self.table.items, {})
+        self.assertIn('discord_code=10062', '\n'.join(logs.output))
+        self.assertNotIn(self.request['token'], '\n'.join(logs.output))
+
+    def test_aws_initialization_failure_edits_placeholder_and_returns_empty_202(self):
+        self.aws.side_effect = RuntimeError('private-initialization-details')
+        with self.assertLogs('discord_bot', 'INFO') as logs:
+            response = self.invoke()
+        self.assertEqual(response['statusCode'], 202)
+        self.assertEqual(response['body'], '')
+        self.assertEqual(self.events, ['callback', 'error_reply'])
+        self.assertIn('受付処理に失敗', json.loads(self.network.call_args.args[4])['content'])
+        self.assertNotIn('private-initialization-details', '\n'.join(logs.output))
+        self.queue.send_message.assert_not_called()
+
+    def test_history_failure_does_not_enqueue_and_marks_known_failure(self):
+        self.enter(patch.object(self.repositories.slash_commands_history, 'receive', side_effect=RuntimeError('storage')))
+        with self.assertLogs('discord_bot', 'INFO'):
+            response = self.invoke()
+        self.assertEqual(response['statusCode'], 202)
+        self.assertIs(self.record().status, HistoryStatus.FAILED)
+        self.queue.send_message.assert_not_called()
+        self.assertEqual(self.events, ['callback', 'aws', 'error_reply'])
+
+    def test_uncertain_queue_send_preserves_retry_and_warns_that_processing_may_continue(self):
+        self.queue.send_message.side_effect = RuntimeError('private-queue-details')
+        with self.assertLogs('discord_bot', 'INFO'):
+            response = self.invoke()
+        self.assertEqual(response['statusCode'], 202)
+        self.assertIs(self.record().status, HistoryStatus.RETRY)
+        self.assertEqual(self.record().result, 'intake_failure')
+        self.assertIn('処理が続く可能性', json.loads(self.network.call_args.args[4])['content'])
+
+    def test_worker_success_during_uncertain_send_is_not_overwritten_with_intake_error(self):
+        service, discord = self.worker()
+        def send(**kwargs):
+            service.process(json.loads(kwargs['MessageBody']))
+            raise RuntimeError('Response lost after enqueue')
+        self.queue.send_message.side_effect = send
+        with self.assertLogs('discord_bot', 'INFO'):
+            self.assertEqual(self.invoke()['statusCode'], 202)
+        self.assertIs(self.record().status, HistoryStatus.SUCCESS)
+        self.assertEqual(self.events, ['callback', 'aws'])
+        discord.reply.assert_called_once()
+
+    def test_duplicate_acknowledgement_preserves_completed_command_and_does_not_repeat_management(self):
+        self.invoke()
+        service, discord = self.worker()
+        service.process(json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        self.network.side_effect = None
+        self.network.return_value = (400, b'{"code":40060}')
+        self.assertEqual(self.invoke()['statusCode'], 202)
+        service.process(json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        self.assertIs(self.record().status, HistoryStatus.SUCCESS)
+        discord.reply.assert_called_once()
+
+    def test_error_reply_failure_does_not_send_a_second_initial_response_or_leak_tokens(self):
+        self.aws.side_effect = RuntimeError('private-initialization-details')
+        self.network.side_effect = [(204, b''), (404, b'{"code":10015}')]
+        with self.assertLogs('discord_bot', 'INFO') as logs:
+            self.assertEqual(self.invoke()['statusCode'], 202)
+        self.assertEqual(self.network.call_count, 2)
+        self.assertIn('stage=error_reply', '\n'.join(logs.output))
+        self.assertNotIn(self.request['token'], '\n'.join(logs.output))
+
+    def test_callback_path_imports_no_aws_sdk_in_a_fresh_process(self):
+        code = textwrap.dedent('''
+            import json, sys
+            from unittest.mock import patch
+            from discord_bot.config import Config
+            from discord_bot.interactions import dispatch
+            from discord_bot.gatcha import runtime
+            class CallbackReached(Exception): pass
+            def callback(*args, **kwargs):
+                assert 'boto3' not in sys.modules
+                assert 'botocore' not in sys.modules
+                assert args[1] == 'POST' and args[2].endswith('/callback')
+                raise CallbackReached()
+            request = json.loads(sys.argv[1])
+            config = Config(request['application_id'], b'0' * 32, frozenset([request['guild_id']]))
+            with patch.object(runtime, 'settings', return_value=(request['guild_id'], 'https://example.com')), \\
+                 patch.object(runtime, 'aws', side_effect=AssertionError('AWS before callback')) as aws, \\
+                 patch('discord_bot.gatcha.transport.request', side_effect=callback):
+                try: dispatch(request, config)
+                except CallbackReached: pass
+                else: raise AssertionError('No callback')
+                aws.assert_not_called()
+        ''')
+        result = subprocess.run([sys.executable, '-c', code, json.dumps(self.request)], capture_output=True, text=True,
+                                env=dict(os.environ, PYTHONPATH=str(ROOT / 'lambda')))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

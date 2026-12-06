@@ -38,6 +38,7 @@ class InfrastructureTests(unittest.TestCase):
         resources = self.stateful['Resources']
         self.assertEqual({name: value['Type'] for name, value in resources.items()}, {
             'ObjectTable': 'AWS::DynamoDB::Table',
+            'MasterTable': 'AWS::DynamoDB::Table',
             'GatchaQueue': 'AWS::SQS::Queue',
             'GatchaDeadLetterQueue': 'AWS::SQS::Queue',
         })
@@ -54,6 +55,10 @@ class InfrastructureTests(unittest.TestCase):
         self.assertEqual(table['TableName'], {'Fn::Sub': 'aitc-discord-bot-object-${Environment}'})
         self.assertTrue(table['PointInTimeRecoverySpecification']['PointInTimeRecoveryEnabled'])
         self.assertTrue(table['SSESpecification']['SSEEnabled'])
+        master = resources['MasterTable']['Properties']
+        self.assertEqual(master['TableName'], {'Fn::Sub': 'aitc-discord-bot-master-${Environment}'})
+        self.assertTrue(master['PointInTimeRecoverySpecification']['PointInTimeRecoveryEnabled'])
+        self.assertTrue(master['SSESpecification']['SSEEnabled'])
 
     def test_queue_retry_and_visibility_contract_survives_the_split(self):
         queue = self.stateful['Resources']['GatchaQueue']['Properties']
@@ -69,8 +74,15 @@ class InfrastructureTests(unittest.TestCase):
         worker = self.application['Resources']['GatchaWorkerFunction']['Properties']
         self.assertLess(worker['Timeout'], queue['VisibilityTimeout'])
 
+    def test_intake_can_finish_aws_work_after_sending_the_initial_discord_callback(self):
+        resources = self.application['Resources']
+        self.assertEqual(resources['InteractionsFunction']['Properties']['Timeout'], 25)
+        integration_timeout = resources['Integration']['Properties']['TimeoutInMillis']
+        self.assertEqual(integration_timeout, 30000)
+        self.assertGreater(integration_timeout, resources['InteractionsFunction']['Properties']['Timeout'] * 1000)
+
     def test_application_uses_the_stateful_output_contract_for_all_references(self):
-        parameters = {'GatchaTableName', 'GatchaTableArn', 'GatchaQueueUrl',
+        parameters = {'MasterTableName', 'MasterTableArn', 'GatchaTableName', 'GatchaTableArn', 'GatchaQueueUrl',
                       'GatchaQueueArn', 'GatchaDeadLetterQueueUrl'}
         self.assertTrue(parameters <= self.application['Parameters'].keys())
         self.assertEqual(parameters, self.stateful['Outputs'].keys())
@@ -90,7 +102,22 @@ class InfrastructureTests(unittest.TestCase):
                 if any(action.startswith('sqs:') for action in actions):
                     self.assertEqual(statement['Resource'], {'Ref': 'GatchaQueueArn'})
                 if any(action.startswith('dynamodb:') for action in actions):
-                    self.assertEqual(statement['Resource'], {'Ref': 'GatchaTableArn'})
+                    self.assertIn(statement['Resource'], ({'Ref': 'GatchaTableArn'}, {'Ref': 'MasterTableArn'}))
+
+    def test_master_table_is_read_only_for_worker_and_not_available_to_other_lambdas(self):
+        resources = self.application['Resources']
+        worker = resources['GatchaWorkerFunction']['Properties']['Environment']['Variables']
+        self.assertEqual(worker['MASTER_TABLE_NAME'], {'Ref': 'MasterTableName'})
+        for name in ('InteractionsFunction', 'GatchaSchedulerFunction'):
+            self.assertNotIn('MASTER_TABLE_NAME', resources[name]['Properties']['Environment']['Variables'])
+        statements = [statement for policy in resources['WorkerRole']['Properties']['Policies']
+                      for statement in policy['PolicyDocument']['Statement']]
+        master = [statement for statement in statements if statement['Resource'] == {'Ref': 'MasterTableArn'}]
+        self.assertEqual(len(master), 1)
+        self.assertEqual(master[0]['Action'], 'dynamodb:GetItem')
+        self.assertFalse(any(statement['Action'] == 'execute-api:Invoke' for statement in statements))
+        self.assertNotIn('WebLookupApiId', self.application['Parameters'])
+        self.assertNotIn('WebLookupRegion', self.application['Parameters'])
 
     def test_intake_can_only_write_command_history_in_dynamodb(self):
         statements = [statement for policy in self.application['Resources']['FunctionRole']['Properties']['Policies']

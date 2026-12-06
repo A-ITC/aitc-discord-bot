@@ -1,15 +1,15 @@
 # 新規環境へのデプロイ手順
 
-2026-12-03時点のコードを対象とした、空の環境から `/ping`・`/gatcha` を使える状態にする手順です。作業端末はWindows、実行シェルはPowerShell 7.4以降を前提とします。
+2026-12-05時点のコードを対象とした、空の環境から `/ping`・`/gatcha` を使える状態にする手順です。作業端末はWindows、実行シェルはPowerShell 7.4以降を前提とします。
 
 以下の順序で作業します。
 
-1. DiscordアプリとWeb側の逆引きAPIを準備する。
+1. DiscordアプリとWebメンバーID・Discord IDの対応CSVを準備する。
 2. 環境別設定、成果物用S3バケット、Bot Tokenを準備する。
 3. statefulスタックを作成・適用する。
 4. アプリスタックを作成・適用する。
 5. DiscordのEndpoint URLとコマンドを登録する。
-6. 登録元チャンネル・作品・自動投稿設定を登録し、動作確認する。
+6. MasterTableの対応表、登録元チャンネル・作品・自動投稿設定を登録し、動作確認する。
 
 本書は新規作成用です。既存スタックからDynamoDB・SQSを引き継ぐ場合は、[READMEのリソース移管手順](../README.md#既存スタックからstatefulリソースを移管する場合) を先に確認してください。
 
@@ -53,6 +53,7 @@ aws configure set cli_history disabled --profile $awsProfile
 | リソース作成 | Lambda、API Gateway v2、IAM、CloudWatch Logs、DynamoDB、SQS、EventBridge Scheduler |
 | ロールの割り当て | IAMロール・ポリシーの作成と、Lambda／Scheduler等への `iam:PassRole` |
 | 成果物 | S3バケット作成、リージョン参照、ZIPのPutObject |
+| メンバー対応表の管理 | MasterTableへのPutItem／DeleteItemと、statefulスタックのDescribeStacks |
 | Tokenの保存・利用 | 指定SSMパラメーターのPutParameter／GetParameter、SecureStringで使用するKMSキーの利用 |
 
 実行時のLambda用IAMロールはテンプレートから作成されます。アプリ側の変更セット作成ではスクリプトが `CAPABILITY_IAM` を指定します。
@@ -84,13 +85,13 @@ devとprodには別のDiscordアプリ・Bot Tokenを用意します。アプリ
 
 新しいDiscordサーバーを登録元にする場合は、そのサーバーで作成した管理用ロールのIDへ `ADMIN_ROLE_ID` を変更してからテスト・ビルドしてください。このIDを設定ファイルから切り替える機能は現在ありません。
 
-### aitc-web-infraの逆引きAPI
+### WebメンバーIDの対応表
 
-`aitc-web-infra` の `GET /members-only/members/discord?id=<discord-id>` を先にデプロイします。Bot設定に必要なのは、WebのAPI Gatewayスタック出力 `DiscordMemberLookupApiId` と、そのAPIのリージョンです。[aitc-web-infra](https://github.com/A-ITC/aitc-web-infra) の `docs/data-import.md`「Discord IDとWebメンバーIDの対応」を参照してください。
+`aitc-web-infra` で使用している既存メンバーIDとDiscord IDの対応をCSVで用意します。Bot自身のMasterTableに登録し、ワーカーが直接GetItemで逆引きします。[対応表の管理手順](member-mappings.md) を参照してください。
 
-現在のBotテンプレートは、Botと**同じAWSアカウント**にある逆引きAPIへ `execute-api:Invoke` を許可します。Webのリージョンは `WebLookupRegion` で指定できます。呼出先にはAPI Gatewayの直接のIDを設定し、WebサイトのドメインやCloudFrontのIDを設定しないでください。
+Web側の逆引きAPI、API GatewayのID・リージョン、API呼び出し権限の準備は不要です。`WebLookupApiId` / `WebLookupRegion` は設定しません。`WebProfileBaseUrl` には既存WebサイトのHTTPS Originを設定し、プロフィールリンクの生成に使用します。
 
-Discord IDとWebメンバーIDの対応はWeb側の通常の取り込み手順で登録します。対応が未登録でAPIが404を返す場合、Botはプロフィールボタンを省略して投稿します。API自体の未準備・403・5xxなどは配信の再試行になります。`/ping` だけが成功しても、この連携の確認は完了していません。
+MasterTableが空でも作品は配信できますが、対応が未登録の投稿者のプロフィールボタンは省略します。DynamoDBの障害や不正な対応データは配信の再試行になります。登録するメンバーIDがWeb側に存在することは登録者が確認してください。
 
 ## 3. 環境別設定ファイルを作成する
 
@@ -116,8 +117,6 @@ Copy-Item -LiteralPath .\config\prod.example.json -Destination $configPath
   "AllowedGuildIds": ["222222222222222222", "222222222222222223"],
   "BotTokenParameterName": "/aitc-discord-bot/dev/bot-token",
   "GatchaSourceGuildId": "222222222222222222",
-  "WebLookupApiId": "replacewithwebapiid",
-  "WebLookupRegion": "ap-northeast-1",
   "WebProfileBaseUrl": "https://a-i-t-c.com"
 }
 ```
@@ -134,12 +133,11 @@ Copy-Item -LiteralPath .\config\prod.example.json -Destination $configPath
 | `AllowedGuildIds` | コマンド利用を許可するサーバーIDの配列。各IDは文字列 |
 | `GatchaSourceGuildId` | 登録元サーバーID。`AllowedGuildIds` に含める |
 | `BotTokenParameterName` | Bot Tokenを保存するSSMパラメーター名 |
-| `WebLookupApiId` / `WebLookupRegion` | Web側の逆引きAPIのIDとリージョン |
 | `WebProfileBaseUrl` | プロフィール表示用WebサイトのHTTPS Origin。パスやクエリを含めない |
 
 prodは `config/prod.json` を作り、`Environment`・スタック名・Tokenの保存先・Discordアプリ等をprod用に設定します。以降のコマンドでは、常に同じ `$configPath` を指定してください。各スクリプトはこの指定を省略すると `config/prod.json` を使用します。実値を入れた `config/*.json` はGitの対象外です。
 
-現在の実装では、DynamoDB名は `aitc-discord-bot-object-dev` または `aitc-discord-bot-object-prod` に固定されます。同じAWSアカウント・リージョンで、同じEnvironmentのテーブルを複数スタックから新規作成しないでください。両スタックは同一アカウント・リージョンに配置します。
+現在の実装では、DynamoDB名は `aitc-discord-bot-object-${Environment}` と `aitc-discord-bot-master-${Environment}` に固定されます。同じAWSアカウント・リージョンで、同じEnvironmentのテーブルを複数スタックから新規作成しないでください。両スタックは同一アカウント・リージョンに配置します。
 
 ## 4. 成果物用S3バケットとBot Tokenを準備する
 
@@ -190,13 +188,13 @@ Pythonテスト、両テンプレートのcfn-lint、コマンド管理・ビル
 
 ## 6. statefulスタックを作成・適用する
 
-まずDynamoDB・通常SQSキュー・DLQを作成します。
+まずObjectTable・MasterTable・通常SQSキュー・DLQを作成します。
 
 ```powershell
 .\scripts\deploy-stateful.ps1 -ConfigPath $configPath
 ```
 
-この実行ではテンプレート検証とCREATE変更セットの作成を行います。Lambdaのビルド・ZIPのアップロードは行いません。表示されたAWSアカウント・リージョン・スタック名、追加される3リソースとEnvironmentを確認します。
+この実行ではテンプレート検証とCREATE変更セットの作成を行います。Lambdaのビルド・ZIPのアップロードは行いません。表示されたAWSアカウント・リージョン・スタック名、追加される4リソースとEnvironmentを確認します。
 
 出力の `Prepared manual-...` と、適用コマンドを控えます。以下の値を**表示された変更セット名**に置き換えて適用します。
 
@@ -209,7 +207,8 @@ $statefulChangeSet = '<stateful側で表示されたmanual-...>'
 
 | 出力 | 内容 |
 | --- | --- |
-| `GatchaTableName` / `GatchaTableArn` | DynamoDBテーブル |
+| `MasterTableName` / `MasterTableArn` | メンバー対応表用のDynamoDBテーブル |
+| `GatchaTableName` / `GatchaTableArn` | 作品・設定・履歴用のDynamoDBテーブル |
 | `GatchaQueueUrl` / `GatchaQueueArn` | 通常キュー |
 | `GatchaDeadLetterQueueUrl` | DLQ |
 
@@ -218,6 +217,8 @@ $statefulChangeSet = '<stateful側で表示されたmanual-...>'
 ## 7. アプリスタックを作成・適用する
 
 statefulスタックの適用完了後に実行します。
+
+既存のstatefulスタックにMasterTableを追加する場合も、先に手順6のstateful側をUPDATEとして作成・適用します。アプリのデプロイはMasterTableの出力も必須とするため、旧statefulスタックのままでは停止します。
 
 ```powershell
 .\scripts\deploy.ps1 -ConfigPath $configPath
@@ -282,6 +283,17 @@ uv run --no-project --python 3.13 python .\tests\check_artifact.py $artifactPath
 
 作成直後のDynamoDBには登録元チャンネル・作品・タイマー設定がありません。Discordの管理コマンドから登録します。
 
+プロフィールリンクを表示する場合は、先に対応表をMasterTableへ登録します。
+
+```powershell
+Copy-Item .\config\member-mappings.example.csv .\config\member-mappings.csv
+# CSVを編集し、既存のWebメンバーIDとDiscord IDを記入する
+.\scripts\manage-member-mappings.ps1 -ConfigPath $configPath -CsvPath .\config\member-mappings.csv
+.\scripts\manage-member-mappings.ps1 -ConfigPath $configPath -CsvPath .\config\member-mappings.csv -Apply
+```
+
+最初の実行は入力の検証だけ、`-Apply` 付きが登録・更新です。[CSV形式と削除手順](member-mappings.md) を参照してください。
+
 1. 登録元サーバーで管理用ロールを持つ利用者が、作品を置くチャンネルで `/gatcha channel add` を実行します。
 2. 同じチャンネルに本文や添付のある作品を投稿し、対象メッセージのアプリメニューから **gatcha register** を実行します。登録した作品が抽選対象になります。
 3. 許可サーバーの投稿先チャンネルで `/gatcha draw` を実行します。登録元の選択肢は現在 **AITC** のみで、実際の参照先は `GatchaSourceGuildId` です。
@@ -315,18 +327,22 @@ aws logs tail "/aws/lambda/$($config.StackName)-gatcha-worker" --since 10m --fol
 
 受付Lambdaは `/aws/lambda/<StackName>-interactions`、定時起動Lambdaは `/aws/lambda/<StackName>-gatcha-scheduler` にログを出力します。初回起動を含め、Discordの初回応答期限内に応答することを実環境で確認します。
 
+gatchaはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に履歴保存・SQS投入を行います。受付ログの `stage=acknowledged` が先、`stage=queued` が後にあることと、ワーカーが仮応答を実行結果へ編集することを確認してください。仮応答後のAWS処理のため受付Lambdaは25秒、API Gatewayの統合は30秒のタイムアウトです。Discordの初回応答期限は3秒のままです。
+
 ## 12. 導入時に止まった場合
 
 | 症状 | 確認する箇所 |
 | --- | --- |
-| アプリデプロイがstateful確認で停止する | statefulスタックが適用済みか、設定のアカウント・リージョン・スタック名、5つのOutputs |
+| アプリデプロイがstateful確認で停止する | statefulスタックが適用済みか、設定のアカウント・リージョン・スタック名、MasterTableを含む7つのOutputs |
 | テーブル名の重複で作成できない | 同じEnvironmentのテーブルやRetainされたテーブルが既に存在していないか |
 | 変更セットのパラメーター不一致 | 作成時と適用時に同じ設定ファイルを使っているか。変更した場合は変更セットを見直す |
 | Endpoint URLの検証に失敗する | `/interactions` を含むURL、Application IDとPublic Key、受付Lambdaのログ |
 | コマンド同期が失敗する | TokenとApplication IDの組み合わせ、Botの各サーバーへの導入、AWS CLI履歴設定、SSM／KMS権限 |
 | 管理コマンドが拒否される | 実行サーバーが登録元か、実行者のロールIDが `ADMIN_ROLE_ID` と一致するか |
+| データは登録されたがDiscordが応答しない | 受付Lambdaが先行Callback対応版に更新済みか、`stage=acknowledged` の所要時間、Callbackやワーカー返信のエラー |
+| 「処理中」のまま結果が出ない | `stage=queued` の有無、受付Lambdaのタイムアウト、コマンド履歴、SQS・ワーカーログ。SQS投入前の強制終了では仮応答だけが残る場合あり |
 | 配信可能な作品がない | 有効な登録元チャンネルと登録作品、チャンネル権限、MESSAGE CONTENT INTENT、本文・添付・容量 |
-| 抽選受付後に投稿されない | ワーカーログ、SQS・DLQ、SSM Token、Web逆引きAPI、Botの投稿権限 |
+| 抽選受付後に投稿されない | ワーカーログ、SQS・DLQ、SSM Token、MasterTableのGetItem権限・対応データ、Botの投稿権限 |
 | 履歴が `UNKNOWN` | 実際のDiscord投稿と照合する。重複投稿を防ぐため機械的に再実行可能状態へ戻さない |
 
 CloudFormation適用失敗時はスタックイベントを確認します。初回作成に失敗して `ROLLBACK_COMPLETE` になった場合は、その状態に対する復旧方針を決めてから再作成します。DynamoDBと両SQSキュー、ログはRetain対象なので、スタックの削除だけで全リソースが消える構成ではありません。

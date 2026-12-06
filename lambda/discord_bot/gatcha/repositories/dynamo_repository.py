@@ -1,4 +1,6 @@
 """Shared DynamoDB operations; concrete repositories own keys and item schemas."""
+from collections.abc import Mapping
+
 from botocore.exceptions import ClientError
 
 
@@ -6,19 +8,19 @@ def conditional(error):
     return isinstance(error, ClientError) and error.response["Error"]["Code"] == "ConditionalCheckFailedException"
 
 
-class DynamoRepository:
+class DynamoRepository[T]:
     def __init__(self, *, table):
         self._table = table
 
     @staticmethod
-    def _data(item):
-        return {name: value for name, value in item.items() if name not in ("PK", "SK")}
+    def _data(item: Mapping[str, object]) -> T:
+        raise NotImplementedError
 
-    def _get(self, pk, sk):
+    def _get(self, pk: str, sk: str) -> T | None:
         item = self._table.get_item(Key={"PK": pk, "SK": sk}, ConsistentRead=True).get("Item")
         return self._data(item) if item is not None else None
 
-    def _query(self, pk, *, prefix=None, latest=None, status=None):
+    def _query(self, pk: str, *, prefix=None, latest=None, status=None) -> list[T]:
         kwargs = {"KeyConditionExpression": "PK = :pk", "ExpressionAttributeValues": {":pk": pk}, "ConsistentRead": True}
         if prefix is not None:
             kwargs["KeyConditionExpression"] += " AND begins_with(SK, :prefix)"
@@ -28,7 +30,7 @@ class DynamoRepository:
             kwargs["ExpressionAttributeValues"][":status"] = status
         if latest is not None:
             kwargs.update(ScanIndexForward=False, Limit=latest)
-        result = []
+        result: list[T] = []
         while True:
             page = self._table.query(**kwargs)
             result.extend(self._data(item) for item in page.get("Items", []))
