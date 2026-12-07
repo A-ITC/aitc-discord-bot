@@ -80,45 +80,46 @@ class ArchitectureRegressionTests(unittest.TestCase):
         self.assertFalse(history.record_intake_failure(HistoryIdentity.from_job(value), retry=True, result="intake_failure"))
         self.assertIs(history.find_by_job(value).status, Status.NOTIFYING)
 
-    def test_worker_can_replace_intake_warning_with_components_v2(self):
+    def test_worker_replaces_private_intake_warning_with_public_result_link(self):
         add_work(self.fixture.store)
         incoming = interaction(options=[{"type": 1, "name": "draw"}])
         value = command(incoming, SOURCE, {SOURCE, DEST}, NOW)
-        client, queue = Discord(""), Mock()
+        client, queue = Discord("bot-token"), Mock()
         queue.enqueue.side_effect = Retryable("accepted_but_response_lost")
         dependencies = InteractionDependencies(
             IntakeDependencies(lambda *_: value, lambda: self.repositories.slash_commands_history, queue, client),
             lambda: self.repositories.slash_commands_history)
-        existing = {"content": "", "v2": False}
+        requests = []
         def network(host, method, path, headers, body, **kwargs):
             data = json.loads(body) if body else {}
-            if method == "POST":
-                return 204, b""
-            if data.get("flags", 0) & 32768:
-                if existing["content"] and data.get("content", "unchanged") is not None:
-                    return 400, b'{"code":50035}'
-                existing["v2"] = True
-            if "content" in data:
-                existing["content"] = data["content"]
-            return 200, b'{"id":"666666666666666666"}'
+            requests.append((method, path, headers, data))
+            return (204, b"") if path.endswith('/callback') else (200, b'{"id":"666666666666666666"}')
         self.service.delivery.publisher = client
+        self.service.notifier.responder = client
         with patch("discord_bot.gatcha.transport.request", side_effect=network):
             with self.assertLogs("discord_bot.gatcha", "ERROR"):
                 self.assertIsNone(dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
-            self.assertTrue(existing["content"])
             self.service.process(value)
-        self.assertTrue(existing["v2"])
-        self.assertIsNone(existing["content"])
+        self.assertEqual(requests[0][3], {"type": 5, "data": {"flags": 64}})
+        public = [r for r in requests if r[0] == 'POST' and '/channels/' in r[1]]
+        self.assertEqual(len(public), 1)
+        self.assertEqual(public[0][3]['flags'], 32768)
+        self.assertIn('components', public[0][3])
+        self.assertNotIn('message_reference', public[0][3])
+        self.assertIn('Authorization', public[0][2])
+        self.assertIn('/666666666666666666', requests[-1][3]['content'])
+        self.assertNotIn('components', requests[-1][3])
+        self.assertNotIn('Authorization', requests[-1][2])
         self.assertIs(self.repositories.gatcha_history.find_by_job(value).status, Status.SUCCESS)
 
     def test_preparation_exceeding_budget_does_not_start_a_send(self):
         add_work(self.fixture.store)
         elapsed = [0.0]
         self.service.delivery.budget_factory = lambda: TimeBudget(clock=lambda: elapsed[0])
-        def slow_attachments(*args):
+        def slow_lookup(*args):
             elapsed[0] = 36
-            return []
-        self.discord.attachments.side_effect = slow_attachments
+            return None
+        self.fixture.lookup.resolve.side_effect = slow_lookup
         with self.assertRaises(Retryable):
             self.service.process(job())
         self.discord.reply.assert_not_called()
@@ -169,7 +170,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
         self.discord.assert_not_called()
 
     def test_queue_validation_rejects_bools_missing_credentials_and_automatic_tokens(self):
-        for changes in ({"deadline": True}, {"created_at": -1}, {"token": None}, {"attachment_limit": 0}):
+        for changes in ({"deadline": True}, {"created_at": -1}, {"token": None}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 decode_job({**job(), **changes})
         automatic = job("auto", timer_version="v1")

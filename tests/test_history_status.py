@@ -11,7 +11,7 @@ class HistoryStatusTests(unittest.TestCase):
     保存文字列との往復、不正値の拒否、不変性を確認する。
     配信済みと送信結果不明の扱いを、状態の契約として固定する。"""
     def test_supported_values_round_trip_and_keep_existing_log_text(self):
-        for value in ('QUEUED', 'RUNNING', 'RETRY', 'SENDING', 'DELIVERED', 'SUCCESS',
+        for value in ('QUEUED', 'RUNNING', 'RETRY', 'SENDING', 'DELIVERED', 'DETAILS_SENDING', 'SUCCESS',
                       'FAILED', 'UNKNOWN', 'EXPIRED', 'SKIPPED'):
             with self.subTest(value=value):
                 status = HistoryStatus(value)

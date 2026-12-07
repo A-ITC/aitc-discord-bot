@@ -237,7 +237,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([w.message_id for w in candidates(works, {CHANNEL}, recent)], ['10'])
         self.assertEqual(candidates(works, set(), recent), [])
 
-    def test_intake_defers_public_draw_and_delays_worker_until_ack(self):
+    def test_intake_defers_private_draw_and_delays_worker_until_ack(self):
         from discord_bot.bootstrap import interaction_dependencies
         from discord_bot.interactions import dispatch
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
@@ -248,7 +248,7 @@ class CommandTests(unittest.TestCase):
              patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
             result = dispatch(request, Config(APP, b'0' * 32, frozenset({SOURCE})), interaction_dependencies())
         self.assertIsNone(result)
-        self.assertEqual(callback.call_args.args[1], {'type': 5, 'data': {'flags': 0}})
+        self.assertEqual(callback.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
         self.assertEqual(queue.send_message.call_args.kwargs['DelaySeconds'], 3)
 
     def test_signed_http_gatcha_call_reaches_queue(self):
@@ -280,8 +280,8 @@ class DeliveryTests(unittest.TestCase):
             'id': message, 'channel_id': channel, 'content': '最新の作品本文', 'attachments': [],
             'timestamp': '2026-01-01T00:00:00Z',
             'author': {'id': AUTHOR, 'username': 'alice', 'avatar': None}}
-        self.discord.attachments.return_value = []
         self.discord.guild_member.return_value = None
+        self.discord.attachments.return_value = []
         self.discord.reply.return_value = self.discord.post.return_value = {'id': SENT}
         self.lookup.resolve.return_value = 'alice'
         self.service = Service(self.repositories, self.discord, self.lookup, SOURCE, {SOURCE, DEST}, 'https://a-i-t-c.com', clock=lambda: NOW, choose_work=lambda values: values[0])
@@ -338,7 +338,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(history['message_id'], identifier)
         self.assertEqual(history['source_url'], source_url(other_source, CHANNEL, identifier))
         self.discord.guild_member.assert_called_once_with(other_source, AUTHOR)
-        heading = self.discord.reply.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
+        heading = self.discord.post.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
         self.assertEqual(heading, f'# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\naliceさん (<@{AUTHOR}>) からの投稿\n'
                                  f'https://discord.com/channels/{other_source}/{CHANNEL}/{identifier}')
         self.assertEqual(self.history(), [])
@@ -348,7 +348,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.guild_member.return_value = {'nick': 'AITCの名前'}
         self.service.process(job())
         self.discord.guild_member.assert_called_once_with(SOURCE, AUTHOR)
-        heading = self.discord.reply.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
+        heading = self.discord.post.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
         self.assertIn(f'\n🎲ガチャ結果\nAITCの名前さん (<@{AUTHOR}>) からの投稿\n', heading)
         self.assertEqual(self.state(), 'SUCCESS')
 
@@ -471,12 +471,22 @@ class DeliveryTests(unittest.TestCase):
         self.assertFalse(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{identifiers[10]}')['active'])
         self.assertEqual(self.history()[0]['message_id'], identifiers[0])
 
-    def test_oversize_is_only_skipped_for_this_draw(self):
-        first, second = add_work(self.store), add_work(self.store, 1)
-        self.discord.attachments.side_effect = [TooLarge(), []]
-        self.service.process(job())
-        self.assertTrue(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{first}')['active'])
-        self.assertEqual(self.history()[0]['message_id'], second)
+    def test_large_video_is_shown_by_cdn_url_without_upload(self):
+        identifier = add_work(self.store)
+        normal = self.discord.message.side_effect
+        self.discord.message.side_effect = lambda *args: {**normal(*args), 'content': '', 'attachments': [
+            {'id': '888888888888888888', 'size': 100 * 1024 * 1024, 'filename': 'large.mp4',
+             'content_type': 'video/mp4', 'url': f'https://cdn.discordapp.com/attachments/{CHANNEL}/{identifier}/large.mp4'}]}
+        self.service.process(job(attachment_limit=1))  # Legacy queued limits have no effect.
+        self.discord.attachments.assert_called_once()
+        self.discord.post.assert_called_once()
+        self.assertEqual(len(self.discord.post.call_args.args), 3)
+        outgoing = self.discord.post.call_args.args[1]
+        self.assertNotIn('message_reference', outgoing)
+        self.assertEqual(outgoing['flags'], 32768)
+        self.assertEqual(self.discord.post.call_args.args[2], [])
+        self.assertNotIn('attachments', outgoing)
+        self.assertEqual(self.state(), 'SUCCESS')
 
     def test_retry_rechecks_a_previously_skipped_work_without_persisting_skip_ids(self):
         first = add_work(self.store)
@@ -484,7 +494,7 @@ class DeliveryTests(unittest.TestCase):
         normal = self.discord.message.side_effect
         self.discord.message.side_effect = lambda channel, identifier: (
             {**normal(channel, identifier), 'content': ''} if identifier == first else normal(channel, identifier))
-        self.discord.attachments.side_effect = [Retryable(), []]
+        self.discord.guild_member.side_effect = [Retryable(), None]
         with self.assertRaises(Retryable):
             self.service.process(job())
         self.assertEqual(self.state(), 'RETRY')
@@ -498,18 +508,19 @@ class DeliveryTests(unittest.TestCase):
 
     def test_send_rejection_for_size_redraws_without_persistent_disabling(self):
         first, second = add_work(self.store), add_work(self.store, 1)
-        self.discord.reply.side_effect = [TooLarge(), {'id': SENT}]
+        self.discord.post.side_effect = [TooLarge(), {'id': SENT}]
         self.service.process(job())
         self.assertEqual(self.history()[0]['message_id'], second)
         self.assertTrue(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{first}')['active'])
 
     def test_unknown_delivery_is_never_resent_or_added_to_success_history(self):
         add_work(self.store)
-        self.discord.reply.side_effect = UnknownDelivery()
+        self.discord.post.side_effect = UnknownDelivery()
         self.service.process(job())
         self.service.process(job())
-        self.assertEqual(self.discord.reply.call_count, 1)
+        self.assertEqual(self.discord.post.call_count, 1)
         self.assertEqual(self.state(), 'UNKNOWN')
+        self.discord.reply.assert_not_called()
         self.assertEqual(self.history(), [])
         record = self.store.get_job(job())
         self.assertEqual(record['PK'], history_partition(DEST, SOURCE, 'MANUAL'))
@@ -524,15 +535,20 @@ class DeliveryTests(unittest.TestCase):
 
     def test_completed_send_recovers_history_after_storage_failure_without_resend(self):
         add_work(self.store)
-        complete = self.repositories.gatcha_history.complete_delivery
-        self.repositories.gatcha_history.complete_delivery = Mock(side_effect=[Retryable(), None])
-        with self.assertRaises(Retryable):
-            self.service.process(job())
-        # DELIVERED is recoverable and must never be changed back to RETRY.
+        history = self.repositories.gatcha_history
+        transition = history.transition
+        def fail_notification_state(*args, **kwargs):
+            if kwargs['status'] is HistoryStatus.NOTIFYING:
+                raise Retryable()
+            return transition(*args, **kwargs)
+        with patch.object(history, 'transition', side_effect=fail_notification_state):
+            with self.assertRaises(Retryable):
+                self.service.process(job())
         self.assertEqual(self.state(), 'DELIVERED')
-        self.repositories.gatcha_history.complete_delivery = complete
+        self.discord.reply.assert_not_called()
         self.service.process(job())
-        self.assertEqual(self.discord.reply.call_count, 1)
+        self.discord.post.assert_called_once()
+        self.discord.reply.assert_called_once()
         self.assertEqual(len(self.history()), 1)
 
     def test_auto_deadline_and_timer_change_prevent_late_or_stale_posts(self):
@@ -549,8 +565,8 @@ class DeliveryTests(unittest.TestCase):
         self.timer()
         def change_source(*args):
             self.store.items['TIMERS', f'GUILD#{DEST}']['source_guild_id'] = str(int(SOURCE) + 10)
-            return []
-        self.discord.attachments.side_effect = change_source
+            return None
+        self.lookup.resolve.side_effect = change_source
         self.service.process(job('auto', timer_version='v1'))
         self.assertEqual(self.state(), 'SKIPPED')
         self.discord.post.assert_not_called()
@@ -572,9 +588,8 @@ class DeliveryTests(unittest.TestCase):
         add_work(self.store)
         self.lookup.resolve.return_value = None
         self.service.process(job())
-        outgoing = self.discord.reply.call_args.args[1]
+        outgoing = self.discord.post.call_args.args[1]
         self.assertEqual(len(outgoing['components'][0]['components']), 4)
-        self.assertEqual(outgoing['components'][0]['components'][-1]['content'], '-# 元の投稿日時：<t:1767225600:f>')
         self.assertEqual(self.state(), 'SUCCESS')
 
     def test_master_table_failure_retries_before_posting_and_recovery_uses_the_mapping(self):
@@ -590,7 +605,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.reply.assert_not_called()
         self.service.process(job())
         self.assertEqual(self.state(), 'SUCCESS')
-        outgoing = self.discord.reply.call_args.args[1]
+        outgoing = self.discord.post.call_args.args[1]
         self.assertTrue(outgoing['components'][0]['components'][-1]['accessory']['url'].endswith('profile?id=alice'))
 
     def test_timer_config_replaces_all_slots_and_timer_remove_stops_it(self):
@@ -734,49 +749,33 @@ class ProtocolTests(unittest.TestCase):
         repository.update(request, status=HistoryStatus.EXPIRED)
         self.assertEqual(table.update_item.call_args.kwargs['Key'], update['Key'])
 
-    def test_file_and_image_components_reference_uploaded_files(self):
-        message = {'author': {'id': AUTHOR, 'username': 'alice', 'global_name': 'Alice *作品*'}, 'content': '作品 @everyone',
-                   'timestamp': '2026-01-01T00:00:00Z', 'edited_timestamp': '2026-02-01T00:00:00Z'}
-        files = [{'filename': 'image.png', 'gallery': True, 'spoiler': False},
-                 {'filename': 'audio.mp3', 'gallery': False, 'spoiler': True}]
-        result = payload(message, files, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
+    def test_components_follow_source_body_media_files_time_profile_order(self):
+        message = {'author': {'id': AUTHOR, 'username': 'alice', 'global_name': 'Alice *作品*'},
+                   'content': '作品 @everyone', 'timestamp': '2026-01-01T00:00:00Z',
+                   'attachments': [{'filename': 'image.png', 'url': 'https://cdn.discordapp.com/attachments/333333333333333333/444444444444444444/image.png', 'content_type': 'image/png'}]}
+        files = [{'filename': 'audio.mp3', 'spoiler': False}]
+        result = payload(message, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL, files=files)
         self.assertEqual(result['flags'], 32768)
         self.assertEqual(result['allowed_mentions'], {'parse': []})
         parts = result['components'][0]['components']
         self.assertIs(result['components'][0]['type'], ComponentType.CONTAINER)
-        self.assertIs(parts[0]['type'], ComponentType.SECTION)
-        self.assertIs(parts[0]['components'][0]['type'], ComponentType.TEXT_DISPLAY)
+        self.assertEqual([part['type'] for part in parts],
+                         [ComponentType.SECTION, ComponentType.SEPARATOR, ComponentType.TEXT_DISPLAY,
+                          ComponentType.MEDIA_GALLERY, ComponentType.FILE, ComponentType.TEXT_DISPLAY,
+                          ComponentType.SEPARATOR, ComponentType.SECTION])
         self.assertEqual(parts[0]['components'][0]['content'],
                          f'# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\nAlice \\*作品\\*さん (<@{AUTHOR}>) からの投稿\n{ORIGINAL_URL}')
         self.assertIs(parts[0]['accessory']['type'], ComponentType.THUMBNAIL)
-        self.assertIs(parts[1]['type'], ComponentType.SEPARATOR)
-        self.assertTrue(parts[1]['divider'])
-        self.assertIs(parts[2]['type'], ComponentType.TEXT_DISPLAY)
-        self.assertEqual(parts[2]['content'], message['content'])
-        self.assertIs(parts[3]['type'], ComponentType.MEDIA_GALLERY)
-        self.assertIs(parts[4]['type'], ComponentType.FILE)
-        self.assertIs(parts[5]['type'], ComponentType.TEXT_DISPLAY)
-        self.assertEqual(parts[5]['content'], '-# 元の投稿日時：<t:1767225600:f>')
-        self.assertIs(parts[6]['type'], ComponentType.SEPARATOR)
-        self.assertIs(parts[-1]['type'], ComponentType.SECTION)
-        self.assertIs(parts[-1]['accessory']['type'], ComponentType.BUTTON)
-        self.assertEqual(parts[3]['items'][0]['media']['url'], 'attachment://image.png')
-        self.assertEqual(parts[4]['file']['url'], 'attachment://audio.mp3')
-        self.assertTrue(parts[4]['spoiler'])
         self.assertTrue(parts[-1]['accessory']['url'].endswith('profile?id=alice'))
+        self.assertEqual(parts[2]['content'], message['content'])
+        self.assertEqual(parts[3]['items'][0]['media']['url'], message['attachments'][0]['url'])
+        self.assertEqual(parts[4]['file']['url'], 'attachment://audio.mp3')
+        self.assertIn('元の投稿日時', parts[5]['content'])
 
-    def test_original_time_follows_media_without_description_or_profile_mapping(self):
-        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '',
-                   'timestamp': '2026-01-01T09:00:00+09:00', 'edited_timestamp': '2026-02-01T00:00:00Z'}
-        for files, media_type in (([{'filename': 'image.png', 'gallery': True, 'spoiler': False}], ComponentType.MEDIA_GALLERY),
-                                  ([{'filename': 'clip.mp4', 'gallery': True, 'spoiler': False}], ComponentType.MEDIA_GALLERY),
-                                  ([{'filename': 'audio.mp3', 'gallery': False, 'spoiler': False}], ComponentType.FILE)):
-            with self.subTest(media_type=media_type):
-                parts = payload(message, files, 'https://a-i-t-c.com', None, source_url=ORIGINAL_URL)['components'][0]['components']
-                self.assertIs(parts[0]['type'], ComponentType.SECTION)
-                self.assertEqual(parts[1], {'type': ComponentType.SEPARATOR, 'divider': True})
-                self.assertIs(parts[2]['type'], media_type)
-                self.assertEqual(parts[3], {'type': ComponentType.TEXT_DISPLAY, 'content': '-# 元の投稿日時：<t:1767225600:f>'})
+    def test_unmapped_author_has_no_empty_separator_or_profile_section(self):
+        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'timestamp': '2026-01-01T00:00:00Z'}
+        result = payload(message, 'https://a-i-t-c.com', None, source_url=ORIGINAL_URL)
+        self.assertEqual(len(result['components'][0]['components']), 3)
 
     def test_author_name_prefers_guild_nickname_then_global_name_then_username(self):
         for nickname, global_name, expected in (('名前*作品*', '全体表示名', '名前\\*作品\\*'),
@@ -786,7 +785,7 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(nickname=nickname, global_name=global_name):
                 message = {'author': {'id': AUTHOR, 'username': 'alice', 'global_name': global_name},
                            'content': '作品', 'timestamp': '2026-01-01T00:00:00Z'}
-                result = payload(message, [], 'https://a-i-t-c.com', None,
+                result = payload(message, 'https://a-i-t-c.com', None,
                                  source_url=ORIGINAL_URL, nickname=nickname)
                 heading = result['components'][0]['components'][0]['components'][0]['content']
                 self.assertEqual(heading.splitlines()[1], '🎲ガチャ結果')
@@ -816,38 +815,6 @@ class ProtocolTests(unittest.TestCase):
                 client.call('POST', '/channels/x/messages', {'content': 'work'})
             with self.assertRaises(Retryable):
                 client.call('GET', '/channels/x/messages/y')
-
-    def test_downloaded_images_and_videos_share_gallery_while_audio_and_documents_use_files(self):
-        originals = [('image.png', 'image/png'), ('clip.mp4', 'video/mp4'),
-                     ('SPOILER_clip.webm', 'video/webm'), ('clip.mov', 'video/quicktime'),
-                     ('audio.mp3', 'audio/mpeg'), ('document.pdf', 'application/pdf'),
-                     ('unknown.bin', None), ('uppercase.mp4', 'Video/MP4')]
-        message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'content': '画像と動画',
-                   'timestamp': '2026-01-01T00:00:00Z',
-                   'attachments': [{'filename': filename, 'content_type': media_type, 'size': 4,
-                                    'url': f'https://cdn.discordapp.com/attachments/{CHANNEL}/{AUTHOR}/{filename}'}
-                                   for filename, media_type in originals]}
-        with patch('discord_bot.gatcha.transport.request', return_value=(200, b'data')) as network:
-            files = Discord('token').attachments(message)
-        self.assertEqual(network.call_count, len(originals))
-        self.assertTrue(all(file['data'] == b'data' for file in files))
-        parts = payload(message, files, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)['components'][0]['components']
-        gallery = next(part for part in parts if part['type'] == ComponentType.MEDIA_GALLERY)
-        self.assertEqual([item['media']['url'] for item in gallery['items']], [
-            'attachment://0-image.png', 'attachment://1-clip.mp4', 'attachment://2-SPOILER_clip.webm',
-            'attachment://3-clip.mov', 'attachment://7-uppercase.mp4'])
-        self.assertTrue(gallery['items'][2]['spoiler'])
-        self.assertEqual([part['file']['url'] for part in parts if part['type'] == ComponentType.FILE], [
-            'attachment://4-audio.mp3', 'attachment://5-document.pdf', 'attachment://6-unknown.bin'])
-
-    def test_large_metadata_skips_download_and_untrusted_hosts_are_rejected(self):
-        client = Discord('token')
-        with patch('discord_bot.gatcha.transport.request') as network:
-            with self.assertRaises(TooLarge):
-                client.attachments({'attachments': [{'size': 100}]}, 10)
-            with self.assertRaises(Retryable):
-                client.attachments({'attachments': [{'size': 1, 'url': 'https://example.com/evil'}]})
-            network.assert_not_called()
 
     def test_history_terminal_state_is_an_atomic_update_of_the_same_item(self):
         table = Mock()
@@ -904,7 +871,7 @@ class ProtocolTests(unittest.TestCase):
                        {'filename': 'audio.mp3', 'gallery': False, 'spoiler': True, 'data': b'audio-data'}]
         for files in ([], attachments):
             with self.subTest(attachments=bool(files)):
-                outgoing = payload(message, files, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
+                outgoing = payload(message, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
                 with patch('discord_bot.gatcha.transport.request', return_value=(200, b'{"id":"123"}')) as network:
                     Discord('private-bot-token').reply(job(), outgoing, files)
                 headers, body = network.call_args.args[3:5]
@@ -912,7 +879,6 @@ class ProtocolTests(unittest.TestCase):
                     self.assertTrue(headers['Content-Type'].startswith('multipart/form-data;'))
                     encoded = body.split(b'\r\n\r\n', 1)[1].split(b'\r\n--', 1)[0]
                     self.assertIn(b'video-data', body)
-                    self.assertIn(b'attachment://clip.mp4', encoded)
                 else:
                     self.assertEqual(headers['Content-Type'], 'application/json')
                     encoded = body
@@ -926,7 +892,7 @@ class ProtocolTests(unittest.TestCase):
                     if 'accessory' in component:
                         collect(component['accessory'])
                 collect(sent['components'][0])
-                self.assertEqual(set(types), {2, 9, 10, 11, 14, 17} | ({12, 13} if files else set()))
+                self.assertEqual(set(types), {2, 9, 10, 11, 14, 17})
                 self.assertEqual(sent['flags'], 32768)
                 self.assertEqual(sent['allowed_mentions'], {'parse': []})
                 self.assertIs(outgoing['components'][0]['type'], ComponentType.CONTAINER)

@@ -1,16 +1,24 @@
 """Bounded HTTPS requests without redirects or secret-bearing error messages."""
 import json
-from http.client import HTTPSConnection, HTTPException
+import logging
 import re
-import uuid
 from urllib.parse import urlsplit
+from http.client import HTTPSConnection, HTTPException
+import uuid
 
 from .domain import snowflake
 from .budget import bounded_timeout
-from .errors import DiscordError, Retryable, UnknownDelivery, TooLarge
+from .errors import DiscordError, Retryable, UnknownDelivery, TooLarge, WorkUnavailable
 from ..valueobjects.component_type import ComponentType
 
 MAX_UPLOAD = 24 * 1024 * 1024
+
+LOGGER = logging.getLogger("discord_bot.gatcha")
+
+# Log only known request field names, never Discord's error messages or values.
+ERROR_FIELDS = frozenset(("content", "embeds", "components", "flags", "message_reference",
+                          "allowed_mentions", "nonce", "enforce_nonce", "attachments", "files",
+                          "sticker_ids", "poll", "type", "data"))
 
 
 def _json_default(value):
@@ -53,7 +61,7 @@ def request(host, method, path, headers, body=None, *, limit=1024 * 1024, writin
 
 
 class Discord:
-    """Discord REST APIと添付取得の通信を実装する。
+    """Discord REST APIの通信を実装する。
     JSON・multipart・応答解析を扱い、再試行可能な障害と送信結果不明を区別する。
     Bot認証とWebhook応答を分け、取得先とデータ容量を制限する。"""
     def __init__(self, token):
@@ -94,6 +102,10 @@ class Discord:
         if status == 413 or (status == 400 and result.get("code") in (40005, 50045)):
             raise TooLarge("discord_upload_limit")
         if not 200 <= status < 300:
+            errors = result.get("errors")
+            fields = sorted(ERROR_FIELDS.intersection(errors)) if isinstance(errors, dict) else []
+            LOGGER.warning("discord request method=%s status=%s code=%s invalid_fields=%s",
+                           method, status, result.get("code"), ",".join(fields) or "none")
             raise DiscordError(status, result.get("code"))
         if not isinstance(result, dict):
             raise (UnknownDelivery("invalid_write_response") if writing else Retryable("invalid_read_response"))
@@ -135,28 +147,33 @@ class Discord:
         return self.call("POST", f"/channels/{snowflake(job['channel_id'])}/messages",
                          {**payload, "nonce": job["id"][:25], "enforce_nonce": True}, files)
 
-    def attachments(self, message, per_file_limit=MAX_UPLOAD):
+    def attachments(self, post, per_file_limit=MAX_UPLOAD):
+        """Keep image/video URLs; download only files that File components must attach."""
         result, total = [], 0
-        attachments = message.get("attachments", [])
-        if not isinstance(attachments, list) or len(attachments) > 10:
-            raise TooLarge("attachment_count")
-        for i, attachment in enumerate(attachments):
-            size = attachment.get("size")
-            if type(size) is not int or size < 0 or size > min(per_file_limit, MAX_UPLOAD) or total + size > MAX_UPLOAD:
-                raise TooLarge("attachment_limit")
-            url = urlsplit(attachment["url"])
-            if (url.scheme != "https" or url.hostname not in ("cdn.discordapp.com", "media.discordapp.net")
-                    or url.port not in (None, 443) or url.username or url.password
-                    or not re.fullmatch(r"/attachments/[0-9]{17,20}/[0-9]{17,20}/[^/]+", url.path)):
+        for index, attachment in enumerate(post.attachments):
+            try:
+                location = urlsplit(attachment.url)
+                trusted = (location.scheme == "https" and location.hostname in ("cdn.discordapp.com", "media.discordapp.net")
+                    and location.port in (None, 443) and not location.username and not location.password
+                    and not location.fragment
+                    and re.fullmatch(r"/(?:attachments|ephemeral-attachments)/[0-9]{17,20}/[0-9]{17,20}/[^/]+", location.path))
+            except ValueError:
+                trusted = False
+            if not trusted:
                 raise Retryable("untrusted_attachment_url")
-            status, data = request(url.hostname, "GET", url.path + ("?" + url.query if url.query else ""), {},
-                                   limit=min(per_file_limit, MAX_UPLOAD - total))
-            if status != 200:
+            if attachment.is_gallery:
+                continue
+            size = attachment.size
+            limit = min(per_file_limit, MAX_UPLOAD - total)
+            if type(size) is not int or size < 0 or size > limit:
+                raise TooLarge("attachment_limit")
+            status, data = request(location.hostname, "GET", location.path + ("?" + location.query if location.query else ""),
+                                   {}, limit=limit)
+            if status == 429 or status >= 500:
                 raise Retryable("attachment_unavailable")
+            if status != 200:
+                raise WorkUnavailable()
             total += len(data)
-            original = attachment.get("filename", "file")
-            filename = f"{i}-" + re.sub(r"[^A-Za-z0-9._-]", "_", original)[:100]
-            result.append({"filename": filename, "data": data,
-                           "gallery": (attachment.get("content_type") or "").lower().startswith(("image/", "video/")),
-                           "spoiler": original.startswith("SPOILER_")})
+            filename = f"{index}-" + re.sub(r"[^A-Za-z0-9._-]", "_", attachment.filename)[:100]
+            result.append({"filename": filename, "data": data, "spoiler": attachment.spoiler})
         return result

@@ -1,6 +1,6 @@
 """Validated queue contracts and token-free identities used by persistence."""
 from dataclasses import dataclass
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 
 from .valueobjects.command_action import CommandAction
 from .valueobjects.schedule_slot import ScheduleSlot
@@ -59,11 +59,10 @@ class ManagementAction(TypedDict):
 class ManualDrawJob(JobBase):
     """利用者が実行した手動抽選ジョブの型。
     共通の識別情報に、公開抽選の操作名と返信情報を加える。
-    任意の添付上限を持ち、decode_jobで実行前に入力を検証する。"""
+    処理状況は本人だけに返信し、結果は公開メッセージとして新規投稿する。"""
     action: DrawAction
     token: str
     application_id: str
-    attachment_limit: NotRequired[int]
 
 
 class AutoPostJob(JobBase):
@@ -130,8 +129,6 @@ def decode_job(value: object) -> Job:
         from .domain import interaction_token, snowflake
         interaction_token(value.get("token"))
         snowflake(value.get("application_id"))
-    if "attachment_limit" in value and (type(value["attachment_limit"]) is not int or value["attachment_limit"] <= 0):
-        raise ValueError("Invalid attachment limit")
     args = value.get("args", {})
     if not isinstance(args, dict):
         raise ValueError("Invalid management arguments")

@@ -34,7 +34,7 @@ def accept(interaction, config, receipt, dependencies: IntakeDependencies) -> di
     validation_error = None
     try:
         job = dependencies.prepare(interaction, config)
-        initial = {"type": 5, "data": {"flags": 0 if job["action"]["sub_command"] == "draw" else 64}}
+        initial = {"type": 5, "data": {"flags": 64}}
     except InvalidCommand as error:
         job = receipt
         validation_error = str(error)

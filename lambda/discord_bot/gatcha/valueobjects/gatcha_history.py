@@ -16,3 +16,6 @@ class GatchaHistory(JobHistory):
     posted_message_id: str | None = None
     posted_timestamp_ms: int | None = None
     posted_at: str | None = None
+    # Legacy two-message history remains readable; new sends do not populate these.
+    details_payload_json: str | None = None
+    details_message_id: str | None = None

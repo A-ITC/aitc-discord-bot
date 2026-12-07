@@ -31,7 +31,8 @@ class Service:
                         values["leaseUntil"] = record.lease_until
                     if record.result is not None:
                         values["result"] = record.result
-                    self.command_history.update_pending(execution.identity, **values)
+                    self.command_history.update_pending(execution.identity,
+                        after_delivery=record.posted_message_id is not None, **values)
 
     def _process(self, job, execution):
         now = int(self.clock())
@@ -43,14 +44,15 @@ class Service:
                 self.notifier.send(job, execution)
                 return
             if record.status == Status.DELIVERED:
-                execution.complete_delivery()
+                self._finish_delivery(job, execution)
                 return
-            if record.status == Status.SENDING:
+            if record.status in (Status.SENDING, Status.DETAILS_SENDING):
                 if record.lease_until is None:
                     raise ValueError("Sending history must have a lease")
                 if now <= record.lease_until:
                     raise Retryable("delivery_in_progress")
-                execution.unknown("worker_interrupted_during_send")
+                execution.unknown("worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
+                                  else "worker_interrupted_during_send")
                 return
         if execution.claim(now) is None:
             current = execution.read()
@@ -63,6 +65,9 @@ class Service:
         try:
             if is_posting(job):
                 self.delivery.deliver(job, execution)
+                current = execution.read()
+                if current is not None and current.status == Status.DELIVERED:
+                    self._finish_delivery(job, execution)
             else:
                 text = self.management.execute(job)
                 execution.begin_notification(text, Status.SUCCESS, result="completed")
@@ -79,7 +84,18 @@ class Service:
             current = execution.read()
             if current is not None and current.status == Status.NOTIFYING:
                 raise
-            text = str(error) if isinstance(error, InvalidCommand) else "Discordの権限・チャンネル設定を確認してください。"
+            if isinstance(error, InvalidCommand):
+                text = str(error)
+            else:
+                status, code = getattr(error, "status", None), getattr(error, "code", None)
+                LOGGER.error("gatcha job=%s exception_type=%s discord_status=%s discord_code=%s",
+                             job["id"], type(error).__name__, status, code)
+                text = {
+                    401: "Botの認証に失敗しました。管理者はBot Tokenの設定を確認してください。",
+                    403: "Discordの権限・チャンネル設定を確認してください。",
+                    404: "Discordの対象チャンネル・メッセージが見つかりません。設定を確認してください。",
+                    400: "Discordが送信内容を受け付けませんでした。管理者はBotの送信形式とエラーログを確認してください。",
+                }.get(status, "Discord APIの処理に失敗しました。管理者はエラーログを確認してください。")
             if job["action"]["sub_command"] == "auto":
                 execution.fail_automatic()
             else:
@@ -94,3 +110,12 @@ class Service:
             if current is not None and current.status == Status.RUNNING:
                 execution.retry()
             raise
+
+    def _finish_delivery(self, job, execution):
+        if job["action"]["sub_command"] == "auto":
+            execution.complete_delivery()
+            return
+        record = execution.read()
+        result_url = f"https://discord.com/channels/{job['guild_id']}/{job['channel_id']}/{record.posted_message_id}"
+        execution.begin_notification(f"ガチャ結果を投稿しました。\n{result_url}", Status.SUCCESS, result="completed")
+        self.notifier.send(job, execution)

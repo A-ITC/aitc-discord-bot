@@ -164,7 +164,9 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 | `leaseUntil` | 処理権取得時刻から80秒後。期限切れ判定のみの履歴にはない場合あり |
 | `result` | 失敗・期限切れ・スキップ・送信結果不明の理由。必要時のみ |
 | `source_channel_id` / `message_id` / `source_url` | 送信しようとした元投稿。送信前に保存 |
-| `posted_message_id` | 送信成功応答で得た配信メッセージID |
+| `posted_message_id` | 送信成功応答で得たComponents V2の公開メッセージID |
+| `details_payload_json` | 旧2通方式の追加表示JSON。履歴の読み取り互換用で、新規保存・追加送信には使わない |
+| `details_message_id` | 旧2通方式の追加表示メッセージID。履歴の読み取り互換用 |
 | `posted_timestamp_ms` / `posted_at` | 送信成功応答後に記録した時刻。epochミリ秒とUTC ISO文字列 |
 
 属性更新は `SET` で行うため、再抽選で選び直した作品の情報などは更新され、明示的に置き換えていない属性は残ります。成功として数えるかどうかは `status` で判定します。
@@ -229,7 +231,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 ### 状態と再試行
 
-配信成功時の主な流れは `RUNNING → SENDING → DELIVERED → SUCCESS` です。
+公開配信は `RUNNING → SENDING → DELIVERED` と進み、自動投稿は `SUCCESS`、手動抽選は `NOTIFYING → SUCCESS` で確定します。
 
 | `status` | 意味・再受信時の扱い |
 | --- | --- |
@@ -238,7 +240,8 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 | `RUNNING` | 処理権取得済み。リース中は待ち、期限後は再取得可能 |
 | `RETRY` | 一時障害などで再試行待ち。再取得して再開 |
 | `SENDING` | 送信し得る境界を保存済み。リース中は待ち、期限後は `UNKNOWN` |
-| `DELIVERED` | 送信成功応答と投稿IDを保存済み。再送せず成功確定のみ再開 |
+| `DELIVERED` | 公開投稿のIDを保存済み。再送せず、成功確定または本人向け結果通知を再開する |
+| `DETAILS_SENDING` | 旧2通方式の送信中状態。新規ジョブでは使用せず、既存履歴はリース切れで `UNKNOWN` とする |
 | `SUCCESS` | コマンドまたは投稿の成功確定済み。再実行しない |
 | `FAILED` | 候補なし、権限・引数不備、古い管理操作など。再実行しない |
 | `UNKNOWN` | 送信結果不明。未投稿の可能性を許容し、自動再送しない |
@@ -247,7 +250,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 管理操作は通常 QUEUED → RUNNING → NOTIFYING → SUCCESS、管理・手動操作の失敗通知は NOTIFYING → FAILED になります。NOTIFYING ではアプリ生成の案内文 notification_text と最終状態 completion_status（SUCCESS / FAILED）を保存します。通知の再試行で操作自体は再適用しません。pingはCallback応答後に受付Lambda内で QUEUED → SUCCESS へ記録します。`status` はアプリケーション内では `valueobjects/HistoryStatus`、DynamoDB上ではその文字列値として扱います。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
 
-`SENDING` の保存時には元投稿情報を持ち、`DELIVERED` への更新で配信メッセージIDと実投稿時刻を追加します。最後に同じアイテムの `status` を条件付きUpdateで `SUCCESS` にします。状態と投稿情報が1アイテムになったため、別の履歴Putや複数アイテムのトランザクションは不要です。
+`SENDING` の保存時には元投稿の識別情報・URLを持ち、Components V2の公開送信成功時に `posted_message_id` と実投稿時刻を `DELIVERED` とともに保存します。本文・添付バイト列・署名付きCDN URLは履歴へ保存しません。通知だけの再開では公開投稿を繰り返しません。送信結果不明や送信中断は `UNKNOWN` とします。旧 `details_payload_json` / `details_message_id` が残る履歴でも追加投稿はせず、既存の `DELIVERED` は完了処理だけを再開します。
 
 ```json
 {

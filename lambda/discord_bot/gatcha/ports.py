@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .jobs import HistoryIdentity, Job, ReplyTarget
+from .models import OriginalPost
 from .valueobjects.history_status import HistoryStatus
 from .valueobjects.source_channel import SourceChannel
 from .valueobjects.work import Work
@@ -16,7 +17,7 @@ class CommandHistory(Protocol):
     具体的なテーブル構造やAWS SDKを受付処理へ持ち込まない。"""
     def receive(self, identity: HistoryIdentity) -> None: ...
     def record_intake_failure(self, identity: HistoryIdentity, *, retry: bool, result: str) -> bool: ...
-    def update_pending(self, identity: HistoryIdentity, *, status: HistoryStatus, **values) -> bool: ...
+    def update_pending(self, identity: HistoryIdentity, *, status: HistoryStatus, after_delivery: bool = False, **values) -> bool: ...
 
 
 class InteractionResponder(Protocol):
@@ -84,12 +85,12 @@ class TimerStore(Protocol):
 
 class WorkReader(Protocol):
     """元作品と表示に必要なDiscord情報を取得する依存契約。
-    チャンネル・メッセージ・メンバー情報の取得と添付の取得を定義する。
+    チャンネル・メッセージ・メンバー情報の取得を定義する。
     作品準備処理が具体的なHTTPクライアントに依存することを避ける。"""
     def channel(self, channel_id: str) -> dict: ...
     def message(self, channel_id: str, message_id: str) -> dict: ...
     def guild_member(self, guild_id: str, user_id: str) -> dict | None: ...
-    def attachments(self, message: dict, per_file_limit: int) -> list: ...
+    def attachments(self, post: OriginalPost) -> list: ...
 
 
 class MemberLookup(Protocol):
@@ -101,7 +102,6 @@ class MemberLookup(Protocol):
 
 class WorkPublisher(Protocol):
     """準備済みの作品をDiscordへ公開するための依存契約。
-    手動抽選の元メッセージ編集と、自動投稿の新規送信を定義する。
-    添付とペイロードを受け取り、配信処理から通信実装を切り離す。"""
-    def reply(self, target: ReplyTarget, payload: dict, files=(), *, timeout: float = 5) -> dict: ...
+    手動抽選と自動投稿のComponents V2を1回の送信で公開する。
+    再添付するファイルを受け取り、配信処理から通信実装を切り離す。"""
     def post(self, job, payload: dict, files=()) -> dict: ...

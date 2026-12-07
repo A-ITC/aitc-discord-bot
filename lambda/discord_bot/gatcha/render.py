@@ -1,4 +1,4 @@
-"""Components V2 with actual attachments, no automatic mentions."""
+"""One Components V2 post with attribution, source text, CDN media and uploaded files."""
 import re
 from urllib.parse import quote
 
@@ -7,7 +7,7 @@ from .models import OriginalPost
 from ..valueobjects.component_type import ComponentType
 
 
-def payload(message, files, profile_base, member_id, *, source_url, nickname=None):
+def payload(message, profile_base, member_id, *, source_url, nickname=None, files=()):
     # Normalize only at the compatibility boundary; application code supplies OriginalPost.
     if isinstance(message, dict):
         message = OriginalPost.from_discord(message)
@@ -21,9 +21,9 @@ def payload(message, files, profile_base, member_id, *, source_url, nickname=Non
         icon = f"https://cdn.discordapp.com/embed/avatars/{(int(user_id) >> 22) % 6}.png"
     title = f"# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\n{name}さん (<@{user_id}>) からの投稿\n{source_url}"
     body = message.content
-    original_time = message.posted_at
-    posted = f"-# 元の投稿日時：<t:{int(original_time.timestamp())}:f>"
-    if len(title) + len(body) + len(posted) + 30 > 4000:
+    posted = f"-# 元の投稿日時：<t:{int(message.posted_at.timestamp())}:f>"
+    profile_label = "投稿者のプロフィール"
+    if len(title) + len(body) + len(posted) + (len(profile_label) if member_id is not None else 0) > 4000:
         raise TooLarge("text_limit")
     components = [{"type": ComponentType.SECTION,
                    "components": [{"type": ComponentType.TEXT_DISPLAY, "content": title}],
@@ -31,19 +31,18 @@ def payload(message, files, profile_base, member_id, *, source_url, nickname=Non
     components.append({"type": ComponentType.SEPARATOR, "divider": True})
     if body:
         components.append({"type": ComponentType.TEXT_DISPLAY, "content": body})
-    gallery_items = [{"media": {"url": f"attachment://{file['filename']}"}, "spoiler": file["spoiler"]}
-                     for file in files if file["gallery"]]
-    if gallery_items:
-        components.append({"type": ComponentType.MEDIA_GALLERY, "items": gallery_items})
-    components.extend({"type": ComponentType.FILE, "file": {"url": f"attachment://{file['filename']}"},
-                       "spoiler": file["spoiler"]}
-                      for file in files if not file["gallery"])
+    gallery = [{"media": {"url": attachment.url}, "spoiler": attachment.spoiler}
+               for attachment in message.attachments if attachment.is_gallery]
+    if gallery:
+        components.append({"type": ComponentType.MEDIA_GALLERY, "items": gallery})
+    components.extend({"type": ComponentType.FILE, "file": {"url": "attachment://" + file["filename"]},
+                       "spoiler": file["spoiler"]} for file in files)
     components.append({"type": ComponentType.TEXT_DISPLAY, "content": posted})
     if member_id is not None:
         components.extend([
             {"type": ComponentType.SEPARATOR, "divider": True},
             {"type": ComponentType.SECTION,
-             "components": [{"type": ComponentType.TEXT_DISPLAY, "content": "投稿者のプロフィール"}],
+             "components": [{"type": ComponentType.TEXT_DISPLAY, "content": profile_label}],
              "accessory": {"type": ComponentType.BUTTON, "style": 5, "label": "プロフィールWebページへ",
                            "url": profile_base.rstrip("/") + "/members-only/members/profile?id=" + quote(member_id, safe="")}},
         ])

@@ -6,7 +6,7 @@ from .budget import TimeBudget
 from .domain import candidates, choose
 from .errors import InvalidCommand, TooLarge, WorkUnavailable
 from .ports import SourceStore, WorkStore, TimerStore, WorkPublisher
-from .jobs import AutoPostJob, ManualDrawJob, reply_target
+from .jobs import AutoPostJob, ManualDrawJob
 
 
 class DeliveryService:
@@ -53,8 +53,7 @@ class DeliveryService:
                         raise InvalidCommand("現在配信できる登録作品がありません。")
                     work = self.choose_work(choices)
                     try:
-                        prepared = self.preparer.prepare(work, source,
-                            job.get("attachment_limit", 24 * 1024 * 1024), budget)
+                        prepared = self.preparer.prepare(work, source, budget)
                     except WorkUnavailable as error:
                         if error.deleted:
                             self.works.disable(source, work.channel_id, work.message_id)
@@ -82,8 +81,14 @@ class DeliveryService:
                     execution.sending(source_channel_id=prepared.source_channel_id, message_id=prepared.message_id,
                                       source_url=prepared.original_url)
                     try:
-                        sent = (self.publisher.post(job, prepared.payload, prepared.files) if automatic
-                                else self.publisher.reply(reply_target(job), prepared.payload, prepared.files))
+                        sent = self.publisher.post(job, prepared.payload, prepared.files)
+                    except WorkUnavailable as error:
+                        execution.prepare_again()
+                        if error.deleted:
+                            self.works.disable(source, work.channel_id, work.message_id)
+                            works.remove(work)
+                        skipped.add(work.message_id)
+                        continue
                     except TooLarge:
                         execution.prepare_again()
                         skipped.add(work.message_id)
@@ -91,7 +96,6 @@ class DeliveryService:
                     posted_at = self.clock()
                     execution.delivered(posted_message_id=sent["id"], posted_timestamp_ms=int(posted_at * 1000),
                         posted_at=datetime.fromtimestamp(posted_at, timezone.utc).isoformat())
-                    execution.complete_delivery()
                     return
         finally:
             self.locks.release(guild, source, mode, job_id)

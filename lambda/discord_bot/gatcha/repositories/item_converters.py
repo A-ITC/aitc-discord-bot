@@ -127,7 +127,9 @@ def gatcha_history(item: Mapping[str, object]) -> GatchaHistory:
                          source_url=string(item, "source_url", optional=True),
                          posted_message_id=string(item, "posted_message_id", optional=True),
                          posted_timestamp_ms=integer(item, "posted_timestamp_ms", optional=True),
-                         posted_at=string(item, "posted_at", optional=True))
+                         posted_at=string(item, "posted_at", optional=True),
+                         details_payload_json=string(item, "details_payload_json", optional=True),
+                         details_message_id=string(item, "details_message_id", optional=True))
 
 
 def slash_commands_history(item: Mapping[str, object]) -> SlashCommandsHistory:

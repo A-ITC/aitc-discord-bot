@@ -34,7 +34,7 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
         """An intake retry must never reopen a job already owned by a worker."""
         return self._update_pending(identity,
             status=HistoryStatus.RETRY if retry else HistoryStatus.FAILED, result=result,
-            extra_protected=(HistoryStatus.RUNNING, HistoryStatus.SENDING, HistoryStatus.NOTIFYING))
+            extra_protected=(HistoryStatus.RUNNING, HistoryStatus.SENDING, HistoryStatus.DETAILS_SENDING, HistoryStatus.NOTIFYING))
 
     def receive(self, job):
         """Persist receipt once without resetting a retried interaction's state."""
@@ -46,17 +46,17 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
             if not conditional(error):
                 raise
 
-    def update_pending(self, job, *, status, **values) -> bool:
-        return self._update_pending(job, status=status, **values)
+    def update_pending(self, job, *, status, after_delivery=False, **values) -> bool:
+        return self._update_pending(job, status=status, protect_delivered=not after_delivery, **values)
 
-    def _update_pending(self, job, *, status, extra_protected=(), **values) -> bool:
+    def _update_pending(self, job, *, status, extra_protected=(), protect_delivered=True, **values) -> bool:
         """Record a result without regressing an already completed command."""
         if status == HistoryStatus.SUCCESS:
             values.setdefault("result", "completed")
         update = self._update_request(job, status=status, **values)
         update["ExpressionAttributeNames"]["#s"] = "status"
         protected = [state for state in HistoryStatus if state.is_terminal] + list(extra_protected)
-        if status != HistoryStatus.SUCCESS:
+        if status != HistoryStatus.SUCCESS and protect_delivered:
             protected.append(HistoryStatus.DELIVERED)
         conditions = []
         for index, state in enumerate(protected):

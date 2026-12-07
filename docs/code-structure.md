@@ -14,7 +14,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | gatcha/service.py | ジョブ取得、復旧分岐、処理と通知の調整 |
 | gatcha/execution.py | 意味を持つ状態遷移。Repositoryが条件付き更新で競合を防止 |
 | gatcha/delivery.py | 抽選・候補の除外、設定の再確認、送信と成功確定 |
-| gatcha/preparation.py / models.py | 元投稿取得、添付取得、プロフィール解決、OriginalPostとPreparedWorkの生成 |
+| gatcha/preparation.py / models.py | 元投稿・添付情報の正規化、プロフィール解決、ファイル取得、OriginalPostとPreparedWorkの生成 |
 | gatcha/render.py | 正規化済み投稿からComponents V2を生成 |
 | gatcha/management.py / subcommands.py | 管理操作。各操作は必要なRepositoryだけを受け取る |
 | gatcha/notification.py | 操作結果の通知と、通知だけの再試行 |
@@ -31,9 +31,9 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 ## 状態と通知
 
-通常の公開配信はRUNNING → SENDING → DELIVERED → SUCCESSです。送信結果不明時のUNKNOWNと、DELIVEREDからの確定再開を維持します。Executionのsending、delivered、retryなどを通し、Repositoryのtransitionが許可された直前状態を条件付き更新で確認します。
+公開投稿はRUNNING → SENDING → DELIVEREDと進みます。自動投稿はその後SUCCESSを確定し、手動抽選はNOTIFYINGへ進み、本人向けの結果リンク通知後にSUCCESSとなります。OriginalPostは投稿者・本文・タイムゾーン付き日時・OriginalAttachmentの一覧を持ち、PreparedWorkはComponents V2のペイロードと再添付データを持ちます。画像・動画は元CDN URLのMedia Gallery、その他の添付はアップロードしたFileとして表示し、1回のCreate Messageで公開します。本文・添付・署名付きCDN URLは履歴へ保存しません。送信結果不明や送信中のリース切れはUNKNOWNとして公開投稿の再送を止めます。旧2通方式のDETAILS_SENDINGは再送防止のため読み取りのみ継続し、新しいジョブは使用しません。
 
-管理操作の反映や失敗理由が決まるとNOTIFYINGへ進み、notification_textとcompletion_statusを同じ履歴へ保存します。通知成功後にSUCCESSまたはFAILEDへ進みます。再配信では保存済みの結果を通知し、管理操作を再適用しません。通知は同じ元メッセージへの同じ内容のPATCHなので、送信結果不明時も通知だけを再試行できます。通知本文はアプリが生成した案内文で、投稿本文やTokenは保存しません。
+管理操作の反映、手動抽選の公開結果、または失敗理由が決まるとNOTIFYINGへ進み、notification_textとcompletion_statusを同じ履歴へ保存します。通知成功後にSUCCESSまたはFAILEDへ進みます。再配信では保存済みの結果を通知し、管理操作を再適用しません。通知は同じ元メッセージへの同じ内容のPATCHなので、送信結果不明時も通知だけを再試行できます。通知本文はアプリが生成した案内文で、投稿本文やTokenは保存しません。
 
 受付失敗の更新は専用のrecord_intake_failureを使い、実行中・送信中・通知中・配信済み・終端状態を上書きしません。任意の状態を保存できる低水準updateは、業務処理の状態変更には使いません。
 

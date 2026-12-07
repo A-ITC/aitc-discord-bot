@@ -12,6 +12,7 @@ class HistoryStatus(Enum):
     NOTIFYING = "NOTIFYING"
     SENDING = "SENDING"
     DELIVERED = "DELIVERED"
+    DETAILS_SENDING = "DETAILS_SENDING"  # Read legacy two-message jobs without resending.
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
     UNKNOWN = "UNKNOWN"

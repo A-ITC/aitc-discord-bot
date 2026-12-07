@@ -6,7 +6,6 @@ from urllib.parse import urlsplit
 
 from .domain import snowflake
 from .command_parser import command
-from .errors import InvalidCommand
 
 _aws_clients = None
 _member_mappings = None
@@ -51,10 +50,6 @@ def member_mappings():
 def prepare(interaction, config):
     source, *_ = settings()
     job = command(interaction, source, config.guild_ids, time.time())
-    limit = interaction.get("attachment_size_limit", 10 * 1024 * 1024)
-    if type(limit) is not int or limit <= 0:
-        raise InvalidCommand("添付ファイルの上限値が不正です。")
-    job["attachment_limit"] = limit
     return job
 
 

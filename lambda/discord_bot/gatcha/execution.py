@@ -47,7 +47,7 @@ class Execution:
         self._change((Status.RUNNING, Status.SENDING), Status.RETRY)
 
     def unknown(self, reason):
-        self._change((Status.SENDING,), Status.UNKNOWN, result=reason)
+        self._change((Status.SENDING, Status.DETAILS_SENDING), Status.UNKNOWN, result=reason)
 
     def sending(self, *, source_channel_id, message_id, source_url):
         self._change((Status.RUNNING,), Status.SENDING, source_channel_id=source_channel_id,
@@ -66,11 +66,11 @@ class Execution:
     def begin_notification(self, text, status, *, result):
         if status not in (Status.SUCCESS, Status.FAILED):
             raise ValueError("Invalid notification completion state")
-        self._change((Status.RUNNING, Status.SENDING), Status.NOTIFYING,
+        self._change((Status.RUNNING, Status.SENDING, Status.DELIVERED), Status.NOTIFYING,
                      notification_text=text, completion_status=status.value, result=result)
 
     def complete_notification(self, status):
         self._change((Status.NOTIFYING,), status)
 
-    def fail_automatic(self):
-        self._change((Status.RUNNING, Status.SENDING), Status.FAILED, result="not_delivered")
+    def fail_automatic(self, result="not_delivered"):
+        self._change((Status.RUNNING, Status.SENDING, Status.DELIVERED), Status.FAILED, result=result)
