@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Persistent DynamoDB and SQS resources for AITC Discord Bot.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, prod]
+
+Resources:
+  MasterTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub 'aitc-discord-bot-master-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: service
+          Value: aitc-discord-bot
+
+  ObjectTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub 'aitc-discord-bot-object-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: service
+          Value: aitc-discord-bot
+
+  GatchaDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  GatchaQueue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 90
+      MessageRetentionPeriod: 900
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt GatchaDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+Outputs:
+  MasterTableName:
+    Value: !Ref MasterTable
+  MasterTableArn:
+    Value: !GetAtt MasterTable.Arn
+  GatchaTableName:
+    Value: !Ref ObjectTable
+  GatchaTableArn:
+    Value: !GetAtt ObjectTable.Arn
+  GatchaQueueUrl:
+    Value: !Ref GatchaQueue
+  GatchaQueueArn:
+    Value: !GetAtt GatchaQueue.Arn
+  GatchaDeadLetterQueueUrl:
+    Value: !Ref GatchaDeadLetterQueue

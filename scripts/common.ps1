@@ -19,6 +19,10 @@ function Read-BotConfig {
     $config.AllowedGuildIds = @($config.AllowedGuildIds | Sort-Object -Unique)
     if ($config.AwsRegion -notmatch '^[a-z]{2}(-[a-z]+)+-[0-9]+$') { throw 'Invalid AwsRegion' }
     if ($config.StackName -notmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$') { throw 'Invalid StackName' }
+    if (-not $config.ContainsKey('Environment')) { $config.Environment = 'prod' }
+    if ($config.Environment -isnot [string] -or $config.Environment -cnotin 'dev','prod') { throw 'Environment must be dev or prod' }
+    if (-not $config.ContainsKey('StatefulStackName')) { $config.StatefulStackName = "$($config.StackName)-stateful" }
+    if ($config.StatefulStackName -isnot [string] -or $config.StatefulStackName -cnotmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$' -or $config.StatefulStackName -ceq $config.StackName) { throw 'StatefulStackName must be a valid stack name different from StackName' }
     if ($config.BotTokenParameterName -notmatch '^/[A-Za-z0-9_./-]+$') { throw 'Invalid BotTokenParameterName' }
     return $config
 }
@@ -31,6 +35,21 @@ function Invoke-AwsJson {
     if (-not [string]::IsNullOrWhiteSpace($text)) {
         return ConvertFrom-Json -InputObject $text -AsHashtable -Depth 100
     }
+}
+
+function Get-StatefulParameters {
+    param([hashtable]$Config)
+    $response = Invoke-AwsJson $Config @('cloudformation','describe-stacks','--stack-name',$Config.StatefulStackName)
+    if (@($response.Stacks).Count -ne 1 -or $response.Stacks[0].StackStatus -notin 'CREATE_COMPLETE','UPDATE_COMPLETE','UPDATE_ROLLBACK_COMPLETE','IMPORT_COMPLETE','IMPORT_ROLLBACK_COMPLETE') {
+        throw 'Stateful stack is not ready; deploy or import it before deploying the application'
+    }
+    $parameters = @{}
+    foreach ($name in 'MasterTableName','MasterTableArn','GatchaTableName','GatchaTableArn','GatchaQueueUrl','GatchaQueueArn','GatchaDeadLetterQueueUrl') {
+        $output = @($response.Stacks[0].Outputs | Where-Object OutputKey -CEQ $name)
+        if ($output.Count -ne 1 -or $output[0].OutputValue -isnot [string] -or [string]::IsNullOrWhiteSpace($output[0].OutputValue)) { throw "Missing stateful stack output: $name" }
+        $parameters[$name] = $output[0].OutputValue
+    }
+    return $parameters
 }
 
 function Assert-AwsHistoryDisabled {
@@ -148,12 +167,74 @@ function Get-CommandDefinition {
     return $definition
 }
 
+function ConvertTo-ComparableCommandOptions {
+    param($Options)
+    if ($null -eq $Options) { return ,@() }
+    if ($Options -isnot [array]) { return ,$Options }
+    $normalized = foreach ($option in $Options) {
+        if ($option -isnot [Collections.IDictionary]) { $option; continue }
+        $copy = @{}
+        foreach ($key in $option.Keys) {
+            $value = $option[$key]
+            if ($key -in 'required','autocomplete' -and $value -is [bool] -and -not $value) { continue }
+            if ($key -in 'name_localizations','description_localizations' -and
+                ($null -eq $value -or ($value -is [Collections.IDictionary] -and $value.Count -eq 0))) { continue }
+            if ($key -in 'options','choices','channel_types' -and
+                ($null -eq $value -or ($value -is [array] -and $value.Count -eq 0))) { continue }
+            if ($key -eq 'options') { $value = ConvertTo-ComparableCommandOptions $value }
+            if ($key -eq 'choices' -and $value -is [array]) {
+                $value = @(foreach ($choice in $value) {
+                    if ($choice -isnot [Collections.IDictionary]) { $choice; continue }
+                    $normalizedChoice = @{}
+                    foreach ($choiceKey in $choice.Keys) {
+                        $choiceValue = $choice[$choiceKey]
+                        if ($choiceKey -eq 'name_localizations' -and
+                            ($null -eq $choiceValue -or ($choiceValue -is [Collections.IDictionary] -and $choiceValue.Count -eq 0))) { continue }
+                        $normalizedChoice[$choiceKey] = $choiceValue
+                    }
+                    $normalizedChoice
+                })
+            }
+            $copy[$key] = $value
+        }
+        $copy
+    }
+    return ,@($normalized)
+}
+
+function Find-CommandDefinitionDifference {
+    param($Actual, $Expected, [string]$Path)
+    if ($Actual -is [Collections.IDictionary] -and $Expected -is [Collections.IDictionary]) {
+        foreach ($key in @(@($Actual.Keys) + @($Expected.Keys) | Sort-Object -Unique -CaseSensitive)) {
+            if (-not $Actual.Contains($key) -or -not $Expected.Contains($key)) { return "$Path.$key" }
+            $difference = Find-CommandDefinitionDifference $Actual[$key] $Expected[$key] "$Path.$key"
+            if ($null -ne $difference) { return $difference }
+        }
+        return $null
+    }
+    if ($Actual -is [array] -and $Expected -is [array]) {
+        if ($Actual.Count -ne $Expected.Count) { return "$Path.Count" }
+        for ($index = 0; $index -lt $Expected.Count; $index++) {
+            $difference = Find-CommandDefinitionDifference $Actual[$index] $Expected[$index] "$Path[$index]"
+            if ($null -ne $difference) { return $difference }
+        }
+        return $null
+    }
+    if ((ConvertTo-CanonicalJson $Actual) -cne (ConvertTo-CanonicalJson $Expected)) { return $Path }
+    return $null
+}
+
 function Assert-CommandDefinition {
     param([hashtable]$Actual, [hashtable]$Expected)
     foreach ($key in $Expected.Keys) {
         $actualValue = $Actual[$key]
-        if ($key -eq 'options' -and $null -eq $actualValue) { $actualValue = @() }
-        if ((ConvertTo-CanonicalJson $actualValue) -cne (ConvertTo-CanonicalJson $Expected[$key])) { throw "Registered command differs: $key" }
+        $expectedValue = $Expected[$key]
+        if ($key -eq 'options') {
+            $actualValue = ConvertTo-ComparableCommandOptions $actualValue
+            $expectedValue = ConvertTo-ComparableCommandOptions $expectedValue
+        }
+        $difference = Find-CommandDefinitionDifference $actualValue $expectedValue $key
+        if ($null -ne $difference) { throw "Registered command differs: $difference" }
     }
 }
 
@@ -310,4 +391,28 @@ function Restore-CommandSnapshot {
         }
     }
     Write-Host 'Restore endpoint URL, command permission overrides in Discord, and the old process manually; command IDs may have changed.'
+}
+
+
+function Assert-GatchaConfig {
+    param([hashtable]$Config)
+    if ($Config['GatchaSourceGuildId'] -isnot [string] -or $Config.GatchaSourceGuildId -cnotmatch '^[0-9]{17,20}$' -or $Config.GatchaSourceGuildId -cnotin $Config.AllowedGuildIds) { throw 'GatchaSourceGuildId must be an allowed guild ID string' }
+    if ($Config['WebProfileBaseUrl'] -isnot [string] -or $Config.WebProfileBaseUrl -cnotmatch '^https://[A-Za-z0-9.-]+/?$') { throw 'Invalid WebProfileBaseUrl' }
+}
+
+function Sync-GatchaCommands {
+    param([hashtable]$Config, [hashtable]$Session, [string]$DefinitionsPath)
+    Assert-GatchaConfig $Config
+    foreach ($guildId in $Config.AllowedGuildIds) {
+        $names = if ($guildId -ceq $Config.GatchaSourceGuildId) { @('gatcha','gatcha-register','gatcha-remove') } else { @('gatcha') }
+        foreach ($name in $names) {
+            $definition = Get-Content -LiteralPath (Join-Path $DefinitionsPath "$name.json") -Raw | ConvertFrom-Json -AsHashtable
+            if ($name -eq 'gatcha' -and $guildId -cne $Config.GatchaSourceGuildId) { $definition.options = @($definition.options | Where-Object name -CEQ 'draw') }
+            $path = "/applications/$($Config.DiscordApplicationId)/guilds/$guildId/commands"
+            $registered = Invoke-Discord $Session POST $path $definition
+            $actual = Invoke-Discord $Session GET "$path/$($registered.id)"
+            Assert-CommandDefinition $actual $definition
+            Write-Host "Verified $($definition.name) in guild $guildId"
+        }
+    }
 }
