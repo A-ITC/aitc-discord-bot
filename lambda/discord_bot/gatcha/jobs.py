@@ -1,22 +1,8 @@
 """Validated queue contracts and token-free identities used by persistence."""
-from dataclasses import dataclass
 from typing import Literal, TypedDict
 
-from .valueobjects.command_action import CommandAction
+from ..commands.identity import HistoryIdentity
 from .valueobjects.schedule_slot import ScheduleSlot
-
-
-class ReplyTarget(TypedDict):
-    """Discordの初回応答と元メッセージ編集に必要な返信情報の型。
-    Interaction ID・Application ID・短命なTokenだけをまとめる。
-    永続化用の履歴情報から分離し、ログやDynamoDBには保存しない。"""
-    id: str
-    application_id: str
-    token: str
-
-
-def reply_target(job) -> ReplyTarget:
-    return {"id": job["id"], "application_id": job["application_id"], "token": job["token"]}
 
 
 class JobBase(TypedDict):
@@ -118,6 +104,10 @@ def decode_job(value: object) -> Job:
     if not isinstance(action, dict) or set(action) != {"command", "sub_command"} or action["command"] != "gatcha":
         raise ValueError("Invalid job action")
     operation = action["sub_command"]
+    if "kind" in value or "version" in value:
+        if (value.get("kind") != "scheduled" or type(value.get("version")) is not int
+                or value["version"] != 1 or operation != "auto"):
+            raise ValueError("Invalid scheduled job envelope")
     if not isinstance(operation, str) or operation not in MANAGEMENT_ACTIONS | {"draw", "auto"}:
         raise ValueError("Unsupported job action")
     if operation == "auto":
@@ -147,44 +137,3 @@ def decode_job(value: object) -> Job:
                 raise ValueError("Invalid timer slot")
             ScheduleSlot(**slot)
     return value
-
-
-@dataclass(frozen=True, slots=True)
-class HistoryIdentity:
-    """履歴の識別と保存に必要な情報だけを保持する不変の値。
-    ジョブID・生成時刻・操作・対象情報をキューのデータから取り出す。
-    返信TokenとApplication IDを含めず、実行処理と保存処理を分離する。"""
-    job_id: str
-    timestamp_ms: int
-    guild_id: str
-    channel_id: str
-    action: CommandAction
-    source_guild_id: str | None = None
-    target_guild_id: str | None = None
-    target_channel_id: str | None = None
-    target_message_id: str | None = None
-    target_slots: tuple[ScheduleSlot, ...] = ()
-
-    @property
-    def is_posting(self) -> bool:
-        return self.action.command == "gatcha" and self.action.sub_command in ("draw", "auto")
-
-    @property
-    def mode(self) -> Literal["MANUAL", "AUTO"]:
-        return "AUTO" if self.action.sub_command == "auto" else "MANUAL"
-
-    @classmethod
-    def from_job(cls, job):
-        if isinstance(job, cls):
-            return job
-        action = job["action"]
-        if (not isinstance(action, dict) or set(action) != {"command", "sub_command"}
-                or not isinstance(action["command"], str) or not action["command"]
-                or not isinstance(action["sub_command"], str)):
-            raise ValueError("Expected a command/sub_command action map")
-        args = job.get("args", {})
-        return cls(job_id=job["id"], timestamp_ms=int(job["timestamp"]), guild_id=job["guild_id"],
-                   channel_id=job["channel_id"], action=CommandAction(**action),
-                   source_guild_id=job.get("source_guild_id"), target_guild_id=args.get("guild"),
-                   target_channel_id=args.get("channel"), target_message_id=args.get("message_id"),
-                   target_slots=tuple(ScheduleSlot(**slot) for slot in args.get("slots", [])))

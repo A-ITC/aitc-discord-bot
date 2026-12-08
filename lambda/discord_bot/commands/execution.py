@@ -2,10 +2,10 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from .errors import Retryable
-from .jobs import HistoryIdentity
-from .valueobjects.history_status import HistoryStatus as Status
-from .valueobjects.job_history import JobHistory
+from ..gatcha.errors import Retryable
+from .identity import HistoryIdentity
+from ..gatcha.valueobjects.history_status import HistoryStatus as Status
+from ..gatcha.valueobjects.job_history import JobHistory
 
 
 class HistoryStore(Protocol):
@@ -64,13 +64,18 @@ class Execution:
         self.store.complete_delivery(self.identity)
 
     def begin_notification(self, text, status, *, result):
-        if status not in (Status.SUCCESS, Status.FAILED):
+        if status not in (Status.SUCCESS, Status.FAILED, Status.EXPIRED):
             raise ValueError("Invalid notification completion state")
         self._change((Status.RUNNING, Status.SENDING, Status.DELIVERED), Status.NOTIFYING,
                      notification_text=text, completion_status=status.value, result=result)
 
     def complete_notification(self, status):
         self._change((Status.NOTIFYING,), status)
+
+    def abandon_notification(self):
+        record = self.read()
+        # Keep the actual business outcome when the callback token has expired.
+        self._change((Status.NOTIFYING,), record.completion_status, result="notification_expired")
 
     def fail_automatic(self, result="not_delivered"):
         self._change((Status.RUNNING, Status.SENDING, Status.DELIVERED), Status.FAILED, result=result)

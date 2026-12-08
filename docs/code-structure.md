@@ -6,24 +6,26 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 | ファイル | 担当すること |
 | --- | --- |
-| interactions_handler.py | HTTPルーティング、署名検証、応答と安全なログ |
+| command_intake_handler.py | HTTPルーティング、署名検証、応答と安全なログ |
 | discord_bot/bootstrap.py | 依存の組み立て。受付用AWSクライアントは初回応答後に遅延生成 |
-| interactions.py / gatcha/intake.py | コマンド振り分け、初回応答、履歴受付、ジョブ投入 |
-| gatcha/command_parser.py | Discord引数の変換、管理権限確認、操作名の正規化 |
-| gatcha/jobs.py | 手動抽選・自動投稿・管理操作のTypedDict、キュー入力検証、保存用のHistoryIdentity |
-| gatcha/service.py | ジョブ取得、復旧分岐、処理と通知の調整 |
-| gatcha/execution.py | 意味を持つ状態遷移。Repositoryが条件付き更新で競合を防止 |
+| interactions.py / commands/intake.py | 共通の実行先検証、初回仮応答、履歴受付、ジョブ投入 |
+| commands/messages.py / identity.py | 最小限の共通メッセージ・受信検証、Tokenを持たないHistoryIdentity |
+| commands/strategy.py | Strategy契約、CommandContext、ExecutionPlan、Dispatcher、PingStrategy |
+| gatcha/strategies.py / command_parser.py | 階層委譲・末端での引数と管理権限検証・業務操作の計画、引数検証ヘルパー |
+| gatcha/jobs.py | 従来gatchaジョブの型・検証、自動投稿の契約 |
+| commands/service.py | 共通のリース取得、復旧分岐、計画の実行、例外処理と通知の調整 |
+| commands/execution.py | 意味を持つ状態遷移。Repositoryが条件付き更新で競合を防止 |
 | gatcha/delivery.py | 抽選・候補の除外、設定の再確認、送信と成功確定 |
 | gatcha/preparation.py / models.py | 元投稿・添付情報の正規化、プロフィール解決、ファイル取得、OriginalPostとPreparedWorkの生成 |
 | gatcha/render.py | 正規化済み投稿からComponents V2を生成 |
-| gatcha/management.py / subcommands.py | 管理操作。各操作は必要なRepositoryだけを受け取る |
-| gatcha/notification.py | 操作結果の通知と、通知だけの再試行 |
-| gatcha/ports.py | 受付・保存・元投稿取得・配信・メンバー対応の依存契約 |
+| gatcha/subcommands.py | 管理業務操作。各操作は必要なRepositoryだけを受け取る |
+| commands/notification.py | 操作結果の通知と、期限内の通知だけの再試行 |
+| commands/ports.py / gatcha/ports.py | 共通受付・通知の契約と、gatcha固有の保存・取得・配信・メンバー対応の契約 |
 | gatcha/transport.py / repositories/ | Discord HTTP、DynamoDBの実装 |
 
 ## データの境界
 
-キューのJSONキーは従来と同じです。手動抽選はManualDrawJob、自動投稿はAutoPostJob、管理操作はManagementJobとして宣言し、処理開始時にdecode_jobで必須項目と引数を検証します。操作名は一貫してスペース区切りです。
+新しい利用者コマンドはversion=1、kind=commandの共通メッセージです。dataの名前・種別・options階層を維持し、任意の引数値やTokenを履歴へ保存しません。新しい自動投稿はkind=scheduledです。従来のManualDrawJob・AutoPostJob・ManagementJobもdecode_jobで検証し、旧メッセージの受信境界だけで平坦な操作名をStrategy階層へ変換します。[契約の詳細](command-execution.md#メッセージの契約)
 
 保存処理には不変のHistoryIdentityを渡します。Interaction TokenとApplication IDは含めません。Webhookにはreply_targetで取り出した返信情報だけを渡します。Repositoryの辞書入力対応は既存呼び出し・保存契約の互換用で、実行処理はHistoryIdentityを使います。
 
@@ -37,13 +39,15 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 受付失敗の更新は専用のrecord_intake_failureを使い、実行中・送信中・通知中・配信済み・終端状態を上書きしません。任意の状態を保存できる低水準updateは、業務処理の状態変更には使いません。
 
-/pingもCallbackでPongを先に返し、その後で履歴を記録します。履歴保存が失敗した場合は安全な監査エラーログを残します。HTTP本文は初回応答済みの空202です。
+/pingも初回仮応答の後で履歴を保存し、SQSへ送ります。PingStrategyのPong生成、SLASH_COMMANDS_HISTORYのリース・NOTIFYING・完了処理はワーカーが担当します。pingはSSM、gatcha設定、MasterTableに依存しません。HTTP本文は初回応答済みの空202です。
 
 ## 時間制限と更新時の注意
 
 TimeBudgetは作品一覧と履歴の取得から候補準備・通信までの35秒を共有します。ワーカーのLambda残り時間が短い場合は、状態保存用に10秒を予約して予算を短縮します。HTTPは各読み取り前に残り時間を反映し、送信開始後に期限を超えた場合はUNKNOWNとして扱います。
 
-DynamoDBのキーとSQSのジョブ形式は変更しません。追加されたNOTIFYINGと通知用属性を旧バージョンは扱えないため、ロールバック時はNOTIFYINGの履歴とキューを先に確認し、更新後コードで通知を完了させてください。履歴を機械的にリセットしないでください。
+DynamoDBのキーは維持します。SQSの新形式とNOTIFYINGを旧版へ渡さないよう、[ワーカー先行の更新・切り戻し](command-execution.md#既存環境への段階的な導入) を使います。通常キューだけでなくDLQも照合し、履歴を機械的にリセットしないでください。
+
+Strategyの対応表と依存生成はbootstrap.command_dispatcherに集約します。execute(context)はI/Oなしで階層を検証してExecutionPlanを返し、共通Serviceが一度だけ実行権を取得してrunを呼びます。葉から既存subcommands・DeliveryServiceへ接続し、旧ManagementServiceの分岐は削除しています。登録だけでAWS・SSMへのアクセスは発生しません。
 
 ## テストの書き方
 

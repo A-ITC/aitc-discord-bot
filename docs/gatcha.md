@@ -39,13 +39,13 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 ## 実行と保存
 
-/ping はCallback APIでPongを先に返し、その後で履歴を記録します。履歴保存障害は監査エラーログへ記録し、初回応答を妨げません。
+/pingも共通の本人向け仮応答・履歴保存・SQS投入を通り、ワーカーのPingStrategyがPongを通知します。共通仕様と更新手順は [全コマンドの受付・実行と移行](command-execution.md) を参照してください。
 
-受付LambdaはDiscordの署名・許可サーバー・管理者ロール・引数を検証し、gatchaのコマンドについてはAWS SDKを初期化する前に `POST /interactions/<id>/<token>/callback` で仮応答（type 5）を送信します。手動抽選も管理操作も本人向けの「処理中」表示です。Bot TokenやSSMの取得は不要で、この通信のタイムアウトは2秒です。初回応答はDiscordの3秒制限内に完了する必要があります。
+受付LambdaはDiscordの署名・許可サーバー・共通形式を検証し、全コマンドについてAWS SDKを初期化する前に `POST /interactions/<id>/<token>/callback` で仮応答（type 5）を送信します。手動抽選も管理操作も本人向けの「処理中」表示です。Bot TokenやSSMの取得は不要で、この通信のタイムアウトは2秒です。初回応答はDiscordの3秒制限内に完了する必要があります。
 
 仮応答後にDynamoDBへコマンド履歴を保存し、SQSへ投入します。受信HTTPリクエストには本文なしの202を返します。ワーカーLambdaは手動・自動とも `POST /channels/<channel-id>/messages` で公開結果を新規投稿します。手動では公開結果のIDを保存した後、`PATCH /webhooks/<application-id>/<token>/messages/@original` で本人向け応答を結果へのリンクに更新します。失敗時の案内や管理操作の結果もこの仮応答を編集します。SQSの3秒遅延は維持します。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
 
-ロールや引数の不備はCallback APIで本人向けのエラー（type 4）を先に送り、履歴を `FAILED` にしてジョブを投入しません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenには従来のHTTP本文によるエラー応答と履歴保存を使用します。
+ロールやコマンド固有の引数はワーカーの末端Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、本人向け仮応答を編集します。業務操作には進みません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
 
 仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付ログの `stage=acknowledged` と `stage=queued`、コマンド履歴を照合してください。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
 
@@ -57,7 +57,7 @@ DynamoDBでは登録元を `SOURCES|<source-guild>` / `<channel-id>`、作品1�
 
 保存先とのやりとりは、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・ロックの各Repositoryを通じて行います。コマンド実行処理やhandlerはキー・DynamoDB条件式を組み立てず、Repositoryの `save`、`find_by_id`、`claim` などを呼び出します。
 
-管理操作の実処理は `discord_bot/gatcha/subcommands.py` の `ChannelAddSubcommand`、`ChannelRemoveSubcommand`、`RegisterSubcommand`、`RemoveSubcommand`、`TimerConfigSubcommand`、`TimerRemoveSubcommand` が担当します。各クラスの `execute(job)` は対象の検証・Repositoryへの保存を行い、返信文を返します。ManagementService は実行ギルドの確認と操作の選択を担当し、各操作には必要なRepositoryだけを注入します。操作の反映後に NOTIFYING と結果を保存し、ResultNotifier が返信します。通知の一時障害では操作を再適用せず、保存した結果だけを再通知します。詳しい責務は [コード構成](code-structure.md) を参照してください。
+管理操作の実処理は `discord_bot/gatcha/subcommands.py` の `ChannelAddSubcommand`、`ChannelRemoveSubcommand`、`RegisterSubcommand`、`RemoveSubcommand`、`TimerConfigSubcommand`、`TimerRemoveSubcommand` が担当します。各クラスの `execute(job)` は対象の検証・Repositoryへの保存を行い、返信文を返します。bootstrapで登録したGatchaStrategy → グループStrategy → 末端Strategyが種別・階層・権限を検証し、対応する業務操作へ委譲します。各操作には必要なRepositoryだけを注入します。操作の反映後に NOTIFYING と結果を保存し、ResultNotifier が返信します。通知の一時障害では操作を再適用せず、保存した結果だけを再通知します。詳しい責務は [コード構成](code-structure.md) を参照してください。
 
 `SLASH_COMMANDS_HISTORY` は `ping` と `gatcha draw` を含む全コマンドの受付・実行結果を保存します。`action` は `{"command":"gatcha","sub_command":"channel add"}` のようなmapとし、pingの `sub_command` は空文字列です。手動抽選はこのコマンド履歴に加え、選ばれた作品と投稿結果を `GATCHA_HISTORY` に記録します。自動投稿は `GATCHA_HISTORY` のみです。
 
@@ -68,7 +68,7 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 - 投稿IDの保存後、自動投稿は `DELIVERED` → `SUCCESS`、手動抽選は `DELIVERED` → `NOTIFYING` → `SUCCESS` と進みます。手動では結果リンクを保存して本人向け応答を更新します。通知失敗時は保存済みリンクの通知だけを再試行し、Discordへ公開結果を再送しません。
 - 旧2通方式の `details_payload_json` / `details_message_id` は新規ジョブで保存・使用しません。既存の `DELIVERED` は公開投稿を追加せず完了処理だけを再開します。旧 `DETAILS_SENDING` はリース中には待ち、期限後に `UNKNOWN` として再送を止めます。
 - 通信タイムアウト、送信の5xx、送信途中のワーカー停止は `UNKNOWN` として再送を止めます。未配信の可能性を許容し、重複回避を優先する運用です。
-- 自動投稿の期限は予定日時から300秒です。SQS再配信でも元の期限を引き継ぎ、期限後は投稿しません。手動の期限は受付から14分です。
+- 自動投稿の期限は予定日時から300秒です。SQS再配信でも元の期限を引き継ぎ、期限後は投稿しません。手動の期限は受付時刻とInteraction生成時刻の早い方から14分、通知再試行は同じ基準から890秒までです。
 - 配信準備は作品一覧・成功履歴の取得を含む35秒の共通予算で制限し、Lambdaの残り時間から状態保存用の10秒を予約します。HTTPの各読み取りでも残り時間を確認します。
 - キュー可視性90秒、ワーカー上限60秒、ジョブとロックのリース80秒です。最大受信回数5回でDLQへ移します。DLQを再投入する場合も、期限と送信状態を確認してください。`UNKNOWN` を機械的にリセットしないでください。
 
@@ -76,7 +76,7 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 
 ### Discord APIの失敗を調べる
 
-受付ログの `stage=acknowledged` と `stage=queued` は受付・SQS投入の成功を示し、公開投稿の成功は示しません。ワーカー側で同じInteraction IDの `gatcha job=<id>` を検索します。拒否された操作は `exception_type=DiscordError discord_status=<HTTP status> discord_code=<Discord code>`、最終状態は `result=FAILED` として記録します。同じログストリームの `discord request method=... status=... code=... invalid_fields=...` も確認してください。`invalid_fields` は `components`、`flags`、`message_reference` など既知のトップレベル項目だけです。
+受付ログの `stage=acknowledged` と `stage=queued` は受付・SQS投入の成功を示し、公開投稿の成功は示しません。ワーカー側で同じInteraction IDの `gatcha job=<id>` を検索します。拒否された操作は `exception_type=DiscordError discord_status=<HTTP status> discord_code=<Discord code>`、ワーカーの受信処理完了は `result=processed` として記録します。SUCCESS / FAILEDなどの最終状態はコマンド・配信履歴を確認します。同じログストリームの `discord request method=... status=... code=... invalid_fields=...` も確認してください。`invalid_fields` は `components`、`flags`、`message_reference` など既知のトップレベル項目だけです。
 
 `403`（コード `50001` / `50013` など）はBotのアクセス権・権限、`401` はBot認証、`404` はチャンネル・メッセージの存在、`400`（コード `50035` など）は送信形式を確認します。利用者への案内もHTTPステータスに応じて分けます。変更前の「Discordの権限・チャンネル設定を確認してください。」はすべてのDiscord API拒否で表示されていたため、旧ログの `FAILED` とこの案内文だけでは権限不足と断定できません。エラーコードの意味は [Discord公式一覧](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) を参照してください。
 
@@ -88,6 +88,8 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 4. 既存のBot TokenをSecureStringに保存し、初回は `scripts/deploy-stateful.ps1` で `stateful.template.yaml` の変更セットを作成・適用してObjectTable・MasterTable・SQSを準備します。その後 `scripts/deploy.ps1` でテスト・ビルドとアプリ側の変更セット作成・適用を行い、対応CSVをMasterTableへ登録します。既存環境へのMasterTable追加もstatefulを先に適用します。stateful出力はアプリのパラメーターへ自動で渡します。既存一体型スタックからの移管は [READMEの手順](../README.md#既存スタックからstatefulリソースを移管する場合) を参照してください。AWS SDKも `requirements.txt` の固定版をZIPへ含めます。通常デプロイではDiscordコマンドを変更しません。
 5. `scripts/sync-commands.ps1` を明示的に実行してコマンドを登録します。登録元・曜日・時刻の選択リストへの更新時も、Lambdaをデプロイした後にこの同期が必要です。`/ping` と同名upsertを使用し、無関係なコマンドを一括削除しません。
 6. AITCの作品チャンネルで `channel add` を実行し、投稿のアプリメニューから作品を登録します。手動抽選と、サーバーを指定した `timer config` を確認します。
+
+issue #12以前からの更新と切り戻しは [ワーカー先行の移行手順](command-execution.md#既存環境への段階的な導入) を使用します。新形式が通常キュー・DLQに残っている間は互換ワーカーを維持します。
 
 `design.md` とREADMEの旧Bot切り替えは初期 `/ping` 移行時の手順です。旧移行のRestoreは `/ping` だけを新コマンドとして扱うため、gatcha導入後の復旧には本書の手順を使用します。コードを戻す場合はまず `timer remove` で各自動投稿を停止し、キューの処理状態を確認してから、保持した前バージョンのテンプレートとZIPで変更セットを作成します。コマンドを戻す際は保存した定義を個別にupsertし、新コマンドの削除も明示的に行います。DynamoDB・SQSはstatefulスタックで保持します。分離前の一体型テンプレートへ戻す場合は、同じテーブル・キューを重複作成しないよう、READMEのスタック間移管手順を確認してください。
 

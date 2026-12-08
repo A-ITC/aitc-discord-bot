@@ -2,9 +2,12 @@
 import logging
 import time
 
-from .errors import ExternalOperationRejected, InvalidCommand, Retryable, UnknownDelivery
-from .jobs import HistoryIdentity, Job, decode_job, is_posting
-from .valueobjects.history_status import HistoryStatus as Status
+from ..gatcha.errors import ExternalOperationRejected, InvalidCommand, Retryable, UnknownDelivery
+from ..gatcha.jobs import Job, decode_job
+from .identity import HistoryIdentity
+from .messages import CommandMessage, decode_message, execution_job
+from .strategy import CommandContext, ExecutionPlan, UnsupportedCommand
+from ..gatcha.valueobjects.history_status import HistoryStatus as Status
 
 LOGGER = logging.getLogger("discord_bot.gatcha")
 
@@ -13,17 +16,42 @@ class Service:
     """ジョブの実行状態を読み、配信・管理操作・結果通知を調整する。
     処理権と期限を確認し、再受信時は保存状態に応じた処理から再開する。
     公開送信の重複を避け、通知待ちでは業務操作を再適用しない。"""
-    def __init__(self, *, execution_for, delivery, management, notifier, command_history, clock=time.time):
-        self.execution_for, self.delivery, self.management = execution_for, delivery, management
+    def __init__(self, *, execution_for, delivery, dispatcher, notifier, command_history, clock=time.time):
+        self.execution_for, self.delivery, self.dispatcher = execution_for, delivery, dispatcher
         self.notifier, self.command_history, self.clock = notifier, command_history, clock
 
-    def process(self, job: Job):
-        job = decode_job(job)
+    def process(self, job: Job | CommandMessage):
+        failure = None
+        if isinstance(job, dict) and job.get("kind") != "scheduled" and ("kind" in job or "version" in job):
+            message = decode_message(job)
+            try:
+                plan = self.dispatcher.execute(CommandContext(message, message["data"]))
+            except InvalidCommand as error:
+                failure = error
+                # Validation failures use only command history, even for malformed draw.
+                plan = ExecutionPlan(execution_job(message), lambda _: None)
+        else:
+            job = decode_job(job)
+            if job["action"]["sub_command"] == "auto":
+                plan = ExecutionPlan(job, lambda execution: self.delivery.deliver(job, execution), posting=True)
+            else:
+                # Only the compatibility boundary interprets the former flat action.
+                path = job["action"]["sub_command"].split()
+                node = {"type": 1, "name": path[-1]}
+                if len(path) == 2:
+                    node = {"type": 2, "name": path[0], "options": [node]}
+                data = {"type": 1, "name": "gatcha", "options": [node]}
+                try:
+                    plan = self.dispatcher.execute(CommandContext({}, data, legacy_job=job))
+                except InvalidCommand as error:
+                    failure = error
+                    plan = ExecutionPlan(job, lambda _: None)
+        job = plan.job
         execution = self.execution_for(HistoryIdentity.from_job(job))
         try:
-            self._process(job, execution)
+            self._process(plan, execution, failure)
         finally:
-            if job["action"]["sub_command"] == "draw":
+            if plan.posting and job["action"]["sub_command"] == "draw":
                 record = execution.read()
                 if record is not None:
                     values = {"status": record.status}
@@ -34,7 +62,8 @@ class Service:
                     self.command_history.update_pending(execution.identity,
                         after_delivery=record.posted_message_id is not None, **values)
 
-    def _process(self, job, execution):
+    def _process(self, plan, execution, failure=None):
+        job = plan.job
         now = int(self.clock())
         record = execution.read()
         if record is not None:
@@ -60,16 +89,22 @@ class Service:
                 raise Retryable("job_busy")
             return
         if now > job["deadline"]:
-            execution.expire()
+            if plan.posting and job["action"]["sub_command"] == "auto":
+                execution.expire()
+            else:
+                execution.begin_notification("処理期限を過ぎたため実行できませんでした。時間をおいて再実行してください。",
+                    Status.EXPIRED, result="deadline_exceeded")
+                self.notifier.send(job, execution)
             return
         try:
-            if is_posting(job):
-                self.delivery.deliver(job, execution)
+            if failure is not None:
+                raise failure
+            text = plan.run(execution)
+            if plan.posting:
                 current = execution.read()
                 if current is not None and current.status == Status.DELIVERED:
                     self._finish_delivery(job, execution)
             else:
-                text = self.management.execute(job)
                 execution.begin_notification(text, Status.SUCCESS, result="completed")
                 self.notifier.send(job, execution)
         except UnknownDelivery:
@@ -96,10 +131,13 @@ class Service:
                     404: "Discordの対象チャンネル・メッセージが見つかりません。設定を確認してください。",
                     400: "Discordが送信内容を受け付けませんでした。管理者はBotの送信形式とエラーログを確認してください。",
                 }.get(status, "Discord APIの処理に失敗しました。管理者はエラーログを確認してください。")
-            if job["action"]["sub_command"] == "auto":
+            if plan.posting and job["action"]["sub_command"] == "auto":
                 execution.fail_automatic()
             else:
-                execution.begin_notification(text, Status.FAILED, result="not_delivered")
+                result = "invalid_command" if isinstance(error, InvalidCommand) else "not_delivered"
+                if isinstance(error, UnsupportedCommand):
+                    result = "unsupported_command"
+                execution.begin_notification(text, Status.FAILED, result=result)
                 self.notifier.send(job, execution)
         except Exception:
             current = execution.read()

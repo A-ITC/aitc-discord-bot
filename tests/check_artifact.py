@@ -10,8 +10,8 @@ import zipfile
 def check(path):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
-        for required in ("interactions_handler.py", "gatcha_worker_handler.py", "gatcha_scheduler_handler.py",
-                         "discord_bot/commands/ping.py"):
+        for required in ("command_intake_handler.py", "command_worker_handler.py", "gatcha_scheduler_handler.py",
+                         "discord_bot/commands/strategy.py", "discord_bot/commands/messages.py"):
             assert required in names, f"Missing ZIP entry: {required}"
         native = []
         versions = {}

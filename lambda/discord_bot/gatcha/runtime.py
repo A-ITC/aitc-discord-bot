@@ -5,7 +5,6 @@ import time
 from urllib.parse import urlsplit
 
 from .domain import snowflake
-from .command_parser import command
 
 _aws_clients = None
 _member_mappings = None
@@ -45,12 +44,6 @@ def member_mappings():
         table = session.resource("dynamodb", config=sdk_config).Table(os.environ["MASTER_TABLE_NAME"])
         _member_mappings = MemberMappingRepository(table=table)
     return _member_mappings
-
-
-def prepare(interaction, config):
-    source, *_ = settings()
-    job = command(interaction, source, config.guild_ids, time.time())
-    return job
 
 
 def enqueue(job, queue):

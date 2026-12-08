@@ -322,10 +322,10 @@ Copy-Item .\config\member-mappings.example.csv .\config\member-mappings.csv
 ワーカーのログを確認する例です。
 
 ```powershell
-aws logs tail "/aws/lambda/$($config.StackName)-gatcha-worker" --since 10m --follow --profile $config.AwsProfile --region $config.AwsRegion
+aws logs tail "/aws/lambda/$($config.StackName)-command-worker" --since 10m --follow --profile $config.AwsProfile --region $config.AwsRegion
 ```
 
-受付Lambdaは `/aws/lambda/<StackName>-interactions`、定時起動Lambdaは `/aws/lambda/<StackName>-gatcha-scheduler` にログを出力します。初回起動を含め、Discordの初回応答期限内に応答することを実環境で確認します。
+受付Lambdaは `/aws/lambda/<StackName>-command-intake`、定時起動Lambdaは `/aws/lambda/<StackName>-gatcha-scheduler` にログを出力します。初回起動を含め、Discordの初回応答期限内に応答することを実環境で確認します。
 
 gatchaはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に履歴保存・SQS投入を行います。受付ログの `stage=acknowledged` が先、`stage=queued` が後にあることと、ワーカーが仮応答を実行結果へ編集することを確認してください。仮応答後のAWS処理のため受付Lambdaは25秒、API Gatewayの統合は30秒のタイムアウトです。Discordの初回応答期限は3秒のままです。
 

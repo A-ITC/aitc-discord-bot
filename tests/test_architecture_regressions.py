@@ -8,15 +8,15 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lambda"))
 from discord_bot.config import Config
 from discord_bot.interactions import dispatch
+from discord_bot.commands.messages import prepare
 from discord_bot.gatcha.budget import TimeBudget
-from discord_bot.gatcha.command_parser import command
 from discord_bot.gatcha.errors import Retryable, UnknownDelivery
 from discord_bot.gatcha.jobs import HistoryIdentity, decode_job
-from discord_bot.gatcha.ports import IntakeDependencies, InteractionDependencies
+from discord_bot.commands.ports import IntakeDependencies, InteractionDependencies
 from discord_bot.gatcha.transport import Discord, DiscordError, request
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus as Status
 import test_gatcha as fixtures
-from test_gatcha import add_work, interaction, job, SOURCE, DEST, APP, NOW
+from test_gatcha import add_work, command, interaction, job, SOURCE, DEST, APP, NOW
 
 
 class ArchitectureRegressionTests(unittest.TestCase):
@@ -87,8 +87,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
         client, queue = Discord("bot-token"), Mock()
         queue.enqueue.side_effect = Retryable("accepted_but_response_lost")
         dependencies = InteractionDependencies(
-            IntakeDependencies(lambda *_: value, lambda: self.repositories.slash_commands_history, queue, client),
-            lambda: self.repositories.slash_commands_history)
+            IntakeDependencies(lambda *_: value, lambda: self.repositories.slash_commands_history, queue, client))
         requests = []
         def network(host, method, path, headers, body, **kwargs):
             data = json.loads(body) if body else {}
@@ -149,11 +148,11 @@ class ArchitectureRegressionTests(unittest.TestCase):
             events.append("storage")
             raise RuntimeError("unavailable")
         dependencies = InteractionDependencies(
-            IntakeDependencies(Mock(), unavailable_history, Mock(), responder), unavailable_history)
+            IntakeDependencies(prepare, unavailable_history, Mock(), responder))
         with self.assertLogs("discord_bot", "ERROR"):
             self.assertIsNone(dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
         self.assertEqual(events, ["acknowledged", "storage"])
-        self.assertEqual(responder.acknowledge.call_args.args[1]["data"]["content"], "Pong!")
+        self.assertEqual(responder.acknowledge.call_args.args[1], {"type": 5, "data": {"flags": 64}})
 
     def test_history_identity_has_no_reply_credentials_and_is_immutable(self):
         identity = HistoryIdentity.from_job(job())

@@ -3,9 +3,9 @@
 ```mermaid
 flowchart LR
     Discord --> API[API Gateway] --> Intake[受付Lambda]
-    Intake -->|gatchaの先行仮応答| Discord
+    Intake -->|全コマンドの本人向け仮応答| Discord
     Intake --> Object[ObjectTable]
-    Intake --> Queue[SQS] --> Worker[配信ワーカー]
+    Intake --> Queue[SQS] --> Worker[コマンド処理Lambda]
     EventBridge[EventBridge Scheduler] --> Scheduler[定時起動Lambda]
     Scheduler --> Queue
     Scheduler --> Object
@@ -23,8 +23,8 @@ Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPの�
 
 | Lambda | Handler | 役割 |
 | --- | --- | --- |
-| `InteractionsFunction` | `interactions_handler.lambda_handler` | HTTP署名検証とDiscordコマンド受付 |
-| `GatchaWorkerFunction` | `gatcha_worker_handler.lambda_handler` | SQSジョブによる配信・管理操作 |
+| `InteractionsFunction` | `command_intake_handler.lambda_handler` | HTTP署名検証とDiscordコマンド受付 |
+| `GatchaWorkerFunction` | `command_worker_handler.lambda_handler` | SQS経由のping・gatcha・自動投稿 |
 | `GatchaSchedulerFunction` | `gatcha_scheduler_handler.lambda_handler` | 毎正時の対象判定とSQS投入 |
 
 設定・AWSクライアント生成は `discord_bot/gatcha/runtime.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
@@ -45,14 +45,16 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 
 ## 実行時の経路
 
-1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名と必要なGuild・ロール・引数を検証します。`/ping` はその場で応答します。gatchaはAWS SDKの初期化前にCallback APIで「処理中」を通知し、その後履歴保存・SQS投入を行います。元のHTTPリクエストには本文なしの202を返します。
+1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名・許可Guild・共通形式を検証します。全コマンドはAWS SDKの初期化前にCallback APIで「処理中」を通知し、その後履歴保存・SQS投入を行います。元のHTTPリクエストには本文なしの202を返します。
 
-   受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、pingは同期応答時、gatchaはワーカー処理後に結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
-2. `GatchaQueueConsumer`（Lambdaのイベントソースマッピング）がSQSをポーリングして、`GatchaWorkerFunction` を起動します。図のSQSからワーカーへの矢印は、この連携を示します。ワーカーは最新の元投稿・添付をDiscord API／CDNから取得し、抽選して作品を公開します。
+   受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、全コマンドともワーカー処理後に結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
+2. `GatchaQueueConsumer`（Lambdaのイベントソースマッピング）がSQSをポーリングして、`GatchaWorkerFunction` を起動します。図のSQSからワーカーへの矢印は、この連携を示します。ワーカーは階層Strategyでコマンドを選択し、引数と権限を検証します。pingは本人向け応答をPongへ編集し、drawは元投稿・添付を取得して作品を公開します。
 3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、手動抽選と同じSQSへ投入します。
 4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`GATCHA_HISTORY|...`）を読み書きします。コマンド履歴は別のキー種別（`SLASH_COMMANDS_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取だけ、受付LambdaはSQSへの送信と、SLASH_COMMANDS_HISTORYのPut・Updateを許可しています。
-5. ワーカーは既存のParameter Store SecureStringからBot Tokenを復号取得します。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。
+5. ワーカーは必要なgatcha業務操作でのみParameter Store SecureStringからBot Tokenを復号取得します。ping・入力拒否・通知のみの再試行では取得しません。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。
 6. WebメンバーIDの逆引きはBot所有のMasterTableを `MemberMappingRepository` でGetItemして行います。Web APIやWeb側のDynamoDBへはアクセスしません。対応はCSV管理スクリプトで登録します。
+
+関数物理名は `<StackName>-command-intake` / `<StackName>-command-worker` です。論理IDと永続リソースは維持します。[メッセージ・Strategy・段階的な移行仕様](command-execution.md) を参照してください。
 
 ## CloudFormationが管理するリソース
 
@@ -61,7 +63,7 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 | 図の要素 | 主な論理ID | 関係・役割 |
 | --- | --- | --- |
 | HTTP API | `HttpApi`、`Integration`、`InteractionsRoute`、`Stage`、`InvokePermission` | Discordから受付Lambdaを呼び出す。API GatewayからのLambda呼出権限を限定 |
-| 受付Lambda | `InteractionsFunction` | 署名検証、gatchaの先行Callback応答、コマンド受付、SQS投入。Timeout 25秒（初回Callbackの期限は3秒のまま） |
+| 受付Lambda | `InteractionsFunction` | 署名検証、全コマンドの先行Callback応答、コマンド受付、SQS投入。Timeout 25秒（初回Callbackの期限は3秒のまま） |
 | 定時起動 | `GatchaHourlySchedule`、`GatchaScheduleGroup`、`GatchaSchedulerFunction` | 1時間ごとに投稿枠を確認してキューへ投入 |
 | ジョブキュー | `GatchaQueue`、`GatchaQueueConsumer` | 可視性90秒、保持15分、バッチ1件、部分バッチ失敗応答を使用 |
 | 配信ワーカー | `GatchaWorkerFunction` | Discord API／CDN、DynamoDB、Token取得、メンバー逆引きを担当。Timeout 60秒 |

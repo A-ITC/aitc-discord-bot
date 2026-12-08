@@ -100,24 +100,27 @@ class CallbackIntakeTests(unittest.TestCase):
         self.network.assert_not_called()
         self.aws.assert_not_called()
 
-    def test_invalid_management_role_is_not_queued_and_error_is_sent_before_history(self):
+    def test_invalid_management_role_is_deferred_and_rejected_in_worker(self):
         response = self.invoke({**self.request, 'member': {'roles': []}})
         self.assertEqual(response['statusCode'], 202)
         payload = json.loads(self.network.call_args.args[4])
-        self.assertEqual(payload['type'], 4)
-        self.assertIn('指定管理者ロール', payload['data']['content'])
-        self.assertEqual(self.events, ['callback', 'aws'])
+        self.assertEqual(payload, {'type': 5, 'data': {'flags': 64}})
+        self.assertEqual(self.events, ['callback', 'aws', 'queue'])
+        service, discord = self.worker()
+        service.process(json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        self.assertIn('指定管理者ロール', discord.reply.call_args.args[1]['content'])
+        discord.channel.assert_not_called()
+        self.assertIsNone(self.repositories.sources.find_by_id(GUILD_ID, CHANNEL))
         self.assertEqual(self.record().result, 'invalid_command')
-        self.queue.send_message.assert_not_called()
+        self.queue.send_message.assert_called_once()
 
-    def test_invalid_callback_token_uses_inline_rejection_and_preserves_audit_history(self):
+    def test_invalid_callback_token_is_rejected_before_any_external_io(self):
         self.aws.side_effect = None
         self.aws.return_value = (self.repositories, self.queue, None)
         response = self.invoke({**self.request, 'token': 'bad/token'})
-        self.assertEqual(response['statusCode'], 200)
-        self.assertIn('Interaction Token', json.loads(response['body'])['data']['content'])
-        self.assertIs(self.record().status, HistoryStatus.FAILED)
-        self.assertEqual(self.record().result, 'invalid_command')
+        self.assertEqual(response['statusCode'], 400)
+        self.assertIsNone(self.record())
+        self.aws.assert_not_called()
         self.network.assert_not_called()
         self.queue.send_message.assert_not_called()
 

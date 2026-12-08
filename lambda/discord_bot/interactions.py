@@ -1,17 +1,12 @@
 import json
-import logging
 
-from .commands.ping import execute
 from .commands.history import history_job
 from .config import Config
 from .interaction_types import interaction_types
-from .responses import RequestError, message
 from .valueobjects.application_command_type import ApplicationCommandType
 from .valueobjects.interaction_type import InteractionType
-from .gatcha.ports import InteractionDependencies
-from .gatcha.jobs import HistoryIdentity
-from .gatcha.domain import interaction_token
-from .gatcha.valueobjects.history_status import HistoryStatus
+from .commands.ports import InteractionDependencies
+from .responses import RequestError
 
 
 def _unique_object(pairs):
@@ -66,30 +61,6 @@ def dispatch(interaction: dict, config: Config, dependencies: InteractionDepende
             or not isinstance(data.get("name"), str)
             or not data["name"] or len(data["name"]) > 32):
         raise RequestError(400, "invalid_command")
+    from .commands.intake import accept
     job = history_job(interaction)
-    if ((data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "gatcha")
-            or (data["type"] == ApplicationCommandType.MESSAGE and data["name"] in ("gatcha register", "gatcha remove"))):
-        from .gatcha.intake import accept
-        return accept(interaction, config, job, dependencies.intake)
-    identity = HistoryIdentity.from_job(job)
-    if data["type"] == ApplicationCommandType.CHAT_INPUT and data["name"] == "ping":
-        if "options" in data and data["options"] != []:
-            history = dependencies.history()
-            history.receive(identity)
-            history.record_intake_failure(identity, retry=False, result="invalid_options")
-            raise RequestError(400, "invalid_options")
-        response, status, result = execute(), HistoryStatus.SUCCESS, "completed"
-    else:
-        response, status, result = message("このコマンドは現在利用できません。"), HistoryStatus.FAILED, "unsupported_command"
-    # Initial response is independent of the latency and availability of the audit store.
-    target = {"id": job["id"], "application_id": config.application_id,
-              "token": interaction_token(interaction.get("token"))}
-    dependencies.intake.responder.acknowledge(target, response)
-    try:
-        history = dependencies.history()
-        history.receive(identity)
-        history.update_pending(identity, status=status, result=result)
-    except Exception as error:
-        logging.getLogger("discord_bot").error("command audit job=%s exception_type=%s",
-                                               identity.job_id, type(error).__name__)
-    return None
+    return accept(interaction, config, job, dependencies.intake)

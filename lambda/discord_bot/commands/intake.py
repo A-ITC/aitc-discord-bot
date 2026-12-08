@@ -2,12 +2,10 @@
 import logging
 import time
 
-from .domain import interaction_token
-from .errors import InvalidCommand
-from .errors import DiscordError
+from ..gatcha.errors import DiscordError
 from .ports import IntakeDependencies
-from .jobs import HistoryIdentity
-from ..responses import message
+from .identity import HistoryIdentity
+from ..responses import RequestError
 
 LOGGER = logging.getLogger("discord_bot.gatcha")
 
@@ -23,22 +21,11 @@ def _log_failure(job_id, stage, error):
 def accept(interaction, config, receipt, dependencies: IntakeDependencies) -> dict | None:
     started = time.perf_counter()
     try:
-        token = interaction_token(interaction.get("token"))
-    except InvalidCommand as error:
-        # An invalid callback token cannot be used; preserve the inline rejection/audit path.
-        history = dependencies.history()
-        history.receive(HistoryIdentity.from_job(receipt))
-        history.record_intake_failure(HistoryIdentity.from_job(receipt), retry=False, result="invalid_command")
-        return message(str(error))
-    callback_job = {"id": receipt["id"], "application_id": config.application_id, "token": token}
-    validation_error = None
-    try:
         job = dependencies.prepare(interaction, config)
-        initial = {"type": 5, "data": {"flags": 64}}
-    except InvalidCommand as error:
-        job = receipt
-        validation_error = str(error)
-        initial = message(validation_error)
+    except ValueError:
+        raise RequestError(400, "invalid_command_context") from None
+    callback_job = {"id": receipt["id"], "application_id": config.application_id, "token": job["token"]}
+    initial = {"type": 5, "data": {"flags": 64}}
 
     # This path uses only the standard library; no Bot Token or AWS SDK is needed.
     responder = dependencies.responder
@@ -56,16 +43,13 @@ def accept(interaction, config, receipt, dependencies: IntakeDependencies) -> di
         history = dependencies.history()
         identity = HistoryIdentity.from_job(job)
         history.receive(identity)
-        if validation_error is not None:
-            history.record_intake_failure(identity, retry=False, result="invalid_command")
-            return None
         enqueue_attempted = True
         dependencies.queue.enqueue(job)
         LOGGER.info("gatcha intake job=%s stage=queued duration_ms=%.3f",
                     receipt["id"], (time.perf_counter() - started) * 1000)
     except Exception as error:
         _log_failure(receipt["id"], "enqueue" if enqueue_attempted else "receipt", error)
-        notify = newly_acknowledged and validation_error is None
+        notify = newly_acknowledged
         if history is not None:
             try:
                 applied = history.record_intake_failure(HistoryIdentity.from_job(job),

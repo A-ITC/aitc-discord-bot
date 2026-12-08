@@ -16,7 +16,7 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
 
     def _partition(self, job):
         identity = HistoryIdentity.from_job(job)
-        if identity.action.command == "gatcha" and identity.action.sub_command == "auto":
+        if identity.is_posting and identity.mode == "AUTO":
             raise ValueError("Automatic posts are not slash commands")
         return f"SLASH_COMMANDS_HISTORY|{identity.guild_id}"
 

@@ -10,14 +10,13 @@ from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 import gatcha_scheduler_handler as scheduler
-import gatcha_worker_handler as worker
+import command_worker_handler as worker
 from discord_bot.config import Config
 from discord_bot.interactions import parse_interaction
 from discord_bot.valueobjects.application_command_type import ApplicationCommandType
 from discord_bot.valueobjects.command_option_type import CommandOptionType
 from discord_bot.valueobjects.component_type import ComponentType
 from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, source_url
-from discord_bot.gatcha.command_parser import command
 from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
 from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
 from discord_bot.bootstrap import build_service as Service
@@ -40,6 +39,20 @@ AUTHOR = '555555555555555555'
 SENT = '666666666666666666'
 NOW = 1000000
 ORIGINAL_URL = f'https://discord.com/channels/{SOURCE}/{CHANNEL}/444444444444444444'
+
+
+def command(request, source_guild, allowed_guilds, now):
+    """Exercise leaf validation through the production strategy graph without I/O."""
+    from discord_bot.bootstrap import command_dispatcher
+    from discord_bot.commands.messages import prepare
+    from discord_bot.commands.strategy import CommandContext
+    try:
+        message = prepare(request, Config(request['application_id'], b'', frozenset(allowed_guilds)), now=now)
+        prepared = command_dispatcher(None, None, None, source_guild, allowed_guilds).execute(
+            CommandContext(message, message['data'])).job
+        return {key: value for key, value in prepared.items() if key not in ('kind', 'version', 'data', 'roles')}
+    except (ValueError, RecursionError):
+        raise InvalidCommand('コマンド引数が不正です。') from None
 
 
 def history_partition(guild, source_guild, mode):
@@ -413,7 +426,7 @@ class DeliveryTests(unittest.TestCase):
              patch.object(runtime, 'aws', return_value=(self.repositories, None, session)), \
              patch('discord_bot.gatcha.transport.Discord', return_value=self.discord), \
              patch.object(runtime, 'member_mappings', return_value=self.lookup), \
-             patch('discord_bot.bootstrap.build_service', side_effect=lambda *args, **kwargs: Service(*args, clock=lambda: NOW)), \
+             patch('discord_bot.bootstrap.worker_service', return_value=self.service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', BOT_TOKEN_PARAMETER_NAME='/bot/token'):
             for _ in range(2):
                 self.assertEqual(worker.lambda_handler(event, None), {'batchItemFailures': []})

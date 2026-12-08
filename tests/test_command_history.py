@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 from discord_bot.commands.history import history_job
+from discord_bot.commands.messages import execution_job
 from discord_bot.config import Config
 from discord_bot.interactions import dispatch as _dispatch
 from discord_bot.bootstrap import interaction_dependencies
@@ -85,14 +86,17 @@ class CommandHistoryTests(unittest.TestCase):
         request = interaction()
         for _ in range(2):
             self.assertIsNone(dispatch(request, self.config))
-            self.assertEqual(self.callback.call_args.args[1]['data']['content'], 'Pong!')
+            self.assertEqual(self.callback.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
+            self.service.process(self.queued_job())
+        self.assertEqual(self.discord.reply.call_args.args[1]['content'], 'Pong!')
+        self.discord.reply.assert_called_once()
         self.assertEqual(len(self.table.items), 1)
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='ping', sub_command=''))
         self.assertIs(record.status, HistoryStatus.SUCCESS)
         self.assertIsNone(record.source_guild_id)
         self.assertNotIn('private-token', str(self.table.items))
-        self.queue.send_message.assert_not_called()
+        self.assertEqual(self.queue.send_message.call_count, 2)
 
     def test_discord_protocol_ping_and_forbidden_guild_do_not_create_command_history(self):
         self.assertEqual(dispatch({'type': 1}, self.config), {'type': 1})
@@ -106,6 +110,7 @@ class CommandHistoryTests(unittest.TestCase):
         request = interaction('future', [{'type': 2, 'name': 'group', 'options': [
             {'type': 1, 'name': 'run', 'options': [{'type': 3, 'name': 'secret', 'value': 'private-option'}]}]}])
         dispatch(request, self.config)
+        self.service.process(self.queued_job())
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='future', sub_command='group run'))
         self.assertIs(record.status, HistoryStatus.FAILED)
@@ -114,20 +119,23 @@ class CommandHistoryTests(unittest.TestCase):
 
     def test_invalid_ping_options_are_recorded_as_failed(self):
         request = interaction(options=[{'type': 3, 'name': 'extra', 'value': 'private-option'}])
-        with self.assertRaises(RequestError):
-            dispatch(request, self.config)
-        self.assertEqual(self.record(request).result, 'invalid_options')
+        dispatch(request, self.config)
+        self.service.process(self.queued_job())
+        self.assertEqual(self.record(request).result, 'invalid_command')
         self.assertIs(self.record(request).status, HistoryStatus.FAILED)
 
-    def test_rejected_management_command_is_recorded_without_enqueuing(self):
+    def test_rejected_management_command_is_queued_and_fails_in_worker(self):
         request = interaction('gatcha', [{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}])
         request['member']['roles'] = []
         self.assertIsNone(dispatch(request, self.config))
-        self.assertEqual(self.callback.call_args.args[1]['type'], 4)
+        self.assertEqual(self.callback.call_args.args[1]['type'], 5)
+        self.assertIs(self.record(request).status, HistoryStatus.QUEUED)
+        self.service.process(self.queued_job())
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='gatcha', sub_command='channel add'))
         self.assertIs(record.status, HistoryStatus.FAILED)
-        self.queue.send_message.assert_not_called()
+        self.queue.send_message.assert_called_once()
+        self.discord.channel.assert_not_called()
 
     def test_management_receipt_can_be_claimed_immediately_and_repeated_intake_preserves_success(self):
         request = interaction('gatcha', [{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}])
@@ -157,9 +165,9 @@ class CommandHistoryTests(unittest.TestCase):
     def test_manual_draw_keeps_separate_command_and_posting_records(self):
         request, job = self.draw()
         self.assertIs(self.record(request).status, HistoryStatus.QUEUED)
-        self.assertIsNone(self.repositories.gatcha_history.find_by_job(job))
+        self.assertIsNone(self.repositories.gatcha_history.find_by_job({**execution_job(job), 'source_guild_id': GUILD}))
         self.service.process(job)
-        posted = self.repositories.gatcha_history.find_by_job(job)
+        posted = self.repositories.gatcha_history.find_by_job({**execution_job(job), 'source_guild_id': GUILD})
         command = self.record(request)
         self.assertIs(command.status, HistoryStatus.SUCCESS)
         self.assertIs(posted.status, HistoryStatus.SUCCESS)
@@ -195,8 +203,11 @@ class CommandHistoryTests(unittest.TestCase):
         _, job = self.draw()
         self.table.items = {key: item for key, item in self.table.items.items()
                             if not key[0].startswith('SLASH_COMMANDS_HISTORY|')}
-        automatic = {**job, 'id': 'auto-job', 'action': {'command': 'gatcha', 'sub_command': 'auto'},
+        automatic = {**execution_job(job), 'id': 'auto-job', 'action': {'command': 'gatcha', 'sub_command': 'auto'},
+                     'source_guild_id': GUILD,
                      'timer_version': 'v1'}
+        for name in ('kind', 'version', 'data', 'roles'):
+            automatic.pop(name)
         automatic.pop('token')
         automatic.pop('application_id')
         self.repositories.timers.save(GUILD, channel_id=CHANNEL, source_guild_id=GUILD,

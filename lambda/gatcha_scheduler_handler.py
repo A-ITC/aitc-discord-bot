@@ -25,7 +25,7 @@ def lambda_handler(event, context):
                 or ScheduleSlot(day=local.weekday(), hour=local.hour) not in timer.slots):
             continue
         job_id = hashlib.sha256(f"{timer.guild_id}#{scheduled_at}".encode()).hexdigest()[:24]
-        job = {"id": job_id, "action": {"command": "gatcha", "sub_command": "auto"},
+        job = {"version": 1, "kind": "scheduled", "id": job_id, "action": {"command": "gatcha", "sub_command": "auto"},
                "guild_id": timer.guild_id, "channel_id": timer.channel_id,
                "source_guild_id": timer.source_guild_id, "timestamp": scheduled_at * 1000,
                "created_at": scheduled_at, "deadline": scheduled_at + 300, "timer_version": timer.version}
