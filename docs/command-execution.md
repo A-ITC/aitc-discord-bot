@@ -46,6 +46,8 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 
 `bootstrap.command_dispatcher()` が唯一の対応表・依存構築箇所です。
 
+Strategyは基底クラスを含めて1クラス1ファイルで定義します。共通契約は `commands/strategy.py`、共通分岐は `commands/branch_strategy.py`、pingは `commands/ping_strategy.py`、gatchaの各クラスは `gatcha/strategies/<クラス名のsnake_case>.py` に配置します。Dispatcherは `commands/dispatcher.py`、共有コンテキストと実行計画は `commands/context.py` に分離します。
+
 ```text
 CommandDispatcher
 ├─ PingStrategy

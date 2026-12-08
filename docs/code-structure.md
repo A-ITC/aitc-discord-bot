@@ -10,8 +10,9 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | discord_bot/bootstrap.py | 依存の組み立て。受付用AWSクライアントは初回応答後に遅延生成 |
 | interactions.py / commands/intake.py | 共通の実行先検証、初回仮応答、履歴受付、ジョブ投入 |
 | commands/messages.py / identity.py | 最小限の共通メッセージ・受信検証、Tokenを持たないHistoryIdentity |
-| commands/strategy.py | Strategy契約、CommandContext、ExecutionPlan、Dispatcher、PingStrategy |
-| gatcha/strategies.py / command_parser.py | 階層委譲・末端での引数と管理権限検証・業務操作の計画、引数検証ヘルパー |
+| commands/strategy.py / context.py / dispatcher.py | Strategy契約、CommandContext・ExecutionPlan、トップレベルのDispatcher |
+| commands/branch_strategy.py / ping_strategy.py | 共通のBranchStrategy、PingStrategyをそれぞれ個別ファイルで定義 |
+| gatcha/strategies/ / command_parser.py | 各Strategyを1クラス1ファイルで定義。階層委譲・末端での引数と管理権限検証・業務操作の計画、引数検証ヘルパー |
 | gatcha/jobs.py | 従来gatchaジョブの型・検証、自動投稿の契約 |
 | commands/service.py | 共通のリース取得、復旧分岐、計画の実行、例外処理と通知の調整 |
 | commands/execution.py | 意味を持つ状態遷移。Repositoryが条件付き更新で競合を防止 |

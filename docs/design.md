@@ -243,7 +243,7 @@ aitc-discord-bot/
   image/
 ```
 
-`command_intake_handler.py` はHTTPイベント変換とエラー境界、`verification.py` は署名・時刻検証、`discord_bot/interactions.py` は許可先の照合と振り分けを担当する。`command_worker_handler.py` はSQSジョブの実行、`gatcha_scheduler_handler.py` は毎正時のジョブ投入を担当し、それぞれ `lambda_handler` を入口にする。`discord_bot/gatcha/runtime.py` は共通設定・遅延AWSクライアント生成・コマンド受付を提供する。`commands/strategy.py` は共通契約とDispatcher、PingStrategyを定義する。コマンド追加時はbootstrapのStrategy階層と登録定義を拡張する。
+`command_intake_handler.py` はHTTPイベント変換とエラー境界、`verification.py` は署名・時刻検証、`discord_bot/interactions.py` は許可先の照合と振り分けを担当する。`command_worker_handler.py` はSQSジョブの実行、`gatcha_scheduler_handler.py` は毎正時のジョブ投入を担当し、それぞれ `lambda_handler` を入口にする。`discord_bot/gatcha/runtime.py` は共通設定・遅延AWSクライアント生成・コマンド受付を提供する。`commands/strategy.py` は共通契約、`commands/dispatcher.py` はDispatcher、`commands/ping_strategy.py` はPingStrategyを定義する。各Strategyを個別ファイルに置き、コマンド追加時はbootstrapのStrategy階層と登録定義を拡張する。
 
 `build.ps1` は uv を使って Linux arm64・Python 3.13 向けのバイナリ依存を取得し、ソースと依存を ZIP 化する。Windows のパッケージを混在させない。cryptography のようなネイティブ依存は Lambda の OS・アーキテクチャに適合させる必要がある。[AWS の Python ZIP 配布仕様](https://docs.aws.amazon.com/lambda/latest/dg/python-package.html)
 

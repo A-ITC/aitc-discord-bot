@@ -6,7 +6,8 @@ from ..gatcha.errors import ExternalOperationRejected, InvalidCommand, Retryable
 from ..gatcha.jobs import Job, decode_job
 from .identity import HistoryIdentity
 from .messages import CommandMessage, decode_message, execution_job
-from .strategy import CommandContext, ExecutionPlan, UnsupportedCommand
+from .context import CommandContext, ExecutionPlan
+from .dispatcher import UnsupportedCommand
 from ..gatcha.valueobjects.history_status import HistoryStatus as Status
 
 LOGGER = logging.getLogger("discord_bot.gatcha")

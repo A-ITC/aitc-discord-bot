@@ -45,7 +45,7 @@ def command(request, source_guild, allowed_guilds, now):
     """Exercise leaf validation through the production strategy graph without I/O."""
     from discord_bot.bootstrap import command_dispatcher
     from discord_bot.commands.messages import prepare
-    from discord_bot.commands.strategy import CommandContext
+    from discord_bot.commands.context import CommandContext
     try:
         message = prepare(request, Config(request['application_id'], b'', frozenset(allowed_guilds)), now=now)
         prepared = command_dispatcher(None, None, None, source_guild, allowed_guilds).execute(

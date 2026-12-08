@@ -11,7 +11,13 @@ def check(path):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         for required in ("command_intake_handler.py", "command_worker_handler.py", "gatcha_scheduler_handler.py",
-                         "discord_bot/commands/strategy.py", "discord_bot/commands/messages.py"):
+                         "discord_bot/commands/strategy.py", "discord_bot/commands/context.py",
+                         "discord_bot/commands/dispatcher.py", "discord_bot/commands/branch_strategy.py",
+                         "discord_bot/commands/ping_strategy.py", "discord_bot/commands/messages.py",
+                         *(f"discord_bot/gatcha/strategies/{name}_strategy.py" for name in (
+                             "gatcha", "gatcha_leaf", "gatcha_draw", "gatcha_channel_group",
+                             "gatcha_channel_add", "gatcha_channel_remove", "gatcha_timer_group",
+                             "gatcha_timer_config", "gatcha_timer_remove", "gatcha_register", "gatcha_remove"))):
             assert required in names, f"Missing ZIP entry: {required}"
         native = []
         versions = {}

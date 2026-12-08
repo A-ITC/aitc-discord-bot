@@ -71,10 +71,18 @@ class LazyDependency:
 
 
 def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids):
-    from .commands.strategy import CommandDispatcher, PingStrategy
-    from .gatcha.strategies import (GatchaStrategy, GatchaDrawStrategy, GatchaChannelGroupStrategy,
-        GatchaChannelAddStrategy, GatchaChannelRemoveStrategy, GatchaTimerGroupStrategy,
-        GatchaTimerConfigStrategy, GatchaTimerRemoveStrategy, GatchaRegisterStrategy, GatchaRemoveStrategy)
+    from .commands.dispatcher import CommandDispatcher
+    from .commands.ping_strategy import PingStrategy
+    from .gatcha.strategies.gatcha_strategy import GatchaStrategy
+    from .gatcha.strategies.gatcha_channel_group_strategy import GatchaChannelGroupStrategy
+    from .gatcha.strategies.gatcha_timer_group_strategy import GatchaTimerGroupStrategy
+    from .gatcha.strategies.gatcha_draw_strategy import GatchaDrawStrategy
+    from .gatcha.strategies.gatcha_channel_add_strategy import GatchaChannelAddStrategy
+    from .gatcha.strategies.gatcha_channel_remove_strategy import GatchaChannelRemoveStrategy
+    from .gatcha.strategies.gatcha_register_strategy import GatchaRegisterStrategy
+    from .gatcha.strategies.gatcha_remove_strategy import GatchaRemoveStrategy
+    from .gatcha.strategies.gatcha_timer_config_strategy import GatchaTimerConfigStrategy
+    from .gatcha.strategies.gatcha_timer_remove_strategy import GatchaTimerRemoveStrategy
     from .gatcha.subcommands import (ChannelAddSubcommand, ChannelRemoveSubcommand, RegisterSubcommand,
         RemoveSubcommand, TimerConfigSubcommand, TimerRemoveSubcommand)
 

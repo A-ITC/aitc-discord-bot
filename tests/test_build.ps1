@@ -20,6 +20,14 @@ try {
         foreach ($required in 'command_intake_handler.py','command_worker_handler.py','gatcha_scheduler_handler.py','discord_bot/config.py','discord_bot/commands/strategy.py','discord_bot/commands/messages.py','discord_bot/gatcha/subcommands.py','dependency.so') {
             if ($required -notin $names) { throw "Missing ZIP entry: $required" }
         }
+        foreach ($command in (Get-ChildItem -LiteralPath (Join-Path $root 'lambda/discord_bot/commands') -File -Filter '*.py')) {
+            $required = "discord_bot/commands/$($command.Name)"
+            if ($required -notin $names) { throw "Missing command module in ZIP: $required" }
+        }
+        foreach ($strategy in (Get-ChildItem -LiteralPath (Join-Path $root 'lambda/discord_bot/gatcha/strategies') -File -Filter '*.py')) {
+            $required = "discord_bot/gatcha/strategies/$($strategy.Name)"
+            if ($required -notin $names) { throw "Missing strategy in ZIP: $required" }
+        }
         foreach ($repository in (Get-ChildItem -LiteralPath (Join-Path $root 'lambda/discord_bot/gatcha/repositories') -File -Filter '*.py')) {
             $required = "discord_bot/gatcha/repositories/$($repository.Name)"
             if ($required -notin $names) { throw "Missing repository in ZIP: $required" }
