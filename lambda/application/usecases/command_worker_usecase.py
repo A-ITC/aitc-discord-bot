@@ -34,6 +34,8 @@ class CommandWorkerUseCase:
 
     def execute(self, request: CommandWorkerInput) -> CommandWorkerOutput:
         job = request.job
+        if job.get("kind") not in ("command", "scheduled"):
+            raise ValueError("Unsupported worker message")
         failure = request.failure
         if failure is not None:
             plan = ExecutionPlan(execution_job(job), self._no_operation)
@@ -43,15 +45,8 @@ class CommandWorkerUseCase:
             except InvalidCommand as error:
                 failure = error
                 plan = ExecutionPlan(execution_job(job), self._no_operation)
-        elif job["action"]["sub_command"] == "auto":
+        elif job["kind"] == "scheduled":
             plan = ExecutionPlan(job, lambda execution: self.delivery.deliver(job, execution), posting=True)
-        else:
-            # 旧ジョブも受信境界で同じフラットなコマンドへ変換済み。
-            try:
-                plan = self.dispatcher.execute(CommandContext({}, request.command, legacy_job=job))
-            except InvalidCommand as error:
-                failure = error
-                plan = ExecutionPlan(job, self._no_operation)
         job = plan.job
         execution = self.execution_for(history_identity(job))
         try:

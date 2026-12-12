@@ -11,7 +11,7 @@ def source_guild(value):
     return snowflake(value() if callable(value) else value)
 
 def management(context, source):
-    if context.guild_id != source or (not context.trusted_legacy and ADMIN_ROLE_ID not in context.roles):
+    if context.guild_id != source or ADMIN_ROLE_ID not in context.roles:
         raise InvalidCommand("AITCサーバーの指定管理者ロールが必要です。")
 
 def selected_source(options):
@@ -25,7 +25,7 @@ def destination_guild(value, allowed):
     return guild
 
 def message_target(options, context):
-    if not context.message_menu and not context.trusted_legacy:
+    if not context.message_menu:
         raise InvalidCommand("メッセージメニューから実行してください。")
     option_names(options, {"message_id"})
     return snowflake(options["message_id"])

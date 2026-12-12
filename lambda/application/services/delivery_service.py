@@ -6,7 +6,7 @@ from application.support.time_budget import TimeBudget
 from domain.services.gatcha_rules import candidates, choose
 from domain.errors import InvalidCommand, TooLarge, WorkUnavailable
 from ports.gatcha import SourceStore, WorkStore, TimerStore, WorkPublisher
-from application.dto.command_worker_dto import GatchaJob as AutoPostJob, GatchaJob as ManualDrawJob
+from application.dto.command_worker_dto import ExecutionJob, ScheduledMessage
 
 
 class DeliveryService:
@@ -21,12 +21,12 @@ class DeliveryService:
         self.guild_ids, self.clock = guild_ids, clock
         self.choose_work, self.budget_factory = choose_work, budget_factory
 
-    def timer_matches(self, job: AutoPostJob):
+    def timer_matches(self, job: ScheduledMessage):
         timer = self.timers.find_by_guild(job["guild_id"])
         return (timer is not None and timer.active and timer.version == job["timer_version"]
                 and timer.channel_id == job["channel_id"] and timer.source_guild_id == job["source_guild_id"])
 
-    def deliver(self, job: ManualDrawJob | AutoPostJob, execution):
+    def deliver(self, job: ExecutionJob | ScheduledMessage, execution):
         automatic = job["action"]["sub_command"] == "auto"
         mode = "AUTO" if automatic else "MANUAL"
         guild, source, job_id = job["guild_id"], job["source_guild_id"], job["id"]

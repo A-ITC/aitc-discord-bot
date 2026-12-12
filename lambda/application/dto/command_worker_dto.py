@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Required, TypedDict
 
-from .command_intake_dto import CommandData, CommandMessage
+from .command_intake_dto import CommandMessage
 from domain.errors import InvalidCommand
 from domain.value_objects.command import Command
 
@@ -20,8 +20,8 @@ class ManagementArgs(TypedDict, total=False):
     slots: list[dict[str, int]]
 
 
-class GatchaJob(TypedDict, total=False):
-    """既存の管理・抽選ジョブとscheduledジョブの共通契約。"""
+class ExecutionJob(TypedDict, total=False):
+    """Strategyの検証後に作る内部実行データ。SQSの入力形式ではない。"""
 
     id: Required[str]
     timestamp: Required[int]
@@ -31,15 +31,27 @@ class GatchaJob(TypedDict, total=False):
     created_at: Required[int]
     deadline: Required[int]
     action: Required[JobAction]
-    version: Literal[1]
-    kind: Literal["scheduled"]
     application_id: str
     token: str
     timer_version: str
     args: ManagementArgs
 
 
-type WorkerJob = CommandMessage | GatchaJob
+class ScheduledMessage(TypedDict):
+    version: Literal[1]
+    kind: Literal["scheduled"]
+    id: str
+    timestamp: int
+    guild_id: str
+    channel_id: str
+    source_guild_id: str
+    created_at: int
+    deadline: int
+    action: JobAction
+    timer_version: str
+
+
+type WorkerJob = CommandMessage | ScheduledMessage
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +62,6 @@ class CommandWorkerInput:
     command: Command | None = None
     failure: InvalidCommand | None = field(default=None, repr=False)
     message_menu: bool = False
-    trusted_legacy: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,9 +76,8 @@ class CommandWorkerOutput:
 
 @dataclass(frozen=True, slots=True)
 class CommandContext:
-    message: CommandMessage | dict = field(repr=False)
+    message: CommandMessage = field(repr=False)
     command: Command
-    legacy_job: GatchaJob | None = field(default=None, repr=False)
     message_menu: bool = False
 
 
@@ -75,6 +85,6 @@ class CommandContext:
 class ExecutionPlan:
     """Strategyが内部で決めた操作。runはリース取得後にだけ呼ぶ。"""
 
-    job: WorkerJob = field(repr=False)
+    job: ExecutionJob | ScheduledMessage = field(repr=False)
     run: Callable[[object], str | None] = field(repr=False)
     posting: bool = False

@@ -13,6 +13,7 @@ from adapters.inbound.discord.command_mapper import to_command
 from adapters.inbound.sqs.worker_input import worker_input
 from domain.errors import InvalidCommand
 from domain.strategies.gatcha_timer_config_strategy import GatchaTimerConfigStrategy
+from domain.strategies.gatcha_register_strategy import GatchaRegisterStrategy
 from domain.value_objects.command import Command, CommandContext
 from domain.services.gatcha_rules import ADMIN_ROLE_ID
 
@@ -79,21 +80,49 @@ class FlatCommandTests(unittest.TestCase):
         self.assertEqual(reader.mock_calls, [])
         self.assertEqual(timers.mock_calls, [])
 
-    def test_legacy_timer_is_converted_to_the_same_unvalidated_options(self):
+    def test_unversioned_jobs_are_rejected_instead_of_converted(self):
         job = {'id': 'legacy', 'guild_id': SOURCE, 'channel_id': CHANNEL, 'source_guild_id': SOURCE,
                'timestamp': 0, 'created_at': 0, 'deadline': 300, 'token': 'private-token',
                'application_id': '111111111111111111',
                'action': {'command': 'gatcha', 'sub_command': 'timer config'},
                'args': {'guild': SOURCE, 'channel': CHANNEL, 'slots': [{'day': 0, 'hour': 9}]}}
-        request = worker_input(job)
-        self.assertEqual(request.command, Command('gatcha timer config',
-                         {'guild': SOURCE, 'channel': CHANNEL, 'day': 'MON', 'hour': 9}))
-        self.assertNotIn('private-token', repr(request))
+        for operation in ('draw', 'channel add', 'timer config', 'auto'):
+            with self.subTest(operation=operation), self.assertRaises(ValueError):
+                worker_input({**job, 'action': {'command': 'gatcha', 'sub_command': operation}})
 
     def test_domain_command_and_context_do_not_contain_wire_or_reply_fields(self):
         self.assertEqual({field.name for field in fields(Command)}, {'name', 'options'})
-        self.assertFalse({'token', 'application_id', 'node', 'data', 'legacy_job'} &
+        self.assertFalse({'token', 'application_id', 'node', 'data', 'legacy_job', 'trusted_legacy'} &
                          {field.name for field in fields(CommandContext)})
+
+    def test_management_requires_roles_and_message_menu_without_a_trusted_bypass(self):
+        reader, sources, works = Mock(), Mock(), Mock()
+        strategy = GatchaRegisterStrategy(sources, works, reader, SOURCE)
+        options = {'message_id': CHANNEL}
+        for roles, menu in [((), True), ((ADMIN_ROLE_ID,), False)]:
+            context = CommandContext('job', SOURCE, CHANNEL, 0, 0, 300, roles, menu)
+            with self.subTest(roles=roles, menu=menu), self.assertRaises(InvalidCommand):
+                strategy.validate(options, context)
+        context = CommandContext('job', SOURCE, CHANNEL, 0, 0, 300, (ADMIN_ROLE_ID,), True)
+        self.assertEqual(strategy.validate(options, context).values, options)
+        self.assertEqual(reader.mock_calls + sources.mock_calls + works.mock_calls, [])
+
+    def test_scheduled_messages_require_the_current_envelope_and_no_reply_fields(self):
+        scheduled = {'version': 1, 'kind': 'scheduled', 'id': 'hourly',
+                     'guild_id': SOURCE, 'channel_id': CHANNEL, 'source_guild_id': SOURCE,
+                     'timestamp': 0, 'created_at': 0, 'deadline': 300, 'timer_version': 'v1',
+                     'action': {'command': 'gatcha', 'sub_command': 'auto'}}
+        self.assertEqual(worker_input(scheduled).job, scheduled)
+        invalid = [{key: value for key, value in scheduled.items() if key != name}
+                   for name in ('version', 'kind', 'timer_version')]
+        invalid += [{**scheduled, **change} for change in (
+            {'version': True}, {'version': 2}, {'kind': 'other'}, {'deadline': True},
+            {'deadline': 301}, {'created_at': -1}, {'token': 'private'},
+            {'application_id': '111111111111111111'}, {'args': {}},
+            {'action': {'command': 'gatcha', 'sub_command': 'draw'}})]
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                worker_input(value)
 
     def test_domain_and_application_import_only_inward_dependencies(self):
         for layer, forbidden in [('domain', {'adapters', 'application', 'composition', 'boto3', 'botocore'}),

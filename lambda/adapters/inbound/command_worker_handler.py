@@ -1,4 +1,4 @@
-"""SQS entry point for commands, legacy gatcha jobs and scheduled posts."""
+"""SQS entry point for versioned command and scheduled messages."""
 import json
 import logging
 import os

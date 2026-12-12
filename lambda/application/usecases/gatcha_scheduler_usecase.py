@@ -4,7 +4,7 @@ from datetime import timedelta, timezone
 import hashlib
 import time
 
-from application.dto.command_worker_dto import GatchaJob
+from application.dto.command_worker_dto import ScheduledMessage
 from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput, GatchaSchedulerOutput
 from domain.value_objects.schedule_slot import ScheduleSlot
 from ports.gatcha_scheduler import ActiveTimers
@@ -36,7 +36,7 @@ class GatchaSchedulerUseCase:
             if timer.channel_id is None or timer.source_guild_id is None:
                 raise ValueError("Active timer must have destination and source")
             job_id = hashlib.sha256(f"{timer.guild_id}#{scheduled_at}".encode()).hexdigest()[:24]
-            job: GatchaJob = {
+            job: ScheduledMessage = {
                 "version": 1, "kind": "scheduled", "id": job_id,
                 "action": {"command": "gatcha", "sub_command": "auto"},
                 "guild_id": timer.guild_id, "channel_id": timer.channel_id,

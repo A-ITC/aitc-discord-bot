@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-from worker_helpers import process
+from worker_helpers import ExecutionFixture, process
 import adapters.inbound.gatcha_scheduler_handler as scheduler
 import adapters.inbound.command_worker_handler as worker
 from adapters.config import Config
@@ -53,7 +53,7 @@ def command(request, source_guild, allowed_guilds, now):
         message = prepare(request, Config(request['application_id'], b'', frozenset(allowed_guilds)), now=now)
         prepared = CommandPlanner(command_dispatcher(None, None, None, source_guild, allowed_guilds)).execute(
             CommandContext(message, to_command(message['data']), message_menu=message['data']['type'] == 3)).job
-        return {key: value for key, value in prepared.items() if key not in ('kind', 'version', 'data', 'roles')}
+        return ExecutionFixture({key: value for key, value in prepared.items() if key not in ('kind', 'version', 'data', 'roles')})
     except (ValueError, RecursionError):
         raise InvalidCommand('コマンド引数が不正です。') from None
 
@@ -90,9 +90,11 @@ def job(action='draw', job_id='job1', guild=DEST, **extra):
     if action == 'auto':
         value.pop('token', None)
         value.pop('application_id', None)
+        value.pop('args', None)
+        value.update(version=1, kind='scheduled')
     if value['deadline'] < value['created_at']:
         value['created_at'] = value['deadline']
-    return value
+    return value if action == 'auto' else ExecutionFixture(value)
 
 
 def add_work(store, i=0, *, source=SOURCE, channel=CHANNEL, active=True):
@@ -349,6 +351,7 @@ class DeliveryTests(unittest.TestCase):
         identifier = add_work(self.store, 1, source=other_source)
         add_work(self.store)
         self.discord.channel.side_effect = lambda channel: {'id': channel, 'guild_id': other_source, 'type': 0}
+        self.service.dispatcher.dispatcher.select('gatcha draw').source = other_source
         process(self.service, job(source_guild_id=other_source))
         history = self.history(source=other_source)[0]
         self.assertEqual(history['message_id'], identifier)
@@ -424,7 +427,10 @@ class DeliveryTests(unittest.TestCase):
         add_work(self.store)
         session = Mock()
         session.client.return_value.get_parameter.return_value = {'Parameter': {'Type': 'SecureString', 'Value': 'bot-token'}}
-        event = {'Records': [{'messageId': 'sqs-id', 'eventSource': 'aws:sqs', 'body': json.dumps(job())}]}
+        from adapters.inbound.sqs.messages import prepare
+        message = prepare(interaction(options=[{'type': 1, 'name': 'draw'}], guild=DEST),
+                          Config(APP, b'', frozenset({SOURCE, DEST})), now=NOW)
+        event = {'Records': [{'messageId': 'sqs-id', 'eventSource': 'aws:sqs', 'body': json.dumps(message)}]}
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(self.repositories, None, session)), \
              patch('adapters.outbound.discord.transport.Discord', return_value=self.discord), \
@@ -434,7 +440,7 @@ class DeliveryTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(worker.lambda_handler(event, None), {'batchItemFailures': []})
         self.assertEqual(self.discord.reply.call_count, 1)
-        self.assertEqual(self.store.get_job(job())['status'], 'SUCCESS')
+        self.assertEqual(self.repositories.slash_commands_history.find_by_job(message).status, HistoryStatus.SUCCESS)
 
     def test_manual_and_automatic_histories_are_independent(self):
         ids = [add_work(self.store, i) for i in range(11)]
@@ -493,7 +499,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.message.side_effect = lambda *args: {**normal(*args), 'content': '', 'attachments': [
             {'id': '888888888888888888', 'size': 100 * 1024 * 1024, 'filename': 'large.mp4',
              'content_type': 'video/mp4', 'url': f'https://cdn.discordapp.com/attachments/{CHANNEL}/{identifier}/large.mp4'}]}
-        process(self.service, job(attachment_limit=1))  # Legacy queued limits have no effect.
+        process(self.service, job())
         self.discord.attachments.assert_called_once()
         self.discord.post.assert_called_once()
         self.assertEqual(len(self.discord.post.call_args.args), 3)

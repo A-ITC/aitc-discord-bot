@@ -18,7 +18,6 @@ class CommandContext:
     deadline: int
     roles: tuple[str, ...] = ()
     message_menu: bool = False
-    trusted_legacy: bool = False
 
 @dataclass(frozen=True, slots=True)
 class CommandArguments:

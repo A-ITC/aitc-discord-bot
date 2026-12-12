@@ -207,8 +207,9 @@ class CommandHistoryTests(unittest.TestCase):
         automatic = {**execution_job(job), 'id': 'auto-job', 'action': {'command': 'gatcha', 'sub_command': 'auto'},
                      'source_guild_id': GUILD,
                      'timer_version': 'v1'}
-        for name in ('kind', 'version', 'data', 'roles'):
+        for name in ('data', 'roles', 'args'):
             automatic.pop(name)
+        automatic.update(version=1, kind='scheduled', deadline=automatic['created_at'] + 300)
         automatic.pop('token')
         automatic.pop('application_id')
         self.repositories.timers.save(GUILD, channel_id=CHANNEL, source_guild_id=GUILD,

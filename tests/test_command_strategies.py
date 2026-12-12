@@ -176,18 +176,20 @@ class CommandStrategyTests(unittest.TestCase):
         self.assertIs(self.history(request).status, Status.EXPIRED)
         self.assertEqual(self.history(request).result, 'notification_expired')
 
-    def test_old_new_and_scheduled_messages_coexist_and_bad_record_is_isolated(self):
+    def test_current_messages_run_and_unversioned_records_are_isolated(self):
         add_work(self.fixture.store)
         old = job()
         automatic = job('auto', timer_version='v1', job_id='automatic')
         automatic.update(version=1, kind='scheduled')
         self.fixture.timer()
-        messages = [old, self.message(interaction(name='ping')), automatic, {'version': 99}]
+        draw = self.message(interaction(options=[{'type': 1, 'name': 'draw'}]))
+        messages = [old, self.message(interaction(name='ping')), automatic, {'version': 99}, draw]
         records = [{'messageId': str(index), 'eventSource': 'aws:sqs', 'body': json.dumps(value)} for index, value in enumerate(messages)]
         with patch.object(runtime, 'aws', return_value=(self.repositories, None, None)), \
              patch('composition.worker_service', return_value=self.service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE):
-            self.assertEqual(worker.lambda_handler({'Records': records}, None), {'batchItemFailures': [{'itemIdentifier': '3'}]})
+            self.assertEqual(worker.lambda_handler({'Records': records}, None),
+                             {'batchItemFailures': [{'itemIdentifier': '0'}, {'itemIdentifier': '3'}]})
         self.assertEqual(self.discord.post.call_count, 2)
 
 

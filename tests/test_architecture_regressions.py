@@ -13,7 +13,9 @@ from adapters.inbound.discord.interactions import dispatch
 from adapters.inbound.sqs.messages import prepare
 from application.support.time_budget import TimeBudget
 from domain.errors import Retryable, UnknownDelivery
-from adapters.inbound.sqs.jobs import HistoryIdentity, decode_job
+from domain.value_objects.history_identity import HistoryIdentity
+from adapters.inbound.sqs.worker_input import worker_input
+from adapters.inbound.sqs.scheduled_message import decode_scheduled_message
 from adapters.inbound.discord.dependencies import IntakeDependencies, InteractionDependencies
 from adapters.outbound.discord.transport import Discord, DiscordError, request
 from domain.value_objects.history_status import HistoryStatus as Status
@@ -164,7 +166,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
             identity.job_id = "other"
 
     def test_invalid_job_is_rejected_before_any_repository_or_discord_access(self):
-        value = job("timer_config", guild=SOURCE, args={"guild": DEST})
+        value = dict(job("timer_config", guild=SOURCE, args={"guild": DEST}))
         with self.assertRaises(ValueError):
             process(self.service, value)
         self.assertEqual(self.fixture.store.items.keys(), {(f"SOURCES|{SOURCE}", value["channel_id"])})
@@ -173,10 +175,11 @@ class ArchitectureRegressionTests(unittest.TestCase):
     def test_queue_validation_rejects_bools_missing_credentials_and_automatic_tokens(self):
         for changes in ({"deadline": True}, {"created_at": -1}, {"token": None}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                decode_job({**job(), **changes})
+                message = prepare(interaction(name="ping"), Config(APP, b"0" * 32, frozenset({SOURCE})), now=NOW)
+                worker_input({**message, **changes})
         automatic = job("auto", timer_version="v1")
         with self.assertRaises(ValueError):
-            decode_job({**automatic, "token": "private"})
+            decode_scheduled_message({**automatic, "token": "private"})
 
     def test_illegal_transition_cannot_regress_a_completed_delivery(self):
         value = job()

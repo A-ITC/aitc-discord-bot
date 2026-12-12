@@ -177,8 +177,8 @@ class CommandWorkerUseCaseTests(unittest.TestCase):
 
     def execute(self, job=None):
         value = self.message if job is None else job
-        command = to_command(value['data']) if 'data' in value else Command('gatcha ' + value['action']['sub_command'], value.get('args', {}))
-        return self.usecase.execute(CommandWorkerInput(value, command, trusted_legacy='data' not in value))
+        command = to_command(value['data']) if value.get('kind') == 'command' else None
+        return self.usecase.execute(CommandWorkerInput(value, command))
 
     def test_claims_before_running_and_notifies_using_the_same_execution(self):
         output = self.execute()
@@ -276,12 +276,12 @@ class CommandWorkerUseCaseTests(unittest.TestCase):
         self.history.update_pending.assert_called_once()
         self.assertTrue(self.history.update_pending.call_args.kwargs["after_delivery"])
 
-    def test_legacy_group_job_uses_the_same_flat_command(self):
-        legacy = {key: value for key, value in self.job.items() if key not in ("kind", "version", "data", "roles")}
-        legacy.update(source_guild_id=GUILD, action={"command": "gatcha", "sub_command": "channel add"})
-        self.execute(legacy)
+    def test_group_command_uses_only_the_current_message_and_flat_command(self):
+        self.message['data'] = {'type': 1, 'name': 'gatcha', 'options': [
+            {'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}]}
+        self.execute()
         context = self.dispatcher.execute.call_args.args[0]
-        self.assertIs(context.legacy_job, legacy)
+        self.assertFalse(hasattr(context, 'legacy_job'))
         self.assertEqual(context.command, Command("gatcha channel add", {}))
 
     def test_scheduled_job_uses_delivery_without_dispatch_or_private_notification(self):

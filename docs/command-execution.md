@@ -24,6 +24,8 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 
 ## メッセージの契約
 
+送受信元、全属性、JSON 例、SQS の設定は [SQS メッセージ仕様](message.md) を参照してください。
+
 `adapters/inbound/sqs/messages.py` が抽出・JSON送信用の数値化・受信時検証を担当します。
 
 | フィールド | 形式 |
@@ -40,7 +42,7 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 
 例えばchannel addは `data.name=gatcha → options[type=2,name=channel] → options[type=1,name=add]` です。timer configもその配下にguild/channel/day/hour/serverの元のname・type・valueを保持します。曜日から数値のslotsへの変換はGatchaTimerConfigStrategy側で行います。
 
-旧gatchaジョブはversion/kindがない形式として引き続き検証します。ワーカー入口で旧actionとargsをフラットなCommandへ変換します。新形式も同じ入口でdata階層から変換し、SQS上の形式は維持します。新形式の振り分けにはactionを使用しません。自動投稿は利用者コマンドから分離し、timer_versionと予定時刻を維持します。
+ワーカーは version=1 の kind=command と kind=scheduled のみ受け付けます。version・kindのない旧gatchaジョブや未知のバージョンは受信境界で拒否し、SQSの部分失敗応答へ返します。旧action・argsを読み替える互換変換はありません。利用者コマンドの振り分けにはdataから変換したnameを使用し、自動投稿はtimer_versionと予定時刻を持つ独立した契約として検証します。
 
 ## Strategyと共通実行管理
 
@@ -67,35 +69,10 @@ pingは管理権限・gatcha設定・SSM・MasterTableを必要とせず、SLASH
 
 ## 既存環境への段階的な導入
 
-新規環境は通常の `deploy-stateful.ps1` → `deploy.ps1` で導入できます。既存環境では、受付を切り替える前に互換ワーカーを適用します。以下のCLIには対象の `--profile` と `--region` を指定してください。実環境の変更は変更セットの確認・適用操作として実施します。
+通常の `deploy-stateful.ps1` → `deploy.ps1` の手順で導入します。アプリ更新では、受付・Scheduler・ワーカーを現行のメッセージ契約に対応した版で揃えます。旧形式SQSジョブの変換や、旧受付と互換ワーカーを併用する移行経路は提供しません。
 
-1. 現在のアプリのテンプレート、パラメーター（特にArtifactBucket/ArtifactKey）、Outputs、物理ID、イベントソースマッピングUUIDを保存します。`cloudformation get-template --template-stage Original` のTemplateBodyを `dist/before-command-template.yaml` へ保存します。`describe-stacks` のParametersから、更新時に渡すUsePreviousValueのパラメーターファイルも用意します。
-2. テスト・ビルド・ZIP検証を実行し、新ZIPを既存ArtifactBucketへアップロードします。通常のdeploy.ps1で作った変更セットはこの時点では適用しません。
-3. **現在稼働中のテンプレート**から、ワーカーのCodeとHandlerだけを変更した中間テンプレートを作ります。関数物理名、受付のCode/Handler、Scheduler、ログ、SQS・DynamoDBを変えません。
-
-   ```powershell
-   uv run --no-project --python 3.13 --with-requirements requirements-dev.txt python scripts/prepare-command-migration.py --mode worker-first --template dist/before-command-template.yaml --bucket <ZIPのバケット> --key <新ZIPのキー> --output dist/command-worker-first.json
-   uv run --no-project --python 3.13 --with-requirements requirements-dev.txt cfn-lint dist/command-worker-first.json
-   aws cloudformation create-change-set --stack-name <StackName> --change-set-name command-worker-first --change-set-type UPDATE --template-body file://dist/command-worker-first.json --parameters file://dist/use-previous-parameters.json --capabilities CAPABILITY_IAM
-   aws cloudformation describe-change-set --stack-name <StackName> --change-set-name command-worker-first
-   aws cloudformation execute-change-set --stack-name <StackName> --change-set-name command-worker-first
-   aws cloudformation wait stack-update-complete --stack-name <StackName>
-   ```
-
-4. 旧受付からのgatcha実行と自動投稿、通知・重複排除、DLQ・エラーログを確認します。中間更新時はHandlerとCodeの更新間に一時的な失敗があり得ますが、SQS再配信で互換ワーカーへ戻ります。
-5. `deploy.ps1` で新たに最終変更セットを作成します。InteractionsFunctionとGatchaWorkerFunction、対応ロググループは論理IDを維持し、物理名を `-command-intake` / `-command-worker` へ変更します。FunctionName変更は置換です。[AWS仕様](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-lambda-function.html#cfn-lambda-function-functionname)
-6. API Integration、InvokePermission、GatchaQueueConsumerが置換後の関数を参照し、IAMログ出力先とOutputsが新ログ・新関数を指すことを変更セットで確認します。旧LambdaログはRetainされます。statefulスタックの変更は不要です。適用して完了を待ち、一般メンバーのping/draw、管理コマンド、コンテキストメニューを確認します。pingのPongはSQS処理後に本人だけへ表示されます。
+関数の論理IDと永続リソースは維持し、物理名は `-command-intake` / `-command-worker` を使用します。HandlerのパスとCodeのZIPは対応させて更新します。FunctionName変更を伴う場合は関数の置換となるため、変更セットでAPI Integration・InvokePermission・GatchaQueueConsumer・IAM・Outputsの参照先を確認します。
 
 ## 切り戻し
 
-新形式が通常キュー・処理中・DLQに残っている間は、ワーカーをissue #12以前へ戻しません。最終更新の失敗によるCloudFormation自動ロールバックは、先に適用した互換ワーカーへ戻る構成です。
-
-稼働中の問題ではまず**受付だけ**旧実装に戻し、互換ワーカーを維持します。現在の稼働テンプレートを保存し、次を実行します。bucket/keyは更新前に保存した**旧ZIPの実値**です。旧テンプレートのRefを新しいパラメーターで解決しないよう、生成ツールがCodeを実値で固定します。
-
-```powershell
-uv run --no-project --python 3.13 --with-requirements requirements-dev.txt python scripts/prepare-command-migration.py --mode rollback-intake --template dist/current-command-template.yaml --previous dist/before-command-template.yaml --bucket <旧ZIPのバケット> --key <旧ZIPのキー> --output dist/rollback-command-intake.json
-```
-
-生成テンプレートをlintし、中間導入と同じ方法で現在のパラメーターを維持したUPDATE変更セットをレビュー・適用します。受付のCode/Handlerだけを戻し、新しい物理名とログ、ワーカーは維持します。Retain済み旧ロググループの名前を再作成しません。旧受付から送られる従来ジョブと残存する新形式を互換ワーカーで処理できます。
-
-ワーカーも旧版に戻す必要がある場合は、メンテナンス時間を確保し、新規受付・Schedulerを止め、通常キューの可視・不可視・遅延メッセージをゼロにし、RUNNING/NOTIFYING/SENDINGを照合します。DLQの新形式は互換ワーカーで処理するか隔離して保持し、旧ワーカーへredriveしません。新形式の残存がなく通知が完了したことを確認してから旧ワーカーへ戻します。UNKNOWNや完了履歴をリセットせず、DynamoDB・SQSの置換・削除は行いません。
+切り戻し先も version=1 の command・scheduled に対応している必要があります。旧形式だけを送信する受付への単独切り戻しや、旧SQS形式を受理するワーカーへの依存はサポートしません。実行履歴・通知待ちの状態や永続リソースは、この形式整理のために初期化・削除しません。

@@ -78,7 +78,7 @@ Token は非表示入力で受け取り、アクセスを現在のユーザー�
 
 ## 手動デプロイ
 
-`stateful.template.yaml` がObjectTable・MasterTable・通常キュー・DLQを、`template.yaml` がAPI・Lambda・IAM・Scheduler・ログ・SQSトリガーを管理します。issue #12以前の環境は、[ワーカー先行の移行手順](docs/command-execution.md#既存環境への段階的な導入) を先に実施します。初回はstateful側の変更セットを作成し、内容を確認して適用します。既存のstatefulスタックへMasterTableを追加する場合も、stateful側を先に更新してからアプリ側を更新します。
+`stateful.template.yaml` がObjectTable・MasterTable・通常キュー・DLQを、`template.yaml` がAPI・Lambda・IAM・Scheduler・ログ・SQSトリガーを管理します。アプリ更新時は [現行メッセージ契約の更新手順](docs/command-execution.md#既存環境への段階的な導入) を参照してください。初回はstateful側の変更セットを作成し、内容を確認して適用します。既存のstatefulスタックへMasterTableを追加する場合も、stateful側を先に更新してからアプリ側を更新します。
 
 ```powershell
 .\scripts\deploy-stateful.ps1
@@ -103,7 +103,7 @@ statefulスタックの適用完了後、アプリ側のテスト・Linux arm64 
 
 アプリ側はstatefulスタックの `MasterTableName`、`MasterTableArn`、`GatchaTableName`、`GatchaTableArn`、`GatchaQueueUrl`、`GatchaQueueArn`、`GatchaDeadLetterQueueUrl` を読み、CloudFormationパラメーターへ渡します。適用時も現在の出力と変更セットの値を照合します。statefulスタックが未適用・更新中、または必要な出力が不足している場合は停止します。通常のコード更新ではアプリ側だけをデプロイできます。
 
-既存環境での全コマンド非同期化は、互換ワーカーを先行適用してから受付を更新します。関数の論理IDは維持し、物理名は `<StackName>-command-intake` / `<StackName>-command-worker` へ変更します。
+全コマンドの非同期処理は、version=1 の command・scheduled 形式に対応した受付・Scheduler・ワーカーを組み合わせて更新します。旧形式SQSジョブの受信互換は設けません。関数の論理IDは維持し、物理名は `<StackName>-command-intake` / `<StackName>-command-worker` へ変更します。
 
 通常のデプロイは Discord 側の Endpoint URL・コマンド・旧 Bot のプロセスを変更しません。更新時の旧テンプレートと旧パラメーターは、アプリ側が `dist/deploy-<ID>/previous-*`、stateful側が `dist/deploy-stateful-<ID>/previous-*` に保存します。以前の ZIP も保持するため、障害時はこれらを使って CloudFormation から前の構成へ戻します。ロググループはスタック削除後も保持します。
 

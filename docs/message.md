@@ -1,0 +1,334 @@
+# SQS メッセージ仕様
+
+利用者のコマンドと自動投稿は、同じ `GatchaQueue` を経由してコマンド処理 Lambda に渡します。この文書は、リポジトリのコードと CloudFormation 定義に基づく送受信の契約です。
+
+受け付ける本文は、`version: 1` の `kind: "command"` または `kind: "scheduled"` の JSON オブジェクトです。`version`・`kind` のない旧形式や、未対応のバージョン・種別は拒否します。
+
+## 1. 送受信の経路
+
+```mermaid
+flowchart LR
+    Discord[Discord Interaction] --> API[API Gateway]
+    API --> Intake[受付 Lambda]
+    Intake -->|command| Queue[GatchaQueue]
+    EventBridge[EventBridge Scheduler] --> Scheduler[定時起動 Lambda]
+    Scheduler -->|scheduled| Queue
+    Queue -->|イベントソースマッピング| Worker[コマンド処理 Lambda]
+    Worker --> History[DynamoDB 実行履歴]
+    Worker --> Result[Discord 結果通知・公開投稿]
+    Queue -.->|繰り返し処理に失敗| DLQ[GatchaDeadLetterQueue]
+```
+
+SQS から見た送信元・受信先は次のとおりです。`<StackName>` はアプリスタック名を表します。
+
+| 役割 | Lambda 物理名 | メッセージ種別・処理 |
+| --- | --- | --- |
+| 送信元 | `<StackName>-command-intake` | Discord の Slash Command・メッセージメニュー等を受け付け、`command` を送信 |
+| 送信元 | `<StackName>-gatcha-scheduler` | 毎正時の対象タイマーを確認し、`scheduled` を送信 |
+| 受信先 | `<StackName>-command-worker` | 両種別を受信し、コマンド実行または自動投稿を処理 |
+
+### コマンドの送信タイミング
+
+受付 Lambda は、署名・Application ID・許可サーバー・共通形式を検証します。Discord に本人向けの仮応答を返し、受付履歴を保存した後、1 回の Interaction につき 1 件を SQS に送ります。管理権限や曜日・時刻などの意味の検証はワーカー側で行います。
+
+`/ping` も同じ経路を通ります。Discord の接続確認用 PING（Interaction の `type: 1`）は受付で同期応答するため、SQS には送りません。
+
+### 自動投稿の送信タイミング
+
+EventBridge Scheduler は JST の毎正時に定時起動 Lambda を呼びます。入力は `scheduled_time` を持つイベントで、この時刻の文字列は定時起動 Lambda で解析します。SQS 本文には、以下で定義する数値の時刻を格納します。
+
+定時起動 Lambda は、許可済みサーバーの有効なタイマーから、曜日・時刻が一致する投稿先ごとに 1 件を送ります。起動時刻が予定時刻より前、または予定時刻から 300 秒を超えている場合は投入しません。
+
+## 2. SQS の設定と送信 API
+
+| 項目 | 現在の設定 |
+| --- | --- |
+| 通常キュー | stateful スタックの `GatchaQueue`。FIFO の指定なし |
+| キュー URL | stateful スタックの出力 `GatchaQueueUrl` → アプリのパラメーター → 環境変数 `GATCHA_QUEUE_URL` |
+| 受信元 ARN | アプリの `GatchaQueueArn` を `GatchaQueueConsumer.EventSourceArn` に指定 |
+| Lambda への連携 | `GatchaQueueConsumer`（`AWS::Lambda::EventSourceMapping`）が `GatchaWorkerFunction` を起動 |
+| バッチサイズ | `BatchSize: 1` |
+| 部分失敗応答 | `FunctionResponseTypes: [ReportBatchItemFailures]` |
+| 可視性タイムアウト | `VisibilityTimeout: 90` 秒 |
+| 通常キューの保持期間 | `MessageRetentionPeriod: 900` 秒（15 分） |
+| DLQ | `GatchaDeadLetterQueue` |
+| DLQ への移動設定 | `RedrivePolicy.maxReceiveCount: 5` |
+| DLQ の保持期間 | `MessageRetentionPeriod: 1209600` 秒（14 日） |
+| 保存時の暗号化 | 通常キュー・DLQ とも `SqsManagedSseEnabled: true` |
+
+キューの物理名はテンプレートで固定していません。実際の送信には出力されたキュー URL を使います。
+
+送信アダプター `SqsJobQueue` が指定する API パラメーターは次のとおりです。
+
+| `SendMessage` のパラメーター | 内容 |
+| --- | --- |
+| `QueueUrl` | `GATCHA_QUEUE_URL` |
+| `MessageBody` | 本文オブジェクトを `json.dumps()` した JSON 文字列 |
+| `DelaySeconds` | `command` は `3`。`scheduled` は指定しない |
+| `MessageAttributes` | アプリ独自の SQS メッセージ属性は設定しない |
+
+以下の `version`・`kind`・`id` などはすべて **`MessageBody` 内の JSON 属性**です。SQS 独自のメッセージ属性やメタデータとは区別します。遅延を指定しない場合も、Lambda の実行開始時刻を保証するものではありません。
+
+## 3. 本文に共通する属性
+
+両種別に必要な属性です。ID は JSON の文字列、時刻は JSON の整数で送ります。
+
+| 属性 | 型 | `command` | `scheduled` |
+| --- | --- | --- | --- |
+| `version` | integer | `1` | `1` |
+| `kind` | string | `"command"` | `"scheduled"` |
+| `id` | string | Discord の Interaction ID | 投稿先サーバーと予定時刻から生成するジョブ ID |
+| `guild_id` | string | コマンドを実行したサーバー ID | 投稿先サーバー ID |
+| `channel_id` | string | コマンドを実行したチャンネル ID | 投稿先チャンネル ID |
+| `timestamp` | integer | Interaction ID から復元した生成時刻。epoch ミリ秒 | 投稿予定時刻。epoch ミリ秒 |
+| `created_at` | integer | 受付時刻。epoch 秒 | 投稿予定時刻。epoch 秒 |
+| `deadline` | integer | 実処理の期限。epoch 秒 | 実処理の期限。epoch 秒 |
+
+`timestamp` だけがミリ秒で、`created_at`・`deadline` は秒です。epoch 値自体に JST の時差を加算しません。自動投稿の曜日・時刻の照合では、予定時刻を JST に変換します。
+
+本文のトップレベルは、種別ごとに定義した属性だけを許可します。必須属性の欠落・未定義属性の追加・整数属性への `true` / `false` の指定は拒否します。
+
+## 4. 利用者コマンド：`kind: "command"`
+
+### 固有の属性
+
+共通属性に、次の 4 属性を加えます。
+
+| 属性 | 型 | 内容 |
+| --- | --- | --- |
+| `application_id` | string | 本人向け応答の編集に使う Discord Application ID |
+| `token` | string | Interaction Token。Bot Token ではない |
+| `roles` | array of string | 実行時のメンバーロール ID 一覧。管理権限の判定に使用 |
+| `data` | object | Discord のコマンド種別・名前・オプション階層・対象投稿 ID |
+
+`source_guild_id`・`action`・`args` は、コマンドの SQS 本文には含めません。登録元はワーカーの設定から取得し、内部実行用の `action`・`args` は引数検証の過程で作成します。元の Interaction 全体や `resolved`、投稿本文、ユーザープロフィールもコピーしません。
+
+期限は送信側で次のように設定します。
+
+```text
+timestamp = (int(id) >> 22) + 1420070400000
+deadline = min(created_at + 840, timestamp // 1000 + 840)
+```
+
+実処理の期限と、結果通知だけの再試行期限は別です。通知期限はワーカー側で `min(created_at + 890, timestamp // 1000 + 890)` として計算し、追加の本文属性にはしません。
+
+### `/ping` の本文例
+
+以下の ID・Token は説明用の値です。時刻は 2026-12-12 00:00:00 UTC を使用しています。
+
+```json
+{
+  "version": 1,
+  "kind": "command",
+  "id": "1581098257612800001",
+  "timestamp": 1797033600000,
+  "guild_id": "222222222222222222",
+  "channel_id": "333333333333333333",
+  "application_id": "111111111111111111",
+  "token": "example-interaction-token",
+  "roles": [],
+  "created_at": 1797033600,
+  "deadline": 1797034440,
+  "data": {
+    "type": 1,
+    "name": "ping"
+  }
+}
+```
+
+### `data` と `options`
+
+| 属性 | 必須 | 内容 |
+| --- | --- | --- |
+| `data.type` | 必須 | Application Command の種別。`1` は Slash Command、`3` はメッセージメニュー |
+| `data.name` | 必須 | トップレベルのコマンド名。メッセージメニューでは登録名全体 |
+| `data.options` | 任意 | グループ・サブコマンド・通常引数の配列。引数がなければ省略または空配列 |
+| `data.target_id` | メッセージメニューで使用 | 選択された投稿の ID |
+| `options[].name` | 必須 | グループ名・サブコマンド名・引数名 |
+| `options[].type` | 必須 | Command Option の種別 |
+| `options[].options` | グループ・サブコマンドで使用 | 下位の選択や引数の配列 |
+| `options[].value` | 通常引数で使用 | 引数値 |
+
+`data.type` と `options[].type` は別の種別です。同じ `1` でも、前者は Slash Command、後者はサブコマンドを表します。Application Command の `type: 2`（ユーザーメニュー）は共通形式では受理しますが、現在のワーカーでは未対応コマンドとして失敗結果を通知します。
+
+| `options[].type` | 意味 | `value` の型 |
+| --- | --- | --- |
+| `1` | サブコマンド | 使用しない。配下は `options` |
+| `2` | サブコマンドグループ | 使用しない。配下は `options` |
+| `3` | 文字列 | string |
+| `4` | 整数 | integer |
+| `5` | 真偽値 | boolean |
+| `6` / `7` / `8` / `9` | ユーザー / チャンネル / ロール / メンション対象 | ID を表す string |
+| `10` | 数値 | integer または有限の number |
+| `11` | 添付ファイル | ID を表す string |
+
+型タグと値の整合性・階層構造・引数名の重複はワーカーの入力変換で確認します。必須引数、未対応の引数名、値の業務上の型・範囲、権限は各 Strategy が検証します。文字列や真偽値を整数へ暗黙変換しません。
+
+### `/gatcha timer config` の `data` 例
+
+コマンド本文の `data` を次の内容にした例です。この管理操作では、実行サーバーと `roles` が管理権限の条件を満たす必要があります。
+
+```json
+{
+  "type": 1,
+  "name": "gatcha",
+  "options": [
+    {
+      "type": 2,
+      "name": "timer",
+      "options": [
+        {
+          "type": 1,
+          "name": "config",
+          "options": [
+            {"type": 3, "name": "guild", "value": "222222222222222223"},
+            {"type": 3, "name": "channel", "value": "333333333333333333"},
+            {"type": 3, "name": "day", "value": "MON"},
+            {"type": 4, "name": "hour", "value": 9},
+            {"type": 3, "name": "server", "value": "aitc"}
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+SQS 本文ではこの階層を保持します。ワーカーの入力変換後、Domain の `Command` は次の形になります。このオブジェクトはワーカー内部の入力です。
+
+```json
+{
+  "name": "gatcha timer config",
+  "options": {
+    "guild": "222222222222222223",
+    "channel": "333333333333333333",
+    "day": "MON",
+    "hour": 9,
+    "server": "aitc"
+  }
+}
+```
+
+Dispatcher は `name` の完全一致で `GatchaTimerConfigStrategy` を選びます。グループごとに SQS へ再投入することはありません。曜日・時刻を業務用の `slots` に変換するのも、この Strategy の責務です。
+
+### メッセージメニューの `data` 例
+
+```json
+{
+  "type": 3,
+  "name": "gatcha register",
+  "target_id": "444444444444444444"
+}
+```
+
+`target_id` は入力変換で `options["message_id"]` に移し、`name="gatcha register"` の Strategy へ渡します。メッセージメニュー由来という情報も実行コンテキストに渡し、Slash Command から同じ操作を呼び出すことは拒否します。`gatcha remove` も同じ形式です。
+
+## 5. 自動投稿：`kind: "scheduled"`
+
+### 固有の属性
+
+共通属性に、次の 3 属性を加えます。
+
+| 属性 | 型 | 内容 |
+| --- | --- | --- |
+| `source_guild_id` | string | タイマーに保存されている作品の登録元サーバー ID |
+| `action` | object | `{"command":"gatcha","sub_command":"auto"}` 固定 |
+| `timer_version` | string | 投入時点のタイマー設定の世代。配信時の設定照合に使用 |
+
+`id`・時刻・期限は、送信側で次のように生成します。`scheduled_at` は投稿予定時刻の epoch 秒です。
+
+```text
+id = sha256(f"{guild_id}#{scheduled_at}".encode()).hexdigest()[:24]
+timestamp = scheduled_at * 1000
+created_at = scheduled_at
+deadline = scheduled_at + 300
+```
+
+同じ投稿先と予定時刻からは同じ `id` を生成します。送信後にタイマーが停止・変更された場合は、ワーカーが現在の設定世代・投稿先・登録元を確認し、古い設定の投稿をスキップします。
+
+### 本文例
+
+```json
+{
+  "version": 1,
+  "kind": "scheduled",
+  "id": "00b331c10729108b9a236b2e",
+  "timestamp": 1797033600000,
+  "guild_id": "222222222222222222",
+  "channel_id": "333333333333333333",
+  "source_guild_id": "222222222222222222",
+  "created_at": 1797033600,
+  "deadline": 1797033900,
+  "action": {
+    "command": "gatcha",
+    "sub_command": "auto"
+  },
+  "timer_version": "1580000000000000000"
+}
+```
+
+自動投稿には `token`・`application_id`・`roles`・`data`・`args` を含めません。これらを追加すると受信時の形式検証で拒否します。自動投稿は本人向けの応答を編集せず、配信処理と履歴更新を行います。
+
+## 6. ワーカーが受け取る SQS イベント
+
+送信時の `MessageBody` は、Lambda イベントでは `Records[].body` という JSON **文字列**になります。ハンドラーはこれを解析し、`kind` に応じたデコーダーへ渡します。
+
+| イベントの属性 | 用途 |
+| --- | --- |
+| `Records` | 受信レコードの配列 |
+| `Records[].eventSource` | `"aws:sqs"` であることを確認 |
+| `Records[].messageId` | SQS のメッセージ ID。処理ログと部分失敗応答に使用 |
+| `Records[].body` | この文書で定義した本文を JSON 文字列として格納 |
+
+SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS レコードの識別に、後者はコマンド・自動投稿の実行履歴と重複実行防止に使用します。SQS の送信時刻や受信回数などのメタデータで、本文の時刻・期限を置き換える処理はありません。
+
+## 7. 失敗・再試行・DLQ
+
+| 状況 | ワーカーの扱い |
+| --- | --- |
+| JSON 不正、重複 JSON キー、非有限値、本文の種別・必須属性・共通形式の不正 | 当該 SQS レコードを部分失敗として返す |
+| 未対応コマンド、階層・引数・権限の不正 | コマンドの失敗履歴と本人向け通知を処理。通知まで完了すれば SQS 上は処理済み |
+| 一時的な外部障害、実行権の競合など | 例外を呼び出し元へ伝え、当該 SQS レコードを部分失敗として返す |
+| 結果通知だけの一時障害 | 保存済み結果の通知を再試行し、業務操作を繰り返さない |
+| 処理期限切れ | 実処理を行わず期限切れを記録。利用者コマンドは可能なら本人へ通知 |
+| 公開投稿の送信結果が不明 | 実行履歴を `UNKNOWN` とし、公開投稿の自動再送を止める |
+
+部分失敗応答では、本文の `id` ではなく SQS の `messageId` を返します。
+
+```json
+{
+  "batchItemFailures": [
+    {"itemIdentifier": "sqs-message-id-example"}
+  ]
+}
+```
+
+再受信時は履歴とリースを確認し、完了済みの操作や公開投稿を重複実行しないようにします。SQS の再受信自体が発生しないという保証ではありません。繰り返し失敗するレコードはキューの RedrivePolicy の対象となります。DLQ を自動処理する別の Lambda は、現在のテンプレートには定義していません。
+
+本文の `deadline` はアプリケーションの実行期限で、SQS の保持期間とは別です。期限に達した瞬間に SQS がメッセージを削除する設定ではありません。
+
+## 8. 保存とログの境界
+
+`token` は本文に含めてワーカーへ渡しますが、DynamoDB 履歴やログには保存しません。Bot Token は本文に含めず、必要な業務操作でのみ別途取得します。任意の引数値・ロール一覧・元のメッセージ本文も、SQS 本文を丸ごと履歴やログへコピーする形では保存しません。
+
+ワーカーのレコードログには SQS の `messageId`、処理結果、例外の型を記録します。履歴の属性と状態遷移は [データ設計](data-tables.md)、共通実行管理と通知は [コマンド実行仕様](command-execution.md) を参照してください。
+
+## 9. 実装の参照先
+
+パスはリポジトリのルートを基準にしています。
+
+| 参照先 | 内容 |
+| --- | --- |
+| [stateful.template.yaml](../stateful.template.yaml) | 通常キュー・DLQ・保持期間・RedrivePolicy |
+| [template.yaml](../template.yaml) | Lambda・キューのイベントソースマッピング・Scheduler |
+| [command_intake_dto.py](../lambda/application/dto/command_intake_dto.py) | コマンド本文の型 |
+| [command_worker_dto.py](../lambda/application/dto/command_worker_dto.py) | 自動投稿本文とワーカー入力・内部実行データの型 |
+| [command_intake_usecase.py](../lambda/application/usecases/command_intake_usecase.py) | 仮応答・受付履歴・コマンド投入の順序 |
+| [gatcha_scheduler_usecase.py](../lambda/application/usecases/gatcha_scheduler_usecase.py) | 自動投稿の生成条件と ID・時刻の生成 |
+| [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | JSON 化と SendMessage のパラメーター |
+| [composition.py](../lambda/composition.py) | 送信元ごとの依存生成と送信遅延の指定 |
+| [messages.py](../lambda/adapters/inbound/sqs/messages.py) | コマンド本文の抽出・形式検証 |
+| [scheduled_message.py](../lambda/adapters/inbound/sqs/scheduled_message.py) | 自動投稿本文の形式検証 |
+| [worker_input.py](../lambda/adapters/inbound/sqs/worker_input.py) | メッセージ種別の選択とワーカー入力への変換 |
+| [command_mapper.py](../lambda/adapters/inbound/discord/command_mapper.py) | コマンド階層から Domain の name・options への変換 |
+| [command_worker_handler.py](../lambda/adapters/inbound/command_worker_handler.py) | SQS イベントの受信と部分失敗応答 |

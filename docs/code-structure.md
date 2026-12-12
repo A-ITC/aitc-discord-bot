@@ -10,7 +10,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | --- | --- |
 | adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
 | adapters/inbound/discord/command_mapper.py | Discord の階層を空白区切りの name と options map へ変換 |
-| adapters/inbound/sqs/worker_input.py | 新旧メッセージを検証し、同じ内部コマンドへ変換 |
+| adapters/inbound/sqs/worker_input.py | version=1 の command・scheduled を検証し、利用者コマンドを内部形式へ変換 |
 | application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
 | application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
 | application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
@@ -29,7 +29,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 ## データの境界
 
-新しい利用者コマンドはversion=1、kind=commandの共通メッセージです。dataの名前・種別・options階層を維持し、任意の引数値やTokenを履歴へ保存しません。新しい自動投稿はkind=scheduledです。従来のManualDrawJob・AutoPostJob・ManagementJobもdecode_jobで検証し、旧メッセージの受信境界だけで平坦な操作名をStrategy階層へ変換します。[契約の詳細](command-execution.md#メッセージの契約)
+利用者コマンドはversion=1、kind=command、自動投稿はversion=1、kind=scheduledのメッセージだけを受け付けます。利用者コマンドはdataの階層からCommand(name, options)へ変換します。バージョン・種別のない旧SQSジョブは変換せず拒否します。旧形式専用の権限検証省略も設けません。任意の引数値やTokenを履歴へ保存しません。[契約の詳細](command-execution.md#メッセージの契約)
 
 保存処理には不変のHistoryIdentityを渡します。Interaction TokenとApplication IDは含めません。Webhookにはreply_targetで取り出した返信情報だけを渡します。Repositoryの辞書入力対応は既存呼び出し・保存契約の互換用で、実行処理はHistoryIdentityを使います。
 
@@ -49,7 +49,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 TimeBudgetは作品一覧と履歴の取得から候補準備・通信までの35秒を共有します。ワーカーのLambda残り時間が短い場合は、状態保存用に10秒を予約して予算を短縮します。HTTPは各読み取り前に残り時間を反映し、送信開始後に期限を超えた場合はUNKNOWNとして扱います。
 
-DynamoDBのキーは維持します。SQSの新形式とNOTIFYINGを旧版へ渡さないよう、[ワーカー先行の更新・切り戻し](command-execution.md#既存環境への段階的な導入) を使います。通常キューだけでなくDLQも照合し、履歴を機械的にリセットしないでください。
+DynamoDBのキーは維持します。受付・Scheduler・ワーカーには同じ現行メッセージ契約に対応した版を組み合わせます。[更新時の契約](command-execution.md#既存環境への段階的な導入) を参照してください。
 
 Strategy の対応表は `composition.command_dispatcher` が生成します。`CommandPlanner` は選択と検証を行い、Application 内の `ExecutionPlan` に接続します。コールバックは共通実行管理の内部接続であり、Strategy の振る舞いを外から指定するものではありません。各 Strategy の具体的な操作は自身の `execute` に定義します。登録だけで AWS・SSM へのアクセスは発生しません。
 
