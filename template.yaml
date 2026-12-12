@@ -75,7 +75,7 @@ Resources:
       Tags:
         - Key: service
           Value: aitc-discord-bot
-      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-interactions'
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-command-intake'
       RetentionInDays: 30
 
   AccessLogGroup:
@@ -86,7 +86,7 @@ Resources:
       Tags:
         - Key: service
           Value: aitc-discord-bot
-      LogGroupName: !Sub '/aws/apigateway/${AWS::StackName}-interactions'
+      LogGroupName: !Sub '/aws/apigateway/${AWS::StackName}-command-intake'
       RetentionInDays: 30
 
   FunctionRole:
@@ -135,10 +135,10 @@ Resources:
       Tags:
         - Key: service
           Value: aitc-discord-bot
-      FunctionName: !Sub '${AWS::StackName}-interactions'
+      FunctionName: !Sub '${AWS::StackName}-command-intake'
       Runtime: python3.13
       Architectures: [arm64]
-      Handler: interactions_handler.lambda_handler
+      Handler: adapters.inbound.command_intake_handler.lambda_handler
       MemorySize: 512
       Timeout: 25
       Role: !GetAtt FunctionRole.Arn
@@ -203,7 +203,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-gatcha-worker'
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-command-worker'
       RetentionInDays: 30
 
   SchedulerLogGroup:
@@ -283,10 +283,10 @@ Resources:
   GatchaWorkerFunction:
     Type: AWS::Lambda::Function
     Properties:
-      FunctionName: !Sub '${AWS::StackName}-gatcha-worker'
+      FunctionName: !Sub '${AWS::StackName}-command-worker'
       Runtime: python3.13
       Architectures: [arm64]
-      Handler: gatcha_worker_handler.lambda_handler
+      Handler: adapters.inbound.command_worker_handler.lambda_handler
       MemorySize: 1024
       Timeout: 60
       Role: !GetAtt WorkerRole.Arn
@@ -320,7 +320,7 @@ Resources:
       FunctionName: !Sub '${AWS::StackName}-gatcha-scheduler'
       Runtime: python3.13
       Architectures: [arm64]
-      Handler: gatcha_scheduler_handler.lambda_handler
+      Handler: adapters.inbound.gatcha_scheduler_handler.lambda_handler
       MemorySize: 256
       Timeout: 30
       Role: !GetAtt SchedulerFunctionRole.Arn
@@ -399,6 +399,10 @@ Outputs:
     Value: !Ref InteractionsFunction
   FunctionLogGroupName:
     Value: !Ref FunctionLogGroup
+  CommandWorkerFunctionName:
+    Value: !Ref GatchaWorkerFunction
+  CommandWorkerLogGroupName:
+    Value: !Ref WorkerLogGroup
   AccessLogGroupName:
     Value: !Ref AccessLogGroup
   GatchaTableName:

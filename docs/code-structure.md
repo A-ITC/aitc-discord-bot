@@ -2,28 +2,34 @@
 
 Discordの入力形式、業務上の操作、実行状態、保存・通信を境界で分けます。AWSクライアントの生成やキャッシュは入口側で行い、処理へ必要な依存を渡します。
 
-## 処理を追う順序
+## 配置と依存方向
 
-| ファイル | 担当すること |
+`adapters → application → domain` を基本とし、Domain の Strategy は Domain の型と `ports` にだけ依存します。`composition.py` が具体実装を組み立てます。Lambda ハンドラーは Python の予約語 `lambda` をパッケージ名に追加せず、`adapters/inbound/` に配置します。
+
+| 配置（lambda/ からの相対パス） | 責務 |
 | --- | --- |
-| interactions_handler.py | HTTPルーティング、署名検証、応答と安全なログ |
-| discord_bot/bootstrap.py | 依存の組み立て。受付用AWSクライアントは初回応答後に遅延生成 |
-| interactions.py / gatcha/intake.py | コマンド振り分け、初回応答、履歴受付、ジョブ投入 |
-| gatcha/command_parser.py | Discord引数の変換、管理権限確認、操作名の正規化 |
-| gatcha/jobs.py | 手動抽選・自動投稿・管理操作のTypedDict、キュー入力検証、保存用のHistoryIdentity |
-| gatcha/service.py | ジョブ取得、復旧分岐、処理と通知の調整 |
-| gatcha/execution.py | 意味を持つ状態遷移。Repositoryが条件付き更新で競合を防止 |
-| gatcha/delivery.py | 抽選・候補の除外、設定の再確認、送信と成功確定 |
-| gatcha/preparation.py / models.py | 元投稿・添付情報の正規化、プロフィール解決、ファイル取得、OriginalPostとPreparedWorkの生成 |
-| gatcha/render.py | 正規化済み投稿からComponents V2を生成 |
-| gatcha/management.py / subcommands.py | 管理操作。各操作は必要なRepositoryだけを受け取る |
-| gatcha/notification.py | 操作結果の通知と、通知だけの再試行 |
-| gatcha/ports.py | 受付・保存・元投稿取得・配信・メンバー対応の依存契約 |
-| gatcha/transport.py / repositories/ | Discord HTTP、DynamoDBの実装 |
+| adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
+| adapters/inbound/discord/command_mapper.py | Discord の階層を空白区切りの name と options map へ変換 |
+| adapters/inbound/sqs/worker_input.py | version=1 の command・scheduled を検証し、利用者コマンドを内部形式へ変換 |
+| application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
+| application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
+| application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
+| application/services/execution.py・result_notifier.py | リース、状態遷移、操作結果の通知と通知だけの再試行 |
+| application/services/delivery_service.py・work_preparer.py | 抽選・作品準備・公開送信の調整 |
+| domain/strategies/ | 全コマンドを同じ階層に配置。各 Strategy が引数・権限を検証し、具体的な操作を定義 |
+| domain/strategies/command_dispatcher.py | name の完全一致で一つの Strategy を選ぶ |
+| domain/entities/ | 作品・登録元・タイマー・実行履歴 |
+| domain/value_objects/・services/ | Command、返信情報を持たない CommandContext・HistoryIdentity、曜日・投稿枠、業務ルール |
+| ports/ | 保存・取得・公開・通知・キュー・実行状態のインターフェース |
+| adapters/outbound/dynamodb/・discord/・sqs/・ssm/ | DynamoDB、Discord HTTP・描画・外部データ変換、SQS、Bot Token取得の実装 |
+| adapters/shared/discord/ | Discord のプロトコル Enum・Token の共通形式検証 |
+| composition.py | 具体的な依存とコマンド名対応表を組み立て、遅延生成を設定 |
+
+`Command` のフィールドは `name: str` と `options: Mapping[str, Any]` です。例えば `/gatcha timer config` は `name="gatcha timer config"` になります。親・グループ・Leaf・Branch Strategy はありません。各 Strategy は `validate(options, context)` と `execute(arguments, context, execution)` を持ちます。前者は外部 I/O を行わず、必須・未対応引数、値の型・範囲、権限を検証します。後者は実行権の取得後に呼び出します。
 
 ## データの境界
 
-キューのJSONキーは従来と同じです。手動抽選はManualDrawJob、自動投稿はAutoPostJob、管理操作はManagementJobとして宣言し、処理開始時にdecode_jobで必須項目と引数を検証します。操作名は一貫してスペース区切りです。
+利用者コマンドはversion=1、kind=command、自動投稿はversion=1、kind=scheduledのメッセージだけを受け付けます。利用者コマンドはdataの階層からCommand(name, options)へ変換します。バージョン・種別のない旧SQSジョブは変換せず拒否します。旧形式専用の権限検証省略も設けません。任意の引数値やTokenを履歴へ保存しません。[契約の詳細](command-execution.md#メッセージの契約)
 
 保存処理には不変のHistoryIdentityを渡します。Interaction TokenとApplication IDは含めません。Webhookにはreply_targetで取り出した返信情報だけを渡します。Repositoryの辞書入力対応は既存呼び出し・保存契約の互換用で、実行処理はHistoryIdentityを使います。
 
@@ -37,16 +43,18 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 受付失敗の更新は専用のrecord_intake_failureを使い、実行中・送信中・通知中・配信済み・終端状態を上書きしません。任意の状態を保存できる低水準updateは、業務処理の状態変更には使いません。
 
-/pingもCallbackでPongを先に返し、その後で履歴を記録します。履歴保存が失敗した場合は安全な監査エラーログを残します。HTTP本文は初回応答済みの空202です。
+/pingも初回仮応答の後で履歴を保存し、SQSへ送ります。PingStrategyのPong生成、SLASH_COMMANDS_HISTORYのリース・NOTIFYING・完了処理はワーカーが担当します。pingはSSM、gatcha設定、MasterTableに依存しません。HTTP本文は初回応答済みの空202です。
 
 ## 時間制限と更新時の注意
 
 TimeBudgetは作品一覧と履歴の取得から候補準備・通信までの35秒を共有します。ワーカーのLambda残り時間が短い場合は、状態保存用に10秒を予約して予算を短縮します。HTTPは各読み取り前に残り時間を反映し、送信開始後に期限を超えた場合はUNKNOWNとして扱います。
 
-DynamoDBのキーとSQSのジョブ形式は変更しません。追加されたNOTIFYINGと通知用属性を旧バージョンは扱えないため、ロールバック時はNOTIFYINGの履歴とキューを先に確認し、更新後コードで通知を完了させてください。履歴を機械的にリセットしないでください。
+DynamoDBのキーは維持します。受付・Scheduler・ワーカーには同じ現行メッセージ契約に対応した版を組み合わせます。[更新時の契約](command-execution.md#既存環境への段階的な導入) を参照してください。
+
+Strategy の対応表は `composition.command_dispatcher` が生成します。`CommandPlanner` は選択と検証を行い、Application 内の `ExecutionPlan` に接続します。コールバックは共通実行管理の内部接続であり、Strategy の振る舞いを外から指定するものではありません。各 Strategy の具体的な操作は自身の `execute` に定義します。登録だけで AWS・SSM へのアクセスは発生しません。
 
 ## テストの書き方
 
-業務処理のテストではportsの契約を満たす小さなFakeやMockを直接渡します。抽選方法・時計・時間予算も差し替えられます。bootstrapのAWS生成や実HTTPを確認するテストは境界のテストとして扱います。
+業務処理のテストではportsの契約を満たす小さなFakeやMockを直接渡します。抽選方法・時計・時間予算も差し替えられます。compositionからのAWS生成や実HTTPを確認するテストは境界のテストとして扱います。
 
 test_architecture_regressions.pyはリースの保護、操作適用後の通知再試行、警告文からV2への編集、保存障害中のping応答、準備全体と遅いストリームの時間制限を検証します。

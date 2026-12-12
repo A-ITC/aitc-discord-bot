@@ -6,17 +6,21 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lambda"))
-from discord_bot.config import Config
-from discord_bot.interactions import dispatch
-from discord_bot.gatcha.budget import TimeBudget
-from discord_bot.gatcha.command_parser import command
-from discord_bot.gatcha.errors import Retryable, UnknownDelivery
-from discord_bot.gatcha.jobs import HistoryIdentity, decode_job
-from discord_bot.gatcha.ports import IntakeDependencies, InteractionDependencies
-from discord_bot.gatcha.transport import Discord, DiscordError, request
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus as Status
+from worker_helpers import process
+from application.mappers.history_identity_mapper import history_identity
+from adapters.config import Config
+from adapters.inbound.discord.interactions import dispatch
+from adapters.inbound.sqs.messages import prepare
+from application.support.time_budget import TimeBudget
+from domain.errors import Retryable, UnknownDelivery
+from domain.value_objects.history_identity import HistoryIdentity
+from adapters.inbound.sqs.worker_input import worker_input
+from adapters.inbound.sqs.scheduled_message import decode_scheduled_message
+from adapters.inbound.discord.dependencies import IntakeDependencies, InteractionDependencies
+from adapters.outbound.discord.transport import Discord, DiscordError, request
+from domain.value_objects.history_status import HistoryStatus as Status
 import test_gatcha as fixtures
-from test_gatcha import add_work, interaction, job, SOURCE, DEST, APP, NOW
+from test_gatcha import add_work, command, interaction, job, SOURCE, DEST, APP, NOW
 
 
 class ArchitectureRegressionTests(unittest.TestCase):
@@ -34,7 +38,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
     def test_intake_failure_cannot_reopen_an_active_management_lease(self):
         value = job("channel_add", guild=SOURCE)
         history = self.repositories.slash_commands_history
-        identity = HistoryIdentity.from_job(value)
+        identity = history_identity(value)
         history.receive(identity)
         claimed = history.claim(identity, NOW)
         self.assertFalse(history.record_intake_failure(identity, retry=True, result="intake_failure"))
@@ -46,13 +50,13 @@ class ArchitectureRegressionTests(unittest.TestCase):
         self.discord.channel.side_effect = DiscordError(403)
         self.discord.reply.side_effect = Retryable("429")
         with self.assertRaises(Retryable):
-            self.service.process(value)
+            process(self.service, value)
         history = self.repositories.slash_commands_history
         pending = history.find_by_job(value)
         self.assertIs(pending.status, Status.NOTIFYING)
         self.assertIs(pending.completion_status, Status.FAILED)
         self.discord.reply.side_effect = None
-        self.service.process(value)
+        process(self.service, value)
         self.discord.channel.assert_called_once()
         self.assertEqual(self.discord.reply.call_count, 2)
         self.assertIs(history.find_by_job(value).status, Status.FAILED)
@@ -62,10 +66,10 @@ class ArchitectureRegressionTests(unittest.TestCase):
         self.discord.reply.side_effect = UnknownDelivery("timeout")
         with patch.object(self.repositories.sources, "save", wraps=self.repositories.sources.save) as save:
             with self.assertRaises(Retryable):
-                self.service.process(value)
+                process(self.service, value)
             self.assertTrue(self.repositories.sources.find_by_id(SOURCE, value["channel_id"]).active)
             self.discord.reply.side_effect = None
-            self.service.process(value)
+            process(self.service, value)
             save.assert_called_once()
         history = self.repositories.slash_commands_history.find_by_job(value)
         self.assertIs(history.status, Status.SUCCESS)
@@ -75,9 +79,9 @@ class ArchitectureRegressionTests(unittest.TestCase):
         value = job("channel_add", guild=SOURCE)
         self.discord.reply.side_effect = Retryable("429")
         with self.assertRaises(Retryable):
-            self.service.process(value)
+            process(self.service, value)
         history = self.repositories.slash_commands_history
-        self.assertFalse(history.record_intake_failure(HistoryIdentity.from_job(value), retry=True, result="intake_failure"))
+        self.assertFalse(history.record_intake_failure(history_identity(value), retry=True, result="intake_failure"))
         self.assertIs(history.find_by_job(value).status, Status.NOTIFYING)
 
     def test_worker_replaces_private_intake_warning_with_public_result_link(self):
@@ -87,8 +91,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
         client, queue = Discord("bot-token"), Mock()
         queue.enqueue.side_effect = Retryable("accepted_but_response_lost")
         dependencies = InteractionDependencies(
-            IntakeDependencies(lambda *_: value, lambda: self.repositories.slash_commands_history, queue, client),
-            lambda: self.repositories.slash_commands_history)
+            IntakeDependencies(lambda *_: value, lambda: self.repositories.slash_commands_history, queue, client))
         requests = []
         def network(host, method, path, headers, body, **kwargs):
             data = json.loads(body) if body else {}
@@ -96,10 +99,10 @@ class ArchitectureRegressionTests(unittest.TestCase):
             return (204, b"") if path.endswith('/callback') else (200, b'{"id":"666666666666666666"}')
         self.service.delivery.publisher = client
         self.service.notifier.responder = client
-        with patch("discord_bot.gatcha.transport.request", side_effect=network):
-            with self.assertLogs("discord_bot.gatcha", "ERROR"):
+        with patch("adapters.outbound.discord.transport.request", side_effect=network):
+            with self.assertLogs(level="ERROR"):
                 self.assertIsNone(dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
-            self.service.process(value)
+            process(self.service, value)
         self.assertEqual(requests[0][3], {"type": 5, "data": {"flags": 64}})
         public = [r for r in requests if r[0] == 'POST' and '/channels/' in r[1]]
         self.assertEqual(len(public), 1)
@@ -121,7 +124,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
             return None
         self.fixture.lookup.resolve.side_effect = slow_lookup
         with self.assertRaises(Retryable):
-            self.service.process(job())
+            process(self.service, job())
         self.discord.reply.assert_not_called()
         self.assertIs(self.repositories.gatcha_history.find_by_job(job()).status, Status.RETRY)
 
@@ -136,7 +139,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
             return result
         with patch.object(self.repositories.sources, "list_active", side_effect=slow_catalogue):
             with self.assertRaises(Retryable):
-                self.service.process(job())
+                process(self.service, job())
         self.discord.message.assert_not_called()
         self.discord.reply.assert_not_called()
 
@@ -149,37 +152,38 @@ class ArchitectureRegressionTests(unittest.TestCase):
             events.append("storage")
             raise RuntimeError("unavailable")
         dependencies = InteractionDependencies(
-            IntakeDependencies(Mock(), unavailable_history, Mock(), responder), unavailable_history)
-        with self.assertLogs("discord_bot", "ERROR"):
+            IntakeDependencies(prepare, unavailable_history, Mock(), responder))
+        with self.assertLogs(level="ERROR"):
             self.assertIsNone(dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
         self.assertEqual(events, ["acknowledged", "storage"])
-        self.assertEqual(responder.acknowledge.call_args.args[1]["data"]["content"], "Pong!")
+        self.assertEqual(responder.acknowledge.call_args.args[1], {"type": 5, "data": {"flags": 64}})
 
     def test_history_identity_has_no_reply_credentials_and_is_immutable(self):
-        identity = HistoryIdentity.from_job(job())
+        identity = history_identity(job())
         self.assertNotIn("test-token", repr(identity))
         self.assertFalse(hasattr(identity, "token"))
         with self.assertRaises(AttributeError):
             identity.job_id = "other"
 
     def test_invalid_job_is_rejected_before_any_repository_or_discord_access(self):
-        value = job("timer_config", guild=SOURCE, args={"guild": DEST})
+        value = dict(job("timer_config", guild=SOURCE, args={"guild": DEST}))
         with self.assertRaises(ValueError):
-            self.service.process(value)
+            process(self.service, value)
         self.assertEqual(self.fixture.store.items.keys(), {(f"SOURCES|{SOURCE}", value["channel_id"])})
         self.discord.assert_not_called()
 
     def test_queue_validation_rejects_bools_missing_credentials_and_automatic_tokens(self):
         for changes in ({"deadline": True}, {"created_at": -1}, {"token": None}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                decode_job({**job(), **changes})
+                message = prepare(interaction(name="ping"), Config(APP, b"0" * 32, frozenset({SOURCE})), now=NOW)
+                worker_input({**message, **changes})
         automatic = job("auto", timer_version="v1")
         with self.assertRaises(ValueError):
-            decode_job({**automatic, "token": "private"})
+            decode_scheduled_message({**automatic, "token": "private"})
 
     def test_illegal_transition_cannot_regress_a_completed_delivery(self):
         value = job()
-        identity = HistoryIdentity.from_job(value)
+        identity = history_identity(value)
         history = self.repositories.gatcha_history
         history.update(identity, status=Status.SUCCESS)
         execution = self.service.execution_for(identity)
@@ -198,7 +202,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
             connection = Mock()
             connection.getresponse.return_value = response
             budget = TimeBudget(seconds=1, clock=lambda: elapsed[0])
-            with self.subTest(writing=writing), patch("discord_bot.gatcha.transport.HTTPSConnection", return_value=connection):
+            with self.subTest(writing=writing), patch("adapters.outbound.discord.transport.HTTPSConnection", return_value=connection):
                 with self.assertRaises(error), budget.activate():
                     request("discord.com", "POST" if writing else "GET", "/test", {}, writing=writing)
             self.assertEqual(response.read1.call_count, 2)
@@ -207,6 +211,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
     def test_lambda_remaining_time_reserves_room_for_persistence(self):
         budget = TimeBudget(remaining_millis=lambda: 12_000, clock=lambda: 10)
         self.assertEqual(budget.timeout(5), 2)
+
 
 
 if __name__ == "__main__":

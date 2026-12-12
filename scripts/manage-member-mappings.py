@@ -14,7 +14,7 @@ import sys
 from botocore.exceptions import MissingDependencyException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lambda"))
-from discord_bot.gatcha.valueobjects.member_mapping import MemberMapping, validate_discord_id
+from domain.value_objects.member_mapping import MemberMapping, validate_discord_id
 
 
 def read_mappings(path):
@@ -73,7 +73,7 @@ def main(argv=None):
         return
     import boto3
     from botocore.config import Config
-    from discord_bot.gatcha.repositories.member_mapping_repository import MemberMappingRepository
+    from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
     table = session.resource("dynamodb", config=Config(
         connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 3})).Table(args.table_name)

@@ -6,9 +6,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
+from worker_helpers import process
 
-from discord_bot.gatcha.errors import DiscordError, Retryable
-from discord_bot.gatcha.transport import Discord
+from adapters.outbound.discord.errors import DiscordError
+from domain.errors import Retryable
+from adapters.outbound.discord.transport import Discord
 import test_gatcha as fixtures
 from test_gatcha import add_work, job
 
@@ -29,15 +31,15 @@ class DiscordFailureTests(unittest.TestCase):
             with self.subTest(status=status):
                 fixture = self.fixture()
                 fixture.discord.post.side_effect = DiscordError(status, code)
-                with self.assertLogs('discord_bot.gatcha', 'ERROR') as captured:
-                    fixture.service.process(job())
+                with self.assertLogs(level='ERROR') as captured:
+                    process(fixture.service, job())
                 log = '\n'.join(captured.output)
-                self.assertIn(f'gatcha job=job1 exception_type=DiscordError discord_status={status} discord_code={code}', log)
+                self.assertIn(f'worker job=job1 exception_type=DiscordError discord_status={status} discord_code={code}', log)
                 self.assertNotIn('test-token', log)
                 self.assertIn(guidance, fixture.discord.reply.call_args.args[1]['content'])
                 self.assertEqual(fixture.state(), 'FAILED')
                 self.assertEqual(fixture.history(), [])
-                fixture.service.process(job())
+                process(fixture.service, job())
                 fixture.discord.post.assert_called_once()
                 fixture.discord.reply.assert_called_once()
 
@@ -45,12 +47,12 @@ class DiscordFailureTests(unittest.TestCase):
         fixture = self.fixture()
         fixture.discord.post.side_effect = DiscordError(400, 50035)
         fixture.discord.reply.side_effect = Retryable()
-        with self.assertLogs('discord_bot.gatcha', 'ERROR'), self.assertRaises(Retryable):
-            fixture.service.process(job())
+        with self.assertLogs(level='ERROR'), self.assertRaises(Retryable):
+            process(fixture.service, job())
         self.assertEqual(fixture.state(), 'NOTIFYING')
         notification = fixture.discord.reply.call_args.args[1]
         fixture.discord.reply.side_effect = None
-        fixture.service.process(job())
+        process(fixture.service, job())
         fixture.discord.post.assert_called_once()
         self.assertEqual(fixture.discord.reply.call_count, 2)
         self.assertEqual(fixture.discord.reply.call_args.args[1], notification)
@@ -61,8 +63,8 @@ class DiscordFailureTests(unittest.TestCase):
         response = {'code': 50035, 'message': secret, 'errors': {
             'components': {'0': {'_errors': [{'code': 'INVALID', 'message': secret}]}},
             'flags': {}, secret: {}}}
-        with patch('discord_bot.gatcha.transport.request', return_value=(400, json.dumps(response).encode())), \
-                self.assertLogs('discord_bot.gatcha', 'WARNING') as captured:
+        with patch('adapters.outbound.discord.transport.request', return_value=(400, json.dumps(response).encode())), \
+                self.assertLogs(level='WARNING') as captured:
             with self.assertRaises(DiscordError):
                 Discord(secret).reply(job(token=secret), {'content': secret})
         log = '\n'.join(captured.output)
@@ -71,8 +73,8 @@ class DiscordFailureTests(unittest.TestCase):
             self.assertNotIn(value, log)
 
     def test_rejection_without_validation_details_is_still_logged(self):
-        with patch('discord_bot.gatcha.transport.request', return_value=(403, b'{"code":50013}')), \
-                self.assertLogs('discord_bot.gatcha', 'WARNING') as captured:
+        with patch('adapters.outbound.discord.transport.request', return_value=(403, b'{"code":50013}')), \
+                self.assertLogs(level='WARNING') as captured:
             with self.assertRaises(DiscordError):
                 Discord('test-token').post(job(), {'content': 'work'})
         self.assertIn('method=POST status=403 code=50013 invalid_fields=none', captured.output[0])

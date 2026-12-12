@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
+from domain.value_objects.history_status import HistoryStatus
 
 
 class HistoryStatusTests(unittest.TestCase):

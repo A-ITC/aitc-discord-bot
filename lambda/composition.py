@@ -1,0 +1,118 @@
+"""Composition root: lazy infrastructure and concrete use-case dependencies."""
+import time
+from functools import cache
+from adapters import aws_runtime as runtime
+
+
+def interaction_dependencies():
+    from adapters.inbound.discord.dependencies import IntakeDependencies, InteractionDependencies
+    from adapters.inbound.sqs.messages import prepare
+    from adapters.outbound.discord.transport import Discord
+    from adapters.outbound.sqs.job_queue import SqsJobQueue
+    @cache
+    def infrastructure():
+        return runtime.aws()
+    return InteractionDependencies(IntakeDependencies(
+        prepare=prepare, history=lambda: infrastructure()[0].slash_commands_history,
+        queue=SqsJobQueue(lambda: infrastructure()[1]), responder=Discord("")))
+
+
+def scheduler_usecase(repositories, queue, guild_ids, *, clock=time.time):
+    from application.usecases.gatcha_scheduler_usecase import GatchaSchedulerUseCase
+    from adapters.outbound.sqs.job_queue import SqsJobQueue
+    return GatchaSchedulerUseCase(timers=repositories.timers,
+        queue=SqsJobQueue(lambda: queue, delay=None), guild_ids=frozenset(guild_ids), clock=clock)
+
+
+def build_service(repositories, discord, lookup, source_guild, guild_ids, profile_base, *,
+                  clock=time.time, choose_work=None, remaining_millis=None):
+    from application.services.execution import Execution
+    from application.services.result_notifier import ResultNotifier
+    from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
+    from application.services.command_planner import CommandPlanner
+
+    delivery = build_delivery(repositories, discord, lookup, guild_ids, profile_base,
+        clock=clock, choose_work=choose_work, remaining_millis=remaining_millis)
+    def execution_for(identity):
+        return Execution(repositories.history_for(identity), identity)
+    return Service(execution_for=execution_for, delivery=delivery,
+                   dispatcher=CommandPlanner(command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)),
+                   notifier=ResultNotifier(discord, clock=clock), command_history=repositories.slash_commands_history, clock=clock)
+
+
+def build_delivery(repositories, discord, lookup, guild_ids, profile_base, *,
+                   clock=time.time, choose_work=None, remaining_millis=None):
+    from application.support.time_budget import TimeBudget
+    from application.services.delivery_service import DeliveryService
+    from domain.services.gatcha_rules import choose
+    from application.services.work_preparer import WorkPreparer
+    from adapters.outbound.discord.render import payload
+    from adapters.outbound.discord.models import original_post
+    return DeliveryService(sources=repositories.sources, works=repositories.works, timers=repositories.timers,
+        history=repositories.gatcha_history, locks=repositories.delivery_locks,
+        preparer=WorkPreparer(discord, lookup, profile_base, renderer=payload, post_mapper=original_post), publisher=discord,
+        guild_ids=guild_ids, clock=clock, choose_work=choose_work or choose,
+        budget_factory=lambda: TimeBudget(remaining_millis=remaining_millis))
+
+
+class LazyDependency:
+    """Resolve an infrastructure dependency on first use, not strategy registration."""
+    def __init__(self, factory):
+        self.factory = cache(factory)
+
+    def __getattr__(self, name):
+        return getattr(self.factory(), name)
+
+
+def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids):
+    from domain.strategies.command_dispatcher import CommandDispatcher
+    from domain.strategies.ping_strategy import PingStrategy
+    from domain.strategies.gatcha_draw_strategy import GatchaDrawStrategy
+    from domain.strategies.gatcha_channel_add_strategy import GatchaChannelAddStrategy
+    from domain.strategies.gatcha_channel_remove_strategy import GatchaChannelRemoveStrategy
+    from domain.strategies.gatcha_timer_config_strategy import GatchaTimerConfigStrategy
+    from domain.strategies.gatcha_timer_remove_strategy import GatchaTimerRemoveStrategy
+    from domain.strategies.gatcha_register_strategy import GatchaRegisterStrategy
+    from domain.strategies.gatcha_remove_strategy import GatchaRemoveStrategy
+
+    # Resolving repositories is deferred, including during ping-only execution.
+    sources = LazyDependency(lambda: repositories.sources)
+    works = LazyDependency(lambda: repositories.works)
+    timers = LazyDependency(lambda: repositories.timers)
+    return CommandDispatcher({
+        "ping": PingStrategy(),
+        "gatcha draw": GatchaDrawStrategy(delivery, source_guild),
+        "gatcha channel add": GatchaChannelAddStrategy(sources, discord, source_guild),
+        "gatcha channel remove": GatchaChannelRemoveStrategy(sources, discord, source_guild),
+        "gatcha timer config": GatchaTimerConfigStrategy(timers, discord, source_guild, frozenset(guild_ids)),
+        "gatcha timer remove": GatchaTimerRemoveStrategy(timers, source_guild, frozenset(guild_ids)),
+        "gatcha register": GatchaRegisterStrategy(sources, works, discord, source_guild),
+        "gatcha remove": GatchaRemoveStrategy(works, discord, source_guild),
+    })
+
+
+def worker_service(repositories, session, guild_ids, *, remaining_millis=None, clock=time.time):
+    """Build a worker without fetching tokens, mappings or gatcha settings for ping."""
+    import os
+    from application.services.execution import Execution
+    from application.services.result_notifier import ResultNotifier
+    from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
+    from application.services.command_planner import CommandPlanner
+    from adapters.outbound.discord.transport import Discord
+    from domain.services.gatcha_rules import snowflake
+
+    def bot_discord():
+        from adapters.outbound.ssm.bot_token_provider import bot_token
+        return Discord(bot_token(session))
+
+    discord = LazyDependency(bot_discord)
+    source = lambda: snowflake(os.environ.get("GATCHA_SOURCE_GUILD_ID"))
+    def delivery_service():
+        _, profile = runtime.settings()
+        return build_delivery(repositories, discord, LazyDependency(runtime.member_mappings),
+            guild_ids, profile, clock=clock, remaining_millis=remaining_millis)
+
+    delivery = LazyDependency(delivery_service)
+    return Service(execution_for=lambda identity: Execution(repositories.history_for(identity), identity),
+        delivery=delivery, dispatcher=CommandPlanner(command_dispatcher(repositories, discord, delivery, source, guild_ids)),
+        notifier=ResultNotifier(Discord(""), clock=clock), command_history=repositories.slash_commands_history, clock=clock)

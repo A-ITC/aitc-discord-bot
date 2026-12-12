@@ -12,9 +12,9 @@ from botocore.exceptions import ClientError, MissingDependencyException
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'lambda'))
-from discord_bot.gatcha import runtime
-from discord_bot.gatcha.repositories.member_mapping_repository import MemberMappingRepository
-from discord_bot.gatcha.valueobjects.member_mapping import MemberMapping
+from adapters import aws_runtime as runtime
+from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
+from domain.value_objects.member_mapping import MemberMapping
 from fake_dynamodb import MemoryTable
 
 spec = importlib.util.spec_from_file_location('manage_member_mappings', ROOT / 'scripts/manage-member-mappings.py')
@@ -47,7 +47,7 @@ class MemberMappingTests(unittest.TestCase):
     def test_read_uses_strong_consistency_and_does_not_call_the_web_api(self):
         table = Mock()
         table.get_item.return_value = {'Item': {'discordId': DISCORD_ID, 'memberId': 'alice'}}
-        with patch('discord_bot.gatcha.transport.request', side_effect=AssertionError('Web API call')):
+        with patch('adapters.outbound.discord.transport.request', side_effect=AssertionError('Web API call')):
             self.assertEqual(MemberMappingRepository(table=table).resolve(DISCORD_ID), 'alice')
         table.get_item.assert_called_once_with(Key={'PK': f'DISCORD#{DISCORD_ID}', 'SK': '-'}, ConsistentRead=True)
 
