@@ -224,7 +224,7 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <use xlink:href="#aws-lambda" x="1276" y="468" width="56" height="56"/>
 <text class="name" x="1348" y="485" style="font-size:21px">コマンド処理 Lambda</text>
 <text class="code" x="1348" y="510">command-worker</text>
-<text class="detail" x="1278" y="554" style="font-size:15px">階層Strategy・引数／権限検証</text>
+<text class="detail" x="1278" y="554" style="font-size:15px">完全一致Strategy・引数／権限検証</text>
 <text class="detail" x="1278" y="577" style="font-size:15px">ping・gatcha・自動投稿 / 60秒</text>
 </g>
 <use xlink:href="#aws-iam" x="660" y="603" width="22" height="22"/>
@@ -321,6 +321,6 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <text class="detail" x="1088" y="1259" style="font-size:16px">失敗時の再配信・DLQ</text>
 <path class="log-edge" d="M1450 1253H1508"/>
 <text class="detail" x="1523" y="1259" style="font-size:16px">ログ出力</text>
-<text class="foot" x="42" y="1307">Source: template.yaml / discord_bot.commands + gatcha  ・  2026-12-08</text>
+<text class="foot" x="42" y="1307">Source: template.yaml / application / domain / adapters  ・  2026-12-12</text>
 <text class="foot" x="2118" y="1307" text-anchor="end">AWS Architecture Icons（既存SVG） + AWS Labs v23.1</text>
 </svg>

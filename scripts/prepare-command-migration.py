@@ -18,7 +18,7 @@ def migration_template(current, *, mode, bucket, key, previous=None):
     result = copy.deepcopy(current)
     if mode == 'worker-first':
         properties = result['Resources']['GatchaWorkerFunction']['Properties']
-        properties['Handler'] = 'command_worker_handler.lambda_handler'
+        properties['Handler'] = 'adapters.inbound.command_worker_handler.lambda_handler'
     elif mode == 'rollback-intake':
         if previous is None:
             raise ValueError('An earlier template is required for intake rollback')

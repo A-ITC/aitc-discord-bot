@@ -9,12 +9,14 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-from discord_bot.gatcha.errors import Retryable, TooLarge, UnknownDelivery, WorkUnavailable
-from discord_bot.gatcha.models import OriginalPost
-from discord_bot.gatcha.render import payload
-from discord_bot.gatcha.transport import Discord, MAX_UPLOAD
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus as Status
-from discord_bot.valueobjects.component_type import ComponentType as C
+from worker_helpers import process
+from adapters.outbound.discord.models import original_post
+from domain.errors import Retryable, TooLarge, UnknownDelivery, WorkUnavailable
+from adapters.outbound.discord.models import OriginalPost
+from adapters.outbound.discord.render import payload
+from adapters.outbound.discord.transport import Discord, MAX_UPLOAD
+from domain.value_objects.history_status import HistoryStatus as Status
+from adapters.shared.discord.component_type import ComponentType as C
 import test_gatcha as fixtures
 from test_gatcha import add_work, job, AUTHOR, CHANNEL, SOURCE, SENT, NOW, ORIGINAL_URL
 
@@ -80,7 +82,7 @@ class RenderTests(unittest.TestCase):
                    for stamp in ('2026-12-08T01:23:45+09:00', '2026-12-07T16:23:45Z')]
         self.assertEqual(results[0], results[1])
         with self.assertRaises(ValueError):
-            OriginalPost.from_discord(message(timestamp='2026-12-08T01:23:45'))
+            original_post(message(timestamp='2026-12-08T01:23:45'))
 
     def test_text_budget_includes_attribution_timestamp_and_profile(self):
         result = payload(message(content=''), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
@@ -93,22 +95,22 @@ class RenderTests(unittest.TestCase):
             payload(message(content=body + 'あ'), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
 
     def test_gallery_limit_and_mime_fallback(self):
-        original = OriginalPost.from_discord(message(attachments=[attachment(f'{i}.png') for i in range(10)]))
+        original = original_post(message(attachments=[attachment(f'{i}.png') for i in range(10)]))
         result = payload(original, 'https://example.com', None, source_url=ORIGINAL_URL)
         self.assertEqual(len(result['components'][0]['components'][3]['items']), 10)
         with self.assertRaises(TooLarge):
-            OriginalPost.from_discord(message(attachments=[attachment() for _ in range(11)]))
+            original_post(message(attachments=[attachment() for _ in range(11)]))
         for name, expected in (('picture.webp', True), ('movie.mp4', True), ('song.mp3', False), ('manual.pdf', False)):
             with self.subTest(name=name):
-                post = OriginalPost.from_discord(message(attachments=[attachment(name, None)]))
+                post = original_post(message(attachments=[attachment(name, None)]))
                 self.assertIs(post.attachments[0].is_gallery, expected)
 
 
 class AttachmentTests(unittest.TestCase):
     def test_large_images_and_videos_are_not_downloaded_or_limited_by_upload_size(self):
-        post = OriginalPost.from_discord(message(attachments=[attachment(size=100_000_000),
+        post = original_post(message(attachments=[attachment(size=100_000_000),
             attachment('clip.mp4', 'video/mp4', size=200_000_000)]))
-        with patch('discord_bot.gatcha.transport.request') as network:
+        with patch('adapters.outbound.discord.transport.request') as network:
             self.assertEqual(Discord('bot-token').attachments(post, per_file_limit=1), [])
         network.assert_not_called()
 
@@ -116,8 +118,8 @@ class AttachmentTests(unittest.TestCase):
         items = [attachment(), attachment('clip.mp4', 'video/mp4'),
                  attachment('manual.pdf', 'application/pdf', url=CDN + 'manual.pdf?ex=123&hm=private-signature'),
                  attachment('SPOILER_song.mp3', 'audio/mpeg')]
-        with patch('discord_bot.gatcha.transport.request', side_effect=[(200, b'pdf-data'), (200, b'audio-data')]) as network:
-            files = Discord('bot-token').attachments(OriginalPost.from_discord(message(attachments=items)))
+        with patch('adapters.outbound.discord.transport.request', side_effect=[(200, b'pdf-data'), (200, b'audio-data')]) as network:
+            files = Discord('bot-token').attachments(original_post(message(attachments=items)))
         self.assertEqual(network.call_count, 2)
         for call in network.call_args_list:
             self.assertEqual(call.args[0], 'cdn.discordapp.com')
@@ -133,33 +135,33 @@ class AttachmentTests(unittest.TestCase):
                     CDN.replace('cdn.discordapp.com', 'user:password@cdn.discordapp.com') + 'file.pdf',
                     CDN.replace('cdn.discordapp.com', 'cdn.discordapp.com.evil.example') + 'file.pdf',
                     CDN + 'file.pdf#fragment', 'https://cdn.discordapp.com:invalid/file.pdf'):
-            with self.subTest(url=url), patch('discord_bot.gatcha.transport.request') as network:
-                post = OriginalPost.from_discord(message(attachments=[attachment('file.pdf', 'application/pdf', url=url)]))
+            with self.subTest(url=url), patch('adapters.outbound.discord.transport.request') as network:
+                post = original_post(message(attachments=[attachment('file.pdf', 'application/pdf', url=url)]))
                 with self.assertRaises(Retryable):
                     Discord('bot-token').attachments(post)
                 network.assert_not_called()
 
     def test_large_nonmedia_files_are_rejected_before_download(self):
-        post = OriginalPost.from_discord(message(attachments=[attachment('large.pdf', 'application/pdf', size=MAX_UPLOAD + 1)]))
-        with patch('discord_bot.gatcha.transport.request') as network, self.assertRaises(TooLarge):
+        post = original_post(message(attachments=[attachment('large.pdf', 'application/pdf', size=MAX_UPLOAD + 1)]))
+        with patch('adapters.outbound.discord.transport.request') as network, self.assertRaises(TooLarge):
             Discord('bot-token').attachments(post)
         network.assert_not_called()
 
     def test_download_statuses_do_not_follow_redirects_or_disable_source(self):
         for status, expected in ((302, WorkUnavailable), (403, WorkUnavailable), (404, WorkUnavailable),
                                  (429, Retryable), (500, Retryable)):
-            with self.subTest(status=status), patch('discord_bot.gatcha.transport.request', return_value=(status, b'')) as network:
+            with self.subTest(status=status), patch('adapters.outbound.discord.transport.request', return_value=(status, b'')) as network:
                 with self.assertRaises(expected) as caught:
-                    Discord('bot-token').attachments(OriginalPost.from_discord(message(attachments=[attachment('f.pdf', 'application/pdf')])))
+                    Discord('bot-token').attachments(original_post(message(attachments=[attachment('f.pdf', 'application/pdf')])))
                 network.assert_called_once()
                 if isinstance(caught.exception, WorkUnavailable):
                     self.assertFalse(caught.exception.deleted)
 
     def test_total_actual_file_bytes_bound_the_next_download(self):
-        post = OriginalPost.from_discord(message(attachments=[attachment('a.pdf', 'application/pdf', size=1),
+        post = original_post(message(attachments=[attachment('a.pdf', 'application/pdf', size=1),
                                                             attachment('b.pdf', 'application/pdf', size=6)]))
-        with patch('discord_bot.gatcha.transport.MAX_UPLOAD', 10), \
-             patch('discord_bot.gatcha.transport.request', return_value=(200, b'12345')) as network:
+        with patch('adapters.outbound.discord.transport.MAX_UPLOAD', 10), \
+             patch('adapters.outbound.discord.transport.request', return_value=(200, b'12345')) as network:
             with self.assertRaises(TooLarge):
                 Discord('bot-token').attachments(post)
         network.assert_called_once()
@@ -187,9 +189,9 @@ class DeliveryTests(unittest.TestCase):
             if host != 'discord.com':
                 return 200, b'file-data'
             return 200, json.dumps({'id': SENT}).encode()
-        with patch('discord_bot.gatcha.transport.request', side_effect=network):
-            self.service.process(job())
-            self.service.process(job())
+        with patch('adapters.outbound.discord.transport.request', side_effect=network):
+            process(self.service, job())
+            process(self.service, job())
         public = [r for r in requests if r[1] == 'POST']
         downloads = [r for r in requests if r[0] != 'discord.com']
         self.assertEqual(len(public), 1)
@@ -225,8 +227,8 @@ class DeliveryTests(unittest.TestCase):
     def test_auto_is_also_one_components_post_without_private_notification(self):
         self.fixture.timer()
         request = job('auto', timer_version='v1')
-        self.service.process(request)
-        self.service.process(request)
+        process(self.service, request)
+        process(self.service, request)
         self.discord.post.assert_called_once()
         self.assertEqual(self.discord.post.call_args.args[1]['flags'], 32768)
         self.assertNotIn('message_reference', self.discord.post.call_args.args[1])
@@ -235,25 +237,25 @@ class DeliveryTests(unittest.TestCase):
     def test_notification_retry_does_not_resend_public_post_or_download_files(self):
         self.discord.reply.side_effect = Retryable()
         with self.assertRaises(Retryable):
-            self.service.process(job())
+            process(self.service, job())
         self.discord.reply.side_effect = None
-        self.service.process(job())
+        process(self.service, job())
         self.discord.post.assert_called_once()
         self.discord.attachments.assert_called_once()
         self.assertEqual(self.fixture.state(), 'SUCCESS')
 
     def test_unknown_public_send_stops_resends(self):
         self.discord.post.side_effect = UnknownDelivery()
-        with self.assertLogs('discord_bot.gatcha', 'ERROR'):
-            self.service.process(job())
-        self.service.process(job())
+        with self.assertLogs(level='ERROR'):
+            process(self.service, job())
+        process(self.service, job())
         self.assertEqual(self.fixture.state(), 'UNKNOWN')
         self.discord.post.assert_called_once()
 
     def test_unavailable_file_skips_candidate_without_disabling_registration(self):
         second = add_work(self.fixture.store, 1)
         self.discord.attachments.side_effect = [WorkUnavailable(), []]
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.fixture.history()[0]['message_id'], second)
         self.assertTrue(self.fixture.repositories.works.find_by_id(SOURCE, CHANNEL, self.selected).active)
         self.discord.post.assert_called_once()
@@ -261,25 +263,25 @@ class DeliveryTests(unittest.TestCase):
     def test_attachment_budget_failure_retries_before_public_send(self):
         self.discord.attachments.side_effect = Retryable('preparation_budget')
         with self.assertRaises(Retryable):
-            self.service.process(job())
+            process(self.service, job())
         self.assertEqual(self.fixture.state(), 'RETRY')
         self.discord.post.assert_not_called()
 
     def test_copyable_text_on_messages_not_supported_by_native_forward_is_included(self):
         self.discord.message.side_effect = None
         self.discord.message.return_value = message(type=6, poll={})
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.fixture.state(), 'SUCCESS')
         self.assertEqual(self.discord.post.call_args.args[1]['components'][0]['components'][2]['content'], message()['content'])
 
     def test_old_delivered_job_never_creates_a_second_public_post(self):
         self.fixture.store.update_job(job(), status=Status.DELIVERED, posted_message_id=SENT)
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.fixture.state(), 'SUCCESS')
         self.discord.post.assert_not_called()
 
     def test_old_details_sending_job_becomes_unknown_after_lease_without_posting(self):
         self.fixture.store.update_job(job(), status=Status.DETAILS_SENDING, leaseUntil=NOW - 1, posted_message_id=SENT)
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.fixture.state(), 'UNKNOWN')
         self.discord.post.assert_not_called()

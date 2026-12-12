@@ -2,27 +2,30 @@
 
 Discordの入力形式、業務上の操作、実行状態、保存・通信を境界で分けます。AWSクライアントの生成やキャッシュは入口側で行い、処理へ必要な依存を渡します。
 
-## 処理を追う順序
+## 配置と依存方向
 
-| ファイル | 担当すること |
+`adapters → application → domain` を基本とし、Domain の Strategy は Domain の型と `ports` にだけ依存します。`composition.py` が具体実装を組み立てます。Lambda ハンドラーは Python の予約語 `lambda` をパッケージ名に追加せず、`adapters/inbound/` に配置します。
+
+| 配置（lambda/ からの相対パス） | 責務 |
 | --- | --- |
-| command_intake_handler.py | HTTPルーティング、署名検証、応答と安全なログ |
-| discord_bot/bootstrap.py | 依存の組み立て。受付用AWSクライアントは初回応答後に遅延生成 |
-| interactions.py / commands/intake.py | 共通の実行先検証、初回仮応答、履歴受付、ジョブ投入 |
-| commands/messages.py / identity.py | 最小限の共通メッセージ・受信検証、Tokenを持たないHistoryIdentity |
-| commands/strategy.py / context.py / dispatcher.py | Strategy契約、CommandContext・ExecutionPlan、トップレベルのDispatcher |
-| commands/branch_strategy.py / ping_strategy.py | 共通のBranchStrategy、PingStrategyをそれぞれ個別ファイルで定義 |
-| gatcha/strategies/ / command_parser.py | 各Strategyを1クラス1ファイルで定義。階層委譲・末端での引数と管理権限検証・業務操作の計画、引数検証ヘルパー |
-| gatcha/jobs.py | 従来gatchaジョブの型・検証、自動投稿の契約 |
-| commands/service.py | 共通のリース取得、復旧分岐、計画の実行、例外処理と通知の調整 |
-| commands/execution.py | 意味を持つ状態遷移。Repositoryが条件付き更新で競合を防止 |
-| gatcha/delivery.py | 抽選・候補の除外、設定の再確認、送信と成功確定 |
-| gatcha/preparation.py / models.py | 元投稿・添付情報の正規化、プロフィール解決、ファイル取得、OriginalPostとPreparedWorkの生成 |
-| gatcha/render.py | 正規化済み投稿からComponents V2を生成 |
-| gatcha/subcommands.py | 管理業務操作。各操作は必要なRepositoryだけを受け取る |
-| commands/notification.py | 操作結果の通知と、期限内の通知だけの再試行 |
-| commands/ports.py / gatcha/ports.py | 共通受付・通知の契約と、gatcha固有の保存・取得・配信・メンバー対応の契約 |
-| gatcha/transport.py / repositories/ | Discord HTTP、DynamoDBの実装 |
+| adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
+| adapters/inbound/discord/command_mapper.py | Discord の階層を空白区切りの name と options map へ変換 |
+| adapters/inbound/sqs/worker_input.py | 新旧メッセージを検証し、同じ内部コマンドへ変換 |
+| application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
+| application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
+| application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
+| application/services/execution.py・result_notifier.py | リース、状態遷移、操作結果の通知と通知だけの再試行 |
+| application/services/delivery_service.py・work_preparer.py | 抽選・作品準備・公開送信の調整 |
+| domain/strategies/ | 全コマンドを同じ階層に配置。各 Strategy が引数・権限を検証し、具体的な操作を定義 |
+| domain/strategies/command_dispatcher.py | name の完全一致で一つの Strategy を選ぶ |
+| domain/entities/ | 作品・登録元・タイマー・実行履歴 |
+| domain/value_objects/・services/ | Command、返信情報を持たない CommandContext・HistoryIdentity、曜日・投稿枠、業務ルール |
+| ports/ | 保存・取得・公開・通知・キュー・実行状態のインターフェース |
+| adapters/outbound/dynamodb/・discord/・sqs/・ssm/ | DynamoDB、Discord HTTP・描画・外部データ変換、SQS、Bot Token取得の実装 |
+| adapters/shared/discord/ | Discord のプロトコル Enum・Token の共通形式検証 |
+| composition.py | 具体的な依存とコマンド名対応表を組み立て、遅延生成を設定 |
+
+`Command` のフィールドは `name: str` と `options: Mapping[str, Any]` です。例えば `/gatcha timer config` は `name="gatcha timer config"` になります。親・グループ・Leaf・Branch Strategy はありません。各 Strategy は `validate(options, context)` と `execute(arguments, context, execution)` を持ちます。前者は外部 I/O を行わず、必須・未対応引数、値の型・範囲、権限を検証します。後者は実行権の取得後に呼び出します。
 
 ## データの境界
 
@@ -48,10 +51,10 @@ TimeBudgetは作品一覧と履歴の取得から候補準備・通信までの3
 
 DynamoDBのキーは維持します。SQSの新形式とNOTIFYINGを旧版へ渡さないよう、[ワーカー先行の更新・切り戻し](command-execution.md#既存環境への段階的な導入) を使います。通常キューだけでなくDLQも照合し、履歴を機械的にリセットしないでください。
 
-Strategyの対応表と依存生成はbootstrap.command_dispatcherに集約します。execute(context)はI/Oなしで階層を検証してExecutionPlanを返し、共通Serviceが一度だけ実行権を取得してrunを呼びます。葉から既存subcommands・DeliveryServiceへ接続し、旧ManagementServiceの分岐は削除しています。登録だけでAWS・SSMへのアクセスは発生しません。
+Strategy の対応表は `composition.command_dispatcher` が生成します。`CommandPlanner` は選択と検証を行い、Application 内の `ExecutionPlan` に接続します。コールバックは共通実行管理の内部接続であり、Strategy の振る舞いを外から指定するものではありません。各 Strategy の具体的な操作は自身の `execute` に定義します。登録だけで AWS・SSM へのアクセスは発生しません。
 
 ## テストの書き方
 
-業務処理のテストではportsの契約を満たす小さなFakeやMockを直接渡します。抽選方法・時計・時間予算も差し替えられます。bootstrapのAWS生成や実HTTPを確認するテストは境界のテストとして扱います。
+業務処理のテストではportsの契約を満たす小さなFakeやMockを直接渡します。抽選方法・時計・時間予算も差し替えられます。compositionからのAWS生成や実HTTPを確認するテストは境界のテストとして扱います。
 
 test_architecture_regressions.pyはリースの保護、操作適用後の通知再試行、警告文からV2への編集、保存障害中のping応答、準備全体と遅いストリームの時間制限を検証します。

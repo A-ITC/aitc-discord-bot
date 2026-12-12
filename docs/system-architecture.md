@@ -17,19 +17,19 @@ flowchart LR
 
 
 
-`template.yaml`、`stateful.template.yaml` と `lambda/discord_bot/gatcha/` のリポジトリ定義を図示しています。既定のBotリージョンは `ap-northeast-1`、環境はprodです。各LambdaはPython 3.13／arm64で、共通のZIPからデプロイします。
+`template.yaml`、`stateful.template.yaml` と `lambda/adapters/outbound/dynamodb/` のリポジトリ定義を図示しています。既定のBotリージョンは `ap-northeast-1`、環境はprodです。各LambdaはPython 3.13／arm64で、共通のZIPからデプロイします。
 
-Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPのルートへ次の3ファイルを配置します。
+Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPの `adapters/inbound/` へ次の3ファイルを配置します。
 
 | Lambda | Handler | 役割 |
 | --- | --- | --- |
-| `InteractionsFunction` | `command_intake_handler.lambda_handler` | HTTP署名検証とDiscordコマンド受付 |
-| `GatchaWorkerFunction` | `command_worker_handler.lambda_handler` | SQS経由のping・gatcha・自動投稿 |
-| `GatchaSchedulerFunction` | `gatcha_scheduler_handler.lambda_handler` | 毎正時の対象判定とSQS投入 |
+| `InteractionsFunction` | `adapters.inbound.command_intake_handler.lambda_handler` | HTTP署名検証とDiscordコマンド受付 |
+| `GatchaWorkerFunction` | `adapters.inbound.command_worker_handler.lambda_handler` | SQS経由のping・gatcha・自動投稿 |
+| `GatchaSchedulerFunction` | `adapters.inbound.gatcha_scheduler_handler.lambda_handler` | 毎正時の対象判定とSQS投入 |
 
-設定・AWSクライアント生成は `discord_bot/gatcha/runtime.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
+設定・AWSクライアント生成は `adapters/aws_runtime.py` と `composition.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
 
-HTTP受付では `parse_interaction` が次の数値を `discord_bot/valueobjects/` のValue Objectへ変換します。サブコマンドグループ内のオプションも再帰的に変換し、受付の振り分け・コマンド履歴・gatchaの引数解析で同じ型を使用します。
+HTTP受付では `parse_interaction` が次の数値を `adapters/shared/discord/` のValue Objectへ変換します。サブコマンドグループ内のオプションも再帰的に変換し、受付の振り分け・コマンド履歴・gatchaの引数解析で同じ型を使用します。
 
 | 受信フィールド | Value Object |
 | --- | --- |
@@ -39,7 +39,7 @@ HTTP受付では `parse_interaction` が次の数値を `discord_bot/valueobject
 
 各型は整数値を持つEnumで、異なる種類の同じ数値を区別します。bool・float・文字列・未定義値は検証エラーとなり、HTTP受付では400を返します。元の数値は `.value` で取得できます。受信オブジェクトを変換しても元の辞書は変更せず、応答のtypeや引数のvalue、resolved内のメッセージのtypeなどはこの変換の対象にしません。定義値はDiscord公式の [Interaction Type](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-type) と [Application Command／Option Type](https://docs.discord.com/developers/interactions/application-commands#application-command-types) に合わせています。
 
-ObjectTableの6種のデータ操作は `discord_bot/gatcha/repositories/` へ集約し、ワーカー処理と定時起動handlerに `GatchaRepositories` を渡します。MasterTableは別の `MemberMappingRepository` が担当します。各Repositoryがキーと条件式を管理し、実行処理はデータのIDと状態を使って操作します。
+ObjectTableの6種のデータ操作は `adapters/outbound/dynamodb/` へ集約し、ワーカー処理と定時起動handlerに `GatchaRepositories` を渡します。MasterTableは別の `MemberMappingRepository` が担当します。各Repositoryがキーと条件式を管理し、実行処理はデータのIDと状態を使って操作します。
 
 DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-${Environment}` です。stateful側の `Environment` は `dev` / `prod` を受け取り、既定値は `prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
 
@@ -48,7 +48,7 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名・許可Guild・共通形式を検証します。全コマンドはAWS SDKの初期化前にCallback APIで「処理中」を通知し、その後履歴保存・SQS投入を行います。元のHTTPリクエストには本文なしの202を返します。
 
    受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、全コマンドともワーカー処理後に結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
-2. `GatchaQueueConsumer`（Lambdaのイベントソースマッピング）がSQSをポーリングして、`GatchaWorkerFunction` を起動します。図のSQSからワーカーへの矢印は、この連携を示します。ワーカーは階層Strategyでコマンドを選択し、引数と権限を検証します。pingは本人向け応答をPongへ編集し、drawは元投稿・添付を取得して作品を公開します。
+2. `GatchaQueueConsumer`（Lambdaのイベントソースマッピング）がSQSをポーリングして、`GatchaWorkerFunction` を起動します。図のSQSからワーカーへの矢印は、この連携を示します。ワーカーはコマンド階層を名前と引数mapへ変換して、名前の完全一致でStrategyを選択し、引数と権限を検証します。pingは本人向け応答をPongへ編集し、drawは元投稿・添付を取得して作品を公開します。
 3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、手動抽選と同じSQSへ投入します。
 4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`GATCHA_HISTORY|...`）を読み書きします。コマンド履歴は別のキー種別（`SLASH_COMMANDS_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取だけ、受付LambdaはSQSへの送信と、SLASH_COMMANDS_HISTORYのPut・Updateを許可しています。
 5. ワーカーは必要なgatcha業務操作でのみParameter Store SecureStringからBot Tokenを復号取得します。ping・入力拒否・通知のみの再試行では取得しません。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。

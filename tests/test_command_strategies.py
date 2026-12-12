@@ -7,16 +7,17 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-import command_worker_handler as worker
-from discord_bot.bootstrap import command_dispatcher, interaction_dependencies, worker_service
-from discord_bot.commands.history import history_job
-from discord_bot.commands.messages import prepare, decode_message
-from discord_bot.config import Config
-from discord_bot.gatcha import runtime
-from discord_bot.gatcha.domain import ADMIN_ROLE_ID
-from discord_bot.gatcha.errors import Retryable, UnknownDelivery
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus as Status
-from discord_bot.interactions import dispatch, parse_interaction
+from worker_helpers import process
+import adapters.inbound.command_worker_handler as worker
+from composition import command_dispatcher, interaction_dependencies, worker_service
+from adapters.inbound.discord.history import history_job
+from adapters.inbound.sqs.messages import prepare, decode_message
+from adapters.config import Config
+from adapters import aws_runtime as runtime
+from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.errors import Retryable, UnknownDelivery
+from domain.value_objects.history_status import HistoryStatus as Status
+from adapters.inbound.discord.interactions import dispatch, parse_interaction
 import test_gatcha as fixtures
 from test_gatcha import interaction, SOURCE, DEST, APP, NOW, add_work, job
 
@@ -47,9 +48,9 @@ class CommandStrategyTests(unittest.TestCase):
             request['id'] = str(int(request['id']) + index)
             queue = Mock()
             with patch.object(runtime, 'aws', return_value=(self.repositories, queue, None)), \
-                 patch('discord_bot.gatcha.transport.Discord.acknowledge', return_value=True) as ack, \
+                 patch('adapters.outbound.discord.transport.Discord.acknowledge', return_value=True) as ack, \
                  patch.dict(os.environ, GATCHA_QUEUE_URL='queue'), \
-                 patch('discord_bot.commands.messages.time.time', return_value=NOW):
+                 patch('adapters.inbound.sqs.messages.time.time', return_value=NOW):
                 self.assertIsNone(dispatch(request, self.config, interaction_dependencies()))
             queue.send_message.assert_called_once()
             self.assertEqual(ack.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
@@ -59,22 +60,29 @@ class CommandStrategyTests(unittest.TestCase):
             self.assertEqual(message['kind'], 'command')
             self.assertNotIn('source_guild_id', message)
             self.assertNotIn('slots', str(message))
-            self.service.process(message)
+            process(self.service, message)
             self.assertIs(self.history(request).status, Status.SUCCESS)
             queue.send_message.assert_called_once()  # No additional send during delegation.
         self.assertEqual(self.discord.post.call_count, 1)
 
-    def test_strategy_selection_is_pure_and_names_follow_the_command_hierarchy(self):
+    def test_strategy_selection_is_pure_and_uses_exact_flat_names(self):
         no_io = Mock(side_effect=AssertionError('I/O during selection'))
         tree = command_dispatcher(no_io, no_io, no_io, no_io, {SOURCE, DEST})
-        self.assertEqual(type(tree.strategies['ping']).__name__, 'PingStrategy')
-        gatcha = tree.strategies['gatcha']
-        for name, (_, strategy) in gatcha.children.items():
-            self.assertTrue(type(strategy).__name__.startswith('Gatcha'))
-            if name in ('channel', 'timer'):
-                self.assertEqual(type(strategy).__name__, f'Gatcha{name.title()}GroupStrategy')
-                for child, leaf in strategy.children.items():
-                    self.assertEqual(type(leaf).__name__, f'Gatcha{name.title()}{child.title()}Strategy')
+        expected = {
+            'ping': 'PingStrategy', 'gatcha draw': 'GatchaDrawStrategy',
+            'gatcha channel add': 'GatchaChannelAddStrategy',
+            'gatcha channel remove': 'GatchaChannelRemoveStrategy',
+            'gatcha timer config': 'GatchaTimerConfigStrategy',
+            'gatcha timer remove': 'GatchaTimerRemoveStrategy',
+            'gatcha register': 'GatchaRegisterStrategy', 'gatcha remove': 'GatchaRemoveStrategy',
+        }
+        self.assertEqual(set(tree.strategies), set(expected))
+        for name, class_name in expected.items():
+            self.assertEqual(type(tree.select(name)).__name__, class_name)
+        from domain.errors import UnsupportedCommand
+        for name in ('gatcha', 'gatcha timer', 'gatcha draw extra', 'Gatcha draw', 'gatcha  draw'):
+            with self.subTest(name=name), self.assertRaises(UnsupportedCommand):
+                tree.select(name)
         no_io.assert_not_called()
 
     def test_malformed_hierarchy_and_permission_fail_only_in_command_history(self):
@@ -95,7 +103,7 @@ class CommandStrategyTests(unittest.TestCase):
         for index, value in enumerate(data):
             with self.subTest(data=value):
                 request = {**interaction(roles=[ADMIN_ROLE_ID]), 'data': value, 'id': str(777777777777777777 + index)}
-                self.service.process(self.message(request))
+                process(self.service, self.message(request))
                 self.assertIs(self.history(request).status, Status.FAILED)
         self.discord.channel.assert_not_called()
         self.discord.post.assert_not_called()
@@ -105,7 +113,7 @@ class CommandStrategyTests(unittest.TestCase):
     def test_invalid_timer_values_and_target_are_not_persisted_or_applied(self):
         request = fixtures.CommandTests().timer_request()
         request['data']['options'][0]['options'][0]['options'][2]['value'] = 'secret-day'
-        self.service.process(self.message(request))
+        process(self.service, self.message(request))
         self.assertIs(self.history(request).status, Status.FAILED)
         self.assertIsNone(self.repositories.timers.find_by_guild(DEST))
         self.assertNotIn('secret-day', str(self.fixture.store.items))
@@ -131,11 +139,11 @@ class CommandStrategyTests(unittest.TestCase):
         session = Mock()
         with patch.object(runtime, 'settings', side_effect=AssertionError('gatcha settings')), \
              patch.object(runtime, 'member_mappings', side_effect=AssertionError('member mappings')), \
-             patch('discord_bot.gatcha.transport.Discord.reply') as reply, \
+             patch('adapters.outbound.discord.transport.Discord.reply') as reply, \
              patch.dict(os.environ, {}, clear=True):
             service = worker_service(self.repositories, session, {SOURCE}, clock=lambda: NOW)
-            service.process(self.message(request))
-            service.process(self.message(request))
+            process(service, self.message(request))
+            process(service, self.message(request))
         session.client.assert_not_called()
         reply.assert_called_once()
         self.assertEqual(reply.call_args.args[1]['content'], 'Pong!')
@@ -145,10 +153,10 @@ class CommandStrategyTests(unittest.TestCase):
         request = interaction(name='ping')
         self.discord.reply.side_effect = UnknownDelivery('private timeout')
         with self.assertRaises(Retryable):
-            self.service.process(self.message(request))
+            process(self.service, self.message(request))
         self.assertIs(self.history(request).status, Status.NOTIFYING)
         self.discord.reply.side_effect = None
-        self.service.process(self.message(request))
+        process(self.service, self.message(request))
         self.assertIs(self.history(request).status, Status.SUCCESS)
         self.assertEqual(self.discord.reply.call_count, 2)
 
@@ -159,11 +167,11 @@ class CommandStrategyTests(unittest.TestCase):
         self.service.notifier.clock = lambda: NOW + 841
         self.discord.reply.side_effect = Retryable('429')
         with self.assertRaises(Retryable):
-            self.service.process(message)
+            process(self.service, message)
         self.assertIs(self.history(request).status, Status.NOTIFYING)
         self.assertIs(self.history(request).completion_status, Status.EXPIRED)
         self.service.notifier.clock = lambda: NOW + 891
-        self.service.process(message)
+        process(self.service, message)
         self.discord.reply.assert_called_once()
         self.assertIs(self.history(request).status, Status.EXPIRED)
         self.assertEqual(self.history(request).result, 'notification_expired')
@@ -177,10 +185,11 @@ class CommandStrategyTests(unittest.TestCase):
         messages = [old, self.message(interaction(name='ping')), automatic, {'version': 99}]
         records = [{'messageId': str(index), 'eventSource': 'aws:sqs', 'body': json.dumps(value)} for index, value in enumerate(messages)]
         with patch.object(runtime, 'aws', return_value=(self.repositories, None, None)), \
-             patch('discord_bot.bootstrap.worker_service', return_value=self.service), \
+             patch('composition.worker_service', return_value=self.service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE):
             self.assertEqual(worker.lambda_handler({'Records': records}, None), {'batchItemFailures': [{'itemIdentifier': '3'}]})
         self.assertEqual(self.discord.post.call_count, 2)
+
 
 
 if __name__ == '__main__':

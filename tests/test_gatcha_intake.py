@@ -10,13 +10,14 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'lambda'))
-from discord_bot.gatcha import runtime
-from discord_bot.gatcha.domain import ADMIN_ROLE_ID
-from discord_bot.gatcha.repositories import GatchaRepositories
-from discord_bot.bootstrap import build_service as Service
-from discord_bot.gatcha.transport import DiscordError
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
-from discord_bot.commands.history import history_job
+from worker_helpers import process
+from adapters import aws_runtime as runtime
+from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from adapters.outbound.dynamodb import GatchaRepositories
+from composition import build_service as Service
+from adapters.outbound.discord.transport import DiscordError
+from domain.value_objects.history_status import HistoryStatus
+from adapters.inbound.discord.history import history_job
 from fake_dynamodb import MemoryTable
 from test_interactions import interactions, event_for, APP_ID, GUILD_ID
 
@@ -36,7 +37,7 @@ class CallbackIntakeTests(unittest.TestCase):
                         'guild_id': GUILD_ID, 'channel_id': CHANNEL, 'token': 'private-interaction-token',
                         'member': {'roles': [ADMIN_ROLE_ID]}, 'data': {'type': 1, 'name': 'gatcha',
                         'options': [{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}]}}
-        self.network = self.enter(patch('discord_bot.gatcha.transport.request', side_effect=self.http))
+        self.network = self.enter(patch('adapters.outbound.discord.transport.request', side_effect=self.http))
         self.aws = self.enter(patch.object(runtime, 'aws', side_effect=self.aws_clients))
         self.enter(patch.object(runtime, 'settings', return_value=(GUILD_ID, 'https://example.com')))
         self.enter(patch.object(runtime.time, 'time', return_value=NOW))
@@ -86,7 +87,7 @@ class CallbackIntakeTests(unittest.TestCase):
         self.assertIs(self.record().status, HistoryStatus.QUEUED)
         job = json.loads(self.queue.send_message.call_args.kwargs['MessageBody'])
         service, discord = self.worker()
-        service.process(job)
+        process(service, job)
         self.assertTrue(self.repositories.sources.find_by_id(GUILD_ID, CHANNEL).active)
         self.assertIs(self.record().status, HistoryStatus.SUCCESS)
         discord.reply.assert_called_once()
@@ -107,7 +108,7 @@ class CallbackIntakeTests(unittest.TestCase):
         self.assertEqual(payload, {'type': 5, 'data': {'flags': 64}})
         self.assertEqual(self.events, ['callback', 'aws', 'queue'])
         service, discord = self.worker()
-        service.process(json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        process(service, json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
         self.assertIn('指定管理者ロール', discord.reply.call_args.args[1]['content'])
         discord.channel.assert_not_called()
         self.assertIsNone(self.repositories.sources.find_by_id(GUILD_ID, CHANNEL))
@@ -127,7 +128,7 @@ class CallbackIntakeTests(unittest.TestCase):
     def test_callback_failure_does_not_persist_or_execute_a_command(self):
         self.network.return_value = (404, b'{"code":10062}')
         self.network.side_effect = None
-        with self.assertLogs('discord_bot', 'INFO') as logs:
+        with self.assertLogs(level='INFO') as logs:
             response = self.invoke()
         self.assertEqual(response['statusCode'], 500)
         self.aws.assert_not_called()
@@ -138,7 +139,7 @@ class CallbackIntakeTests(unittest.TestCase):
 
     def test_aws_initialization_failure_edits_placeholder_and_returns_empty_202(self):
         self.aws.side_effect = RuntimeError('private-initialization-details')
-        with self.assertLogs('discord_bot', 'INFO') as logs:
+        with self.assertLogs(level='INFO') as logs:
             response = self.invoke()
         self.assertEqual(response['statusCode'], 202)
         self.assertEqual(response['body'], '')
@@ -149,7 +150,7 @@ class CallbackIntakeTests(unittest.TestCase):
 
     def test_history_failure_does_not_enqueue_and_marks_known_failure(self):
         self.enter(patch.object(self.repositories.slash_commands_history, 'receive', side_effect=RuntimeError('storage')))
-        with self.assertLogs('discord_bot', 'INFO'):
+        with self.assertLogs(level='INFO'):
             response = self.invoke()
         self.assertEqual(response['statusCode'], 202)
         self.assertIs(self.record().status, HistoryStatus.FAILED)
@@ -158,7 +159,7 @@ class CallbackIntakeTests(unittest.TestCase):
 
     def test_uncertain_queue_send_preserves_retry_and_warns_that_processing_may_continue(self):
         self.queue.send_message.side_effect = RuntimeError('private-queue-details')
-        with self.assertLogs('discord_bot', 'INFO'):
+        with self.assertLogs(level='INFO'):
             response = self.invoke()
         self.assertEqual(response['statusCode'], 202)
         self.assertIs(self.record().status, HistoryStatus.RETRY)
@@ -168,10 +169,10 @@ class CallbackIntakeTests(unittest.TestCase):
     def test_worker_success_during_uncertain_send_is_not_overwritten_with_intake_error(self):
         service, discord = self.worker()
         def send(**kwargs):
-            service.process(json.loads(kwargs['MessageBody']))
+            process(service, json.loads(kwargs['MessageBody']))
             raise RuntimeError('Response lost after enqueue')
         self.queue.send_message.side_effect = send
-        with self.assertLogs('discord_bot', 'INFO'):
+        with self.assertLogs(level='INFO'):
             self.assertEqual(self.invoke()['statusCode'], 202)
         self.assertIs(self.record().status, HistoryStatus.SUCCESS)
         self.assertEqual(self.events, ['callback', 'aws'])
@@ -180,18 +181,18 @@ class CallbackIntakeTests(unittest.TestCase):
     def test_duplicate_acknowledgement_preserves_completed_command_and_does_not_repeat_management(self):
         self.invoke()
         service, discord = self.worker()
-        service.process(json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        process(service, json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
         self.network.side_effect = None
         self.network.return_value = (400, b'{"code":40060}')
         self.assertEqual(self.invoke()['statusCode'], 202)
-        service.process(json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        process(service, json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
         self.assertIs(self.record().status, HistoryStatus.SUCCESS)
         discord.reply.assert_called_once()
 
     def test_error_reply_failure_does_not_send_a_second_initial_response_or_leak_tokens(self):
         self.aws.side_effect = RuntimeError('private-initialization-details')
         self.network.side_effect = [(204, b''), (404, b'{"code":10015}')]
-        with self.assertLogs('discord_bot', 'INFO') as logs:
+        with self.assertLogs(level='INFO') as logs:
             self.assertEqual(self.invoke()['statusCode'], 202)
         self.assertEqual(self.network.call_count, 2)
         self.assertIn('stage=error_reply', '\n'.join(logs.output))
@@ -201,10 +202,10 @@ class CallbackIntakeTests(unittest.TestCase):
         code = textwrap.dedent('''
             import json, sys
             from unittest.mock import patch
-            from discord_bot.config import Config
-            from discord_bot.bootstrap import interaction_dependencies
-            from discord_bot.interactions import dispatch
-            from discord_bot.gatcha import runtime
+            from adapters.config import Config
+            from composition import interaction_dependencies
+            from adapters.inbound.discord.interactions import dispatch
+            from adapters import aws_runtime as runtime
             class CallbackReached(Exception):
                 """初回応答の通信処理へ到達したことを知らせるテスト用例外。
                 別プロセスの受付テストで、Callbackに到達した時点で処理を止める。
@@ -219,7 +220,7 @@ class CallbackIntakeTests(unittest.TestCase):
             config = Config(request['application_id'], b'0' * 32, frozenset([request['guild_id']]))
             with patch.object(runtime, 'settings', return_value=(request['guild_id'], 'https://example.com')), \\
                  patch.object(runtime, 'aws', side_effect=AssertionError('AWS before callback')) as aws, \\
-                 patch('discord_bot.gatcha.transport.request', side_effect=callback):
+                 patch('adapters.outbound.discord.transport.request', side_effect=callback):
                 try: dispatch(request, config, interaction_dependencies())
                 except CallbackReached: pass
                 else: raise AssertionError('No callback')
@@ -228,6 +229,7 @@ class CallbackIntakeTests(unittest.TestCase):
         result = subprocess.run([sys.executable, '-c', code, json.dumps(self.request)], capture_output=True, text=True,
                                 env=dict(os.environ, PYTHONPATH=str(ROOT / 'lambda')))
         self.assertEqual(result.returncode, 0, result.stderr)
+
 
 
 if __name__ == '__main__':

@@ -294,7 +294,7 @@ TTLや定期削除はありません。登録元・作品の解除は無効化�
 
 ## Repositoryの分担
 
-`lambda/discord_bot/gatcha/repositories/` にデータ種別ごとのRepositoryを定義します。`aitc-web-infra/aitc_dynamodb/repositories/` と同様に共通の `DynamoRepository` を継承し、キー生成・保存形式・DynamoDB条件式を内部へ集約します。呼出側はギルドID・チャンネルID・メッセージIDなどを渡し、戻り値のデータには `PK` / `SK` を含めません。
+`lambda/adapters/outbound/dynamodb/` にデータ種別ごとのRepositoryを定義します。`aitc-web-infra/aitc_dynamodb/repositories/` と同様に共通の `DynamoRepository` を継承し、キー生成・保存形式・DynamoDB条件式を内部へ集約します。呼出側はギルドID・チャンネルID・メッセージIDなどを渡し、戻り値のデータには `PK` / `SK` を含めません。
 
 アイテムを返す取得処理と履歴の `claim` は、辞書ではなく `valueobjects/` に定義した変更不可のValueObjectを返します。単一取得で未登録の場合や処理権を取得できない場合は `None`、一覧取得はValueObjectのリストです。DynamoDBの数値はPythonの `int` に変換し、不正な保存値は例外にします。
 

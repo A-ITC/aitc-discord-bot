@@ -138,7 +138,7 @@ Resources:
       FunctionName: !Sub '${AWS::StackName}-command-intake'
       Runtime: python3.13
       Architectures: [arm64]
-      Handler: command_intake_handler.lambda_handler
+      Handler: adapters.inbound.command_intake_handler.lambda_handler
       MemorySize: 512
       Timeout: 25
       Role: !GetAtt FunctionRole.Arn
@@ -286,7 +286,7 @@ Resources:
       FunctionName: !Sub '${AWS::StackName}-command-worker'
       Runtime: python3.13
       Architectures: [arm64]
-      Handler: command_worker_handler.lambda_handler
+      Handler: adapters.inbound.command_worker_handler.lambda_handler
       MemorySize: 1024
       Timeout: 60
       Role: !GetAtt WorkerRole.Arn
@@ -320,7 +320,7 @@ Resources:
       FunctionName: !Sub '${AWS::StackName}-gatcha-scheduler'
       Runtime: python3.13
       Architectures: [arm64]
-      Handler: gatcha_scheduler_handler.lambda_handler
+      Handler: adapters.inbound.gatcha_scheduler_handler.lambda_handler
       MemorySize: 256
       Timeout: 30
       Role: !GetAtt SchedulerFunctionRole.Arn

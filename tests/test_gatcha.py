@@ -9,26 +9,27 @@ from unittest.mock import Mock, patch
 from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-import gatcha_scheduler_handler as scheduler
-import command_worker_handler as worker
-from discord_bot.config import Config
-from discord_bot.interactions import parse_interaction
-from discord_bot.valueobjects.application_command_type import ApplicationCommandType
-from discord_bot.valueobjects.command_option_type import CommandOptionType
-from discord_bot.valueobjects.component_type import ComponentType
-from discord_bot.gatcha.domain import ADMIN_ROLE_ID, candidates, source_url
-from discord_bot.gatcha.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
-from discord_bot.bootstrap import build_service as Service
-from discord_bot.gatcha.repositories import GatchaRepositories, SlashCommandsHistoryRepository, GatchaHistoryRepository, WorkRepository
-from discord_bot.gatcha.repositories.member_mapping_repository import MemberMappingRepository
-from discord_bot.gatcha.valueobjects.member_mapping import MemberMapping
-from discord_bot.gatcha.valueobjects.work import Work
-from discord_bot.gatcha.valueobjects.gatcha_history import GatchaHistory
-from discord_bot.gatcha.valueobjects.slash_commands_history import SlashCommandsHistory
-from discord_bot.gatcha.transport import Discord, DiscordError
-from discord_bot.gatcha.render import payload
-from discord_bot.gatcha import runtime
+from worker_helpers import process
+import adapters.inbound.gatcha_scheduler_handler as scheduler
+import adapters.inbound.command_worker_handler as worker
+from adapters.config import Config
+from adapters.inbound.discord.interactions import parse_interaction
+from adapters.shared.discord.application_command_type import ApplicationCommandType
+from adapters.shared.discord.command_option_type import CommandOptionType
+from adapters.shared.discord.component_type import ComponentType
+from domain.services.gatcha_rules import ADMIN_ROLE_ID, candidates, source_url
+from domain.errors import InvalidCommand, Retryable, TooLarge, UnknownDelivery
+from domain.value_objects.history_status import HistoryStatus
+from composition import build_service as Service
+from adapters.outbound.dynamodb import GatchaRepositories, SlashCommandsHistoryRepository, GatchaHistoryRepository, WorkRepository
+from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
+from domain.value_objects.member_mapping import MemberMapping
+from domain.entities.work import Work
+from domain.entities.gatcha_history import GatchaHistory
+from domain.entities.slash_commands_history import SlashCommandsHistory
+from adapters.outbound.discord.transport import Discord, DiscordError
+from adapters.outbound.discord.render import payload
+from adapters import aws_runtime as runtime
 from fake_dynamodb import MemoryTable
 
 SOURCE = '222222222222222222'
@@ -43,13 +44,15 @@ ORIGINAL_URL = f'https://discord.com/channels/{SOURCE}/{CHANNEL}/444444444444444
 
 def command(request, source_guild, allowed_guilds, now):
     """Exercise leaf validation through the production strategy graph without I/O."""
-    from discord_bot.bootstrap import command_dispatcher
-    from discord_bot.commands.messages import prepare
-    from discord_bot.commands.context import CommandContext
+    from composition import command_dispatcher
+    from adapters.inbound.sqs.messages import prepare
+    from application.dto.command_worker_dto import CommandContext
+    from application.services.command_planner import CommandPlanner
+    from adapters.inbound.discord.command_mapper import to_command
     try:
         message = prepare(request, Config(request['application_id'], b'', frozenset(allowed_guilds)), now=now)
-        prepared = command_dispatcher(None, None, None, source_guild, allowed_guilds).execute(
-            CommandContext(message, message['data'])).job
+        prepared = CommandPlanner(command_dispatcher(None, None, None, source_guild, allowed_guilds)).execute(
+            CommandContext(message, to_command(message['data']), message_menu=message['data']['type'] == 3)).job
         return {key: value for key, value in prepared.items() if key not in ('kind', 'version', 'data', 'roles')}
     except (ValueError, RecursionError):
         raise InvalidCommand('コマンド引数が不正です。') from None
@@ -251,13 +254,13 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(candidates(works, set(), recent), [])
 
     def test_intake_defers_private_draw_and_delays_worker_until_ack(self):
-        from discord_bot.bootstrap import interaction_dependencies
-        from discord_bot.interactions import dispatch
+        from composition import interaction_dependencies
+        from adapters.inbound.discord.interactions import dispatch
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         queue = Mock()
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), \
-             patch('discord_bot.gatcha.transport.Discord.acknowledge', return_value=True) as callback, \
+             patch('adapters.outbound.discord.transport.Discord.acknowledge', return_value=True) as callback, \
              patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
             result = dispatch(request, Config(APP, b'0' * 32, frozenset({SOURCE})), interaction_dependencies())
         self.assertIsNone(result)
@@ -270,7 +273,7 @@ class CommandTests(unittest.TestCase):
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), \
-             patch('discord_bot.gatcha.transport.request', return_value=(204, b'')) as network, \
+             patch('adapters.outbound.discord.transport.request', return_value=(204, b'')) as network, \
              patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
             response = interactions.lambda_handler(event_for(request), Mock(aws_request_id='request'))
         self.assertEqual(response['statusCode'], 202)
@@ -315,8 +318,8 @@ class DeliveryTests(unittest.TestCase):
 
     def test_duplicate_job_posts_and_records_history_only_once(self):
         add_work(self.store)
-        self.service.process(job())
-        self.service.process(job())
+        process(self.service, job())
+        process(self.service, job())
         self.assertEqual(self.discord.reply.call_count, 1)
         history = self.history()
         self.assertEqual(len(history), 1)
@@ -335,7 +338,7 @@ class DeliveryTests(unittest.TestCase):
         self.store.put(f'SOURCES|{other_source}', CHANNEL, channel_id=CHANNEL, active=True)
         add_work(self.store, 6, source=other_source)
         with patch.object(self.service.delivery, 'choose_work', side_effect=lambda values: values[0]) as choose_work:
-            self.service.process(job())
+            process(self.service, job())
         choices = choose_work.call_args.args[0]
         self.assertCountEqual([work.message_id for work in choices], expected)
         self.assertEqual(self.discord.message.call_count, 1)
@@ -346,7 +349,7 @@ class DeliveryTests(unittest.TestCase):
         identifier = add_work(self.store, 1, source=other_source)
         add_work(self.store)
         self.discord.channel.side_effect = lambda channel: {'id': channel, 'guild_id': other_source, 'type': 0}
-        self.service.process(job(source_guild_id=other_source))
+        process(self.service, job(source_guild_id=other_source))
         history = self.history(source=other_source)[0]
         self.assertEqual(history['message_id'], identifier)
         self.assertEqual(history['source_url'], source_url(other_source, CHANNEL, identifier))
@@ -359,7 +362,7 @@ class DeliveryTests(unittest.TestCase):
     def test_original_guild_nickname_is_used_in_the_delivered_work(self):
         add_work(self.store)
         self.discord.guild_member.return_value = {'nick': 'AITCの名前'}
-        self.service.process(job())
+        process(self.service, job())
         self.discord.guild_member.assert_called_once_with(SOURCE, AUTHOR)
         heading = self.discord.post.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
         self.assertIn(f'\n🎲ガチャ結果\nAITCの名前さん (<@{AUTHOR}>) からの投稿\n', heading)
@@ -369,7 +372,7 @@ class DeliveryTests(unittest.TestCase):
         add_work(self.store)
         self.discord.guild_member.side_effect = Retryable('member_lookup')
         with self.assertRaises(Retryable):
-            self.service.process(job())
+            process(self.service, job())
         self.assertEqual(self.state(), 'RETRY')
         self.discord.reply.assert_not_called()
 
@@ -379,7 +382,7 @@ class DeliveryTests(unittest.TestCase):
             for i, identifier in enumerate(ids[:10]):
                 self.store.put(history_partition(guild, source, 'MANUAL'), f'{i:016d}|old',
                                **posting_item(identifier, guild=guild, source=source))
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.history()[0]['message_id'], ids[0])
 
     def test_failed_and_incomplete_attempts_do_not_count_as_recent_successes(self):
@@ -387,13 +390,13 @@ class DeliveryTests(unittest.TestCase):
         pk = history_partition(DEST, SOURCE, 'MANUAL')
         for i, status in enumerate(('FAILED', 'UNKNOWN', 'EXPIRED', 'SKIPPED', 'RETRY', 'RUNNING', 'SENDING', 'DELIVERED')):
             self.store.put(pk, f'{i:016d}|old', message_id=ids[0], status=status)
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.history()[0]['message_id'], ids[0])
 
     def test_success_metadata_and_state_share_one_item_with_immutable_creation_time(self):
         identifier = add_work(self.store)
         self.service.clock = self.service.delivery.clock = lambda: NOW + 30
-        self.service.process(job())
+        process(self.service, job())
         record = self.store.get_job(job())
         self.assertEqual(record['timestamp'], NOW * 1000)
         self.assertEqual(record['SK'], f'{NOW * 1000:016d}|job1')
@@ -407,8 +410,8 @@ class DeliveryTests(unittest.TestCase):
 
     def test_slash_commands_history_is_separate_idempotent_and_has_no_token(self):
         request = job('channel_add', guild=SOURCE)
-        self.service.process(request)
-        self.service.process(request)
+        process(self.service, request)
+        process(self.service, request)
         self.assertEqual(self.discord.reply.call_count, 1)
         record = self.store.get_job(request)
         self.assertEqual(record['PK'], f'SLASH_COMMANDS_HISTORY|{SOURCE}')
@@ -424,9 +427,9 @@ class DeliveryTests(unittest.TestCase):
         event = {'Records': [{'messageId': 'sqs-id', 'eventSource': 'aws:sqs', 'body': json.dumps(job())}]}
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(self.repositories, None, session)), \
-             patch('discord_bot.gatcha.transport.Discord', return_value=self.discord), \
+             patch('adapters.outbound.discord.transport.Discord', return_value=self.discord), \
              patch.object(runtime, 'member_mappings', return_value=self.lookup), \
-             patch('discord_bot.bootstrap.worker_service', return_value=self.service), \
+             patch('composition.worker_service', return_value=self.service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', BOT_TOKEN_PARAMETER_NAME='/bot/token'):
             for _ in range(2):
                 self.assertEqual(worker.lambda_handler(event, None), {'batchItemFailures': []})
@@ -438,9 +441,9 @@ class DeliveryTests(unittest.TestCase):
         for i, identifier in enumerate(ids[:10]):
             self.store.put(history_partition(DEST, SOURCE, 'MANUAL'), f'{i:016d}|old', **posting_item(identifier))
         self.timer()
-        self.service.process(job('auto', timer_version='v1'))
+        process(self.service, job('auto', timer_version='v1'))
         self.assertEqual(self.history('AUTO')[0]['message_id'], ids[0])
-        self.service.process(job(job_id='manual'))
+        process(self.service, job(job_id='manual'))
         self.assertEqual(self.history()[0]['message_id'], ids[10])
 
     def test_manual_draws_can_run_repeatedly_at_the_same_time_in_different_channels(self):
@@ -448,7 +451,7 @@ class DeliveryTests(unittest.TestCase):
         self.service.clock = self.service.delivery.clock = Mock(return_value=NOW + 0.25)
         for index in range(3):
             identifier = f'user-{index}'
-            self.service.process(job(job_id=identifier, channel_id=str(int(CHANNEL) + index)))
+            process(self.service, job(job_id=identifier, channel_id=str(int(CHANNEL) + index)))
             self.assertEqual(self.state(identifier), 'SUCCESS')
         self.assertEqual(len(self.history()), 3)
         self.assertEqual(self.discord.reply.call_count, 3)
@@ -457,7 +460,7 @@ class DeliveryTests(unittest.TestCase):
     def test_legacy_manual_cooldown_records_do_not_block_draws(self):
         add_work(self.store)
         self.store.put(f'COOLDOWN#{DEST}', 'MANUAL', nextAt=NOW + 3600, jobId='old-job')
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(len(self.history()), 1)
         self.assertEqual(self.state(), 'SUCCESS')
         self.assertEqual(self.store.get(f'COOLDOWN#{DEST}', 'MANUAL')['jobId'], 'old-job')
@@ -466,7 +469,7 @@ class DeliveryTests(unittest.TestCase):
         first, second = add_work(self.store), add_work(self.store, 1)
         normal = self.discord.message.side_effect
         self.discord.message.side_effect = lambda channel, identifier: (_ for _ in ()).throw(DiscordError(404, 10008)) if identifier == first else normal(channel, identifier)
-        self.service.process(job())
+        process(self.service, job())
         self.assertFalse(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{first}')['active'])
         self.assertEqual(self.history()[0]['message_id'], second)
 
@@ -478,7 +481,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.message.side_effect = lambda channel, identifier: (
             (_ for _ in ()).throw(DiscordError(404, 10008)) if identifier == identifiers[10] else normal(channel, identifier))
         with patch.object(self.service.delivery, 'choose_work', side_effect=lambda values: values[0]):
-            self.service.process(job())
+            process(self.service, job())
         self.assertEqual(self.state(), 'SUCCESS')
         self.assertEqual(self.discord.message.call_count, 2)
         self.assertFalse(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{identifiers[10]}')['active'])
@@ -490,7 +493,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.message.side_effect = lambda *args: {**normal(*args), 'content': '', 'attachments': [
             {'id': '888888888888888888', 'size': 100 * 1024 * 1024, 'filename': 'large.mp4',
              'content_type': 'video/mp4', 'url': f'https://cdn.discordapp.com/attachments/{CHANNEL}/{identifier}/large.mp4'}]}
-        self.service.process(job(attachment_limit=1))  # Legacy queued limits have no effect.
+        process(self.service, job(attachment_limit=1))  # Legacy queued limits have no effect.
         self.discord.attachments.assert_called_once()
         self.discord.post.assert_called_once()
         self.assertEqual(len(self.discord.post.call_args.args), 3)
@@ -509,11 +512,11 @@ class DeliveryTests(unittest.TestCase):
             {**normal(channel, identifier), 'content': ''} if identifier == first else normal(channel, identifier))
         self.discord.guild_member.side_effect = [Retryable(), None]
         with self.assertRaises(Retryable):
-            self.service.process(job())
+            process(self.service, job())
         self.assertEqual(self.state(), 'RETRY')
         self.assertNotIn('skipped', self.store.get_job(job()))
         self.discord.message.side_effect = normal
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.history()[0]['message_id'], first)
         self.assertNotIn('action', self.store.get_job(job()))
         self.assertNotIn('skipped', self.store.get_job(job()))
@@ -522,15 +525,15 @@ class DeliveryTests(unittest.TestCase):
     def test_send_rejection_for_size_redraws_without_persistent_disabling(self):
         first, second = add_work(self.store), add_work(self.store, 1)
         self.discord.post.side_effect = [TooLarge(), {'id': SENT}]
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.history()[0]['message_id'], second)
         self.assertTrue(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{first}')['active'])
 
     def test_unknown_delivery_is_never_resent_or_added_to_success_history(self):
         add_work(self.store)
         self.discord.post.side_effect = UnknownDelivery()
-        self.service.process(job())
-        self.service.process(job())
+        process(self.service, job())
+        process(self.service, job())
         self.assertEqual(self.discord.post.call_count, 1)
         self.assertEqual(self.state(), 'UNKNOWN')
         self.discord.reply.assert_not_called()
@@ -542,7 +545,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_worker_interrupted_during_send_becomes_unknown_after_lease(self):
         self.store.update_job(job(), status=HistoryStatus.SENDING, leaseUntil=NOW - 1)
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.state(), 'UNKNOWN')
         self.discord.reply.assert_not_called()
 
@@ -556,10 +559,10 @@ class DeliveryTests(unittest.TestCase):
             return transition(*args, **kwargs)
         with patch.object(history, 'transition', side_effect=fail_notification_state):
             with self.assertRaises(Retryable):
-                self.service.process(job())
+                process(self.service, job())
         self.assertEqual(self.state(), 'DELIVERED')
         self.discord.reply.assert_not_called()
-        self.service.process(job())
+        process(self.service, job())
         self.discord.post.assert_called_once()
         self.discord.reply.assert_called_once()
         self.assertEqual(len(self.history()), 1)
@@ -567,9 +570,9 @@ class DeliveryTests(unittest.TestCase):
     def test_auto_deadline_and_timer_change_prevent_late_or_stale_posts(self):
         add_work(self.store)
         self.timer('new')
-        self.service.process(job('auto', timer_version='old'))
+        process(self.service, job('auto', timer_version='old'))
         self.assertEqual(self.state(), 'SKIPPED')
-        self.service.process(job('auto', job_id='late', timer_version='new', deadline=NOW - 1))
+        process(self.service, job('auto', job_id='late', timer_version='new', deadline=NOW - 1))
         self.assertEqual(self.state('late'), 'EXPIRED')
         self.discord.post.assert_not_called()
 
@@ -580,27 +583,27 @@ class DeliveryTests(unittest.TestCase):
             self.store.items['TIMERS', f'GUILD#{DEST}']['source_guild_id'] = str(int(SOURCE) + 10)
             return None
         self.lookup.resolve.side_effect = change_source
-        self.service.process(job('auto', timer_version='v1'))
+        process(self.service, job('auto', timer_version='v1'))
         self.assertEqual(self.state(), 'SKIPPED')
         self.discord.post.assert_not_called()
 
     def test_channel_removal_preserves_registered_works(self):
         identifier = add_work(self.store)
         self.store.put(f'SOURCES|{SOURCE}', CHANNEL, channel_id=CHANNEL, active=False)
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.state(), 'FAILED')
         self.assertTrue(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{identifier}')['active'])
 
     def test_threads_cannot_be_registered_as_sources(self):
         self.discord.channel.return_value = {'id': CHANNEL, 'guild_id': SOURCE, 'type': 11}
         self.discord.channel.side_effect = None
-        self.service.process(job('channel_add', guild=SOURCE))
+        process(self.service, job('channel_add', guild=SOURCE))
         self.assertEqual(self.state(), 'FAILED')
 
     def test_missing_web_member_still_delivers_work_without_profile_button(self):
         add_work(self.store)
         self.lookup.resolve.return_value = None
-        self.service.process(job())
+        process(self.service, job())
         outgoing = self.discord.post.call_args.args[1]
         self.assertEqual(len(outgoing['components'][0]['components']), 4)
         self.assertEqual(self.state(), 'SUCCESS')
@@ -613,10 +616,10 @@ class DeliveryTests(unittest.TestCase):
         self.service.delivery.preparer.lookup = repository
         with patch.object(master, 'get_item', side_effect=ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'GetItem')):
             with self.assertRaises(ClientError):
-                self.service.process(job())
+                process(self.service, job())
         self.assertEqual(self.state(), 'RETRY')
         self.discord.reply.assert_not_called()
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.state(), 'SUCCESS')
         outgoing = self.discord.post.call_args.args[1]
         self.assertTrue(outgoing['components'][0]['components'][-1]['accessory']['url'].endswith('profile?id=alice'))
@@ -626,30 +629,30 @@ class DeliveryTests(unittest.TestCase):
         self.store.put('TIMERS', f'GUILD#{DEST}', guild_id=DEST, channel_id=CHANNEL,
                        version='old', slots=[{'day': 0, 'hour': 9}, {'day': 4, 'hour': 18}])
         slots = [{'day': 6, 'hour': 23}]
-        self.service.process(job('timer_config', guild=SOURCE, args={'guild': DEST, 'channel': CHANNEL, 'slots': slots}))
+        process(self.service, job('timer_config', guild=SOURCE, args={'guild': DEST, 'channel': CHANNEL, 'slots': slots}))
         configured = self.store.get('TIMERS', f'GUILD#{DEST}')
         self.assertEqual(configured['slots'], slots)
         self.assertEqual(configured['version'], 'job1')
         self.assertEqual(configured['source_guild_id'], SOURCE)
         self.assertIn('週1枠', self.discord.reply.call_args.args[1]['content'])
-        self.service.process(job('timer_remove', job_id='remove', guild=SOURCE, args={'guild': DEST}))
+        process(self.service, job('timer_remove', job_id='remove', guild=SOURCE, args={'guild': DEST}))
         self.assertFalse(self.store.get('TIMERS', f'GUILD#{DEST}')['active'])
         self.assertNotIn('slots', self.store.get('TIMERS', f'GUILD#{DEST}'))
 
     def test_register_requires_channel_allowlist_and_url_is_built_at_delivery(self):
         identifier = '444444444444444444'
-        self.service.process(job('register', guild=SOURCE, args={'message_id': identifier}))
+        process(self.service, job('register', guild=SOURCE, args={'message_id': identifier}))
         work = self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{identifier}')
         self.assertTrue(work['active'])
         self.assertNotIn('source_url', work)
         self.store.put(f'SOURCES|{SOURCE}', CHANNEL, channel_id=CHANNEL, active=False)
-        self.service.process(job('register', job_id='denied', guild=SOURCE, args={'message_id': identifier}))
+        process(self.service, job('register', job_id='denied', guild=SOURCE, args={'message_id': identifier}))
         self.assertEqual(self.state('denied'), 'FAILED')
 
     def test_busy_guild_is_retried_before_preparing_delivery(self):
         self.repositories.delivery_locks.acquire(DEST, SOURCE, 'MANUAL', 'another-job', NOW)
         with self.assertRaises(Retryable):
-            self.service.process(job())
+            process(self.service, job())
         self.assertEqual(self.state(), 'RETRY')
         self.discord.message.assert_not_called()
         self.discord.reply.assert_not_called()
@@ -658,7 +661,7 @@ class DeliveryTests(unittest.TestCase):
         identifier = add_work(self.store)
         self.discord.message.side_effect = Retryable('read timeout')
         with self.assertRaises(Retryable):
-            self.service.process(job())
+            process(self.service, job())
         self.assertTrue(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{identifier}')['active'])
         self.assertEqual(self.state(), 'RETRY')
         self.discord.reply.assert_not_called()
@@ -666,26 +669,26 @@ class DeliveryTests(unittest.TestCase):
     def test_empty_or_unreadable_content_does_not_publish_header_only(self):
         add_work(self.store)
         self.discord.message.side_effect = lambda channel, identifier: {'id': identifier, 'content': '', 'attachments': []}
-        self.service.process(job())
+        process(self.service, job())
         self.assertEqual(self.history(), [])
         self.assertNotIn('components', self.discord.reply.call_args.args[1])
 
     def test_older_queued_config_cannot_restore_a_removed_timer(self):
-        self.service.process(job('timer_remove', job_id='777777777777777779', guild=SOURCE, args={'guild': DEST}))
+        process(self.service, job('timer_remove', job_id='777777777777777779', guild=SOURCE, args={'guild': DEST}))
         self.discord.channel.side_effect = lambda channel: {'id': channel, 'guild_id': DEST, 'type': 0}
-        self.service.process(job('timer_config', job_id='777777777777777778', guild=SOURCE,
+        process(self.service, job('timer_config', job_id='777777777777777778', guild=SOURCE,
                                  args={'guild': DEST, 'channel': CHANNEL, 'slots': [{'day': 0, 'hour': 9}]}))
         self.assertFalse(self.store.get('TIMERS', f'GUILD#{DEST}')['active'])
 
     def test_older_channel_add_cannot_undo_newer_channel_removal(self):
-        self.service.process(job('channel_remove', job_id='777777777777777779', guild=SOURCE))
-        self.service.process(job('channel_add', job_id='777777777777777778', guild=SOURCE))
+        process(self.service, job('channel_remove', job_id='777777777777777779', guild=SOURCE))
+        process(self.service, job('channel_add', job_id='777777777777777778', guild=SOURCE))
         self.assertFalse(self.store.get(f'SOURCES|{SOURCE}', CHANNEL)['active'])
 
     def test_remove_before_queued_register_keeps_work_excluded(self):
         identifier = '444444444444444444'
-        self.service.process(job('remove', job_id='777777777777777779', guild=SOURCE, args={'message_id': identifier}))
-        self.service.process(job('register', job_id='777777777777777778', guild=SOURCE, args={'message_id': identifier}))
+        process(self.service, job('remove', job_id='777777777777777779', guild=SOURCE, args={'message_id': identifier}))
+        process(self.service, job('register', job_id='777777777777777778', guild=SOURCE, args={'message_id': identifier}))
         self.assertFalse(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{identifier}')['active'])
 
 
@@ -811,19 +814,19 @@ class ProtocolTests(unittest.TestCase):
                                        (200, b'{"nick":null}', {'nick': None}),
                                        (404, b'{"code":10007}', None), (403, b'{"code":50001}', None)):
             with self.subTest(status=status, body=body), \
-                 patch('discord_bot.gatcha.transport.request', return_value=(status, body)) as network:
+                 patch('adapters.outbound.discord.transport.request', return_value=(status, body)) as network:
                 self.assertEqual(client.guild_member(SOURCE, AUTHOR), expected)
                 self.assertEqual(network.call_args.args[1:3], ('GET', f'/api/v10/guilds/{SOURCE}/members/{AUTHOR}'))
                 self.assertEqual(network.call_args.args[3]['Authorization'], 'Bot bot-token')
         for status, error_type in ((429, Retryable), (503, Retryable), (404, DiscordError)):
             with self.subTest(status=status), \
-                 patch('discord_bot.gatcha.transport.request', return_value=(status, b'{"code":10004}')), \
+                 patch('adapters.outbound.discord.transport.request', return_value=(status, b'{"code":10004}')), \
                  self.assertRaises(error_type):
                 client.guild_member(SOURCE, AUTHOR)
 
     def test_transport_distinguishes_uncertain_writes_and_retryable_reads(self):
         client = Discord('private-token')
-        with patch('discord_bot.gatcha.transport.request', return_value=(503, b'{}')):
+        with patch('adapters.outbound.discord.transport.request', return_value=(503, b'{}')):
             with self.assertRaises(UnknownDelivery):
                 client.call('POST', '/channels/x/messages', {'content': 'work'})
             with self.assertRaises(Retryable):
@@ -868,7 +871,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_webhook_multipart_contains_real_files_without_bot_authorization(self):
         file = {'filename': 'audio.mp3', 'data': b'audio-data'}
-        with patch('discord_bot.gatcha.transport.request', return_value=(200, b'{"id":"123"}')) as network:
+        with patch('adapters.outbound.discord.transport.request', return_value=(200, b'{"id":"123"}')) as network:
             Discord('private-bot-token').reply(job(), {'flags': 32768, 'components': []}, [file])
         headers, body = network.call_args.args[3:5]
         self.assertNotIn('Authorization', headers)
@@ -885,7 +888,7 @@ class ProtocolTests(unittest.TestCase):
         for files in ([], attachments):
             with self.subTest(attachments=bool(files)):
                 outgoing = payload(message, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
-                with patch('discord_bot.gatcha.transport.request', return_value=(200, b'{"id":"123"}')) as network:
+                with patch('adapters.outbound.discord.transport.request', return_value=(200, b'{"id":"123"}')) as network:
                     Discord('private-bot-token').reply(job(), outgoing, files)
                 headers, body = network.call_args.args[3:5]
                 if files:
@@ -911,9 +914,10 @@ class ProtocolTests(unittest.TestCase):
                 self.assertIs(outgoing['components'][0]['type'], ComponentType.CONTAINER)
 
     def test_transport_does_not_serialize_unrelated_type_value_objects_as_components(self):
-        with patch('discord_bot.gatcha.transport.request') as network, self.assertRaises(TypeError):
+        with patch('adapters.outbound.discord.transport.request') as network, self.assertRaises(TypeError):
             Discord('private-token').reply(job(), {'components': [{'type': CommandOptionType.SUB_COMMAND}]})
         network.assert_not_called()
+
 
 
 if __name__ == '__main__':

@@ -1,0 +1,41 @@
+"""Reusable checks; each strategy chooses its own input contract."""
+from domain.errors import InvalidCommand
+from domain.services.gatcha_rules import ADMIN_ROLE_ID, snowflake
+
+def option_names(options, required=(), optional=()):
+    names = set(options)
+    if not set(required) <= names or names - set(required) - set(optional):
+        raise InvalidCommand("コマンド引数が不正です。必要な引数を指定してください。")
+
+def source_guild(value):
+    return snowflake(value() if callable(value) else value)
+
+def management(context, source):
+    if context.guild_id != source or (not context.trusted_legacy and ADMIN_ROLE_ID not in context.roles):
+        raise InvalidCommand("AITCサーバーの指定管理者ロールが必要です。")
+
+def selected_source(options):
+    if options.get("server", "aitc") != "aitc":
+        raise InvalidCommand("登録元のサーバーはaitcを指定してください。")
+
+def destination_guild(value, allowed):
+    guild = snowflake(value)
+    if guild not in allowed:
+        raise InvalidCommand("投稿先は許可済みサーバーから指定してください。")
+    return guild
+
+def message_target(options, context):
+    if not context.message_menu and not context.trusted_legacy:
+        raise InvalidCommand("メッセージメニューから実行してください。")
+    option_names(options, {"message_id"})
+    return snowflake(options["message_id"])
+
+def text_channel(reader, channel_id, guild_id):
+    channel = reader.channel(channel_id)
+    if channel.get("guild_id") != guild_id or channel.get("type") not in (0, 5):
+        raise InvalidCommand("対象サーバーのテキストチャンネルを指定してください。スレッドは対象外です。")
+    return channel
+
+def require_applied(applied):
+    if not applied:
+        raise InvalidCommand("より新しい管理操作が反映済みのため、この操作は適用しませんでした。")

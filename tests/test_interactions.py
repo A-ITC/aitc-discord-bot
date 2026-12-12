@@ -18,15 +18,15 @@ GUILD_ID = "222222222222222222"
 TEST_ENV = {"DISCORD_APPLICATION_ID": APP_ID, "DISCORD_PUBLIC_KEY": KEY.public_key().public_bytes_raw().hex(),
             "ALLOWED_GUILD_IDS": GUILD_ID}
 with patch.dict(os.environ, TEST_ENV):
-    import command_intake_handler as interactions
-from discord_bot.config import Config
-from discord_bot.responses import RequestError
-from discord_bot.verification import verify_request
-from discord_bot.gatcha import runtime
-from discord_bot.gatcha.repositories import GatchaRepositories
+    import adapters.inbound.command_intake_handler as interactions
+from adapters.config import Config
+from adapters.inbound.http.responses import RequestError
+from adapters.inbound.discord.verification import verify_request
+from adapters import aws_runtime as runtime
+from adapters.outbound.dynamodb import GatchaRepositories
 from fake_dynamodb import MemoryTable
 
-interactions.LOGGER.propagate = False
+interactions.LOGGER.propagate = True
 COMMAND = {"type": 2, "id": "333333333333333333", "application_id": APP_ID,
            "token": "test-token", "guild_id": GUILD_ID, "channel_id": "444444444444444444", "member": {},
            "data": {"type": 1, "name": "ping"}}
@@ -51,7 +51,7 @@ class HandlerTests(unittest.TestCase):
         aws = patch.object(runtime, 'aws', return_value=(self.repositories, Mock(), None))
         aws.start()
         self.addCleanup(aws.stop)
-        callback = patch("discord_bot.gatcha.transport.Discord.acknowledge", return_value=True)
+        callback = patch("adapters.outbound.discord.transport.Discord.acknowledge", return_value=True)
         self.callback = callback.start()
         self.addCleanup(callback.stop)
         queue_env = patch.dict(os.environ, GATCHA_QUEUE_URL='test-queue')
@@ -182,7 +182,7 @@ class ConfigurationTests(unittest.TestCase):
                 Config.from_environment(TEST_ENV | {name: value})
 
     def test_import_has_no_network_calls(self):
-        for module in ('command_intake_handler', 'command_worker_handler', 'gatcha_scheduler_handler'):
+        for module in ('adapters.inbound.command_intake_handler', 'adapters.inbound.command_worker_handler', 'adapters.inbound.gatcha_scheduler_handler'):
             with self.subTest(handler=module):
                 code = ("import socket, importlib, sys; "
                         "socket.socket=lambda *a,**k:(_ for _ in ()).throw(AssertionError('network')); "
@@ -190,10 +190,10 @@ class ConfigurationTests(unittest.TestCase):
                         "assert callable(handler.lambda_handler); "
                         "assert 'boto3' not in sys.modules; assert 'botocore' not in sys.modules")
                 env = {name: value for name, value in os.environ.items() if name not in TEST_ENV}
-                if module == 'command_intake_handler':
+                if module == 'adapters.inbound.command_intake_handler':
                     env.update(TEST_ENV)
                 else:
-                    code += "; assert 'command_intake_handler' not in sys.modules; assert 'cryptography' not in sys.modules"
+                    code += "; assert 'adapters.inbound.command_intake_handler' not in sys.modules; assert 'cryptography' not in sys.modules"
                 result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                                         env=env | {"PYTHONPATH": str(ROOT / "lambda")})
                 self.assertEqual(result.returncode, 0, result.stderr)

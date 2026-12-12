@@ -1,0 +1,9 @@
+"""Discordの接続確認用PINGへ、同期的にPONGを返す。"""
+from application.dto.discord_ping_dto import DiscordPingInput, DiscordPingOutput
+
+
+class DiscordPingUseCase:
+    """履歴・SQS・Discord APIへの通信を必要としない接続確認処理。"""
+
+    def execute(self, request: DiscordPingInput) -> DiscordPingOutput:
+        return DiscordPingOutput()

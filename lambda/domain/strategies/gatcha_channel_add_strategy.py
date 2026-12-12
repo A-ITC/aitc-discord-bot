@@ -1,0 +1,24 @@
+"""Validate and enable the invoking channel as a work source."""
+from dataclasses import dataclass
+from domain.services.command_validation import management, option_names, require_applied, source_guild, text_channel
+from domain.value_objects.command import CommandArguments
+from ports.gatcha import SourceStore, WorkReader
+
+@dataclass
+class GatchaChannelAddStrategy:
+    sources: SourceStore
+    reader: WorkReader
+    source: object
+    posting = False
+
+    def validate(self, options, context):
+        option_names(options)
+        source = source_guild(self.source)
+        management(context, source)
+        return CommandArguments(source_guild_id=source)
+
+    def execute(self, arguments, context, execution):
+        source = arguments.source_guild_id
+        text_channel(self.reader, context.channel_id, source)
+        require_applied(self.sources.save(source, context.channel_id, active=True, revision=context.job_id))
+        return "このチャンネルを登録元に追加しました。"

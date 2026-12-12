@@ -28,15 +28,15 @@ flowchart LR
 
 [AWSリソースの関係と管理範囲](docs/system-architecture.md)
 
-Lambdaのhandlerは `command_intake_handler.py`（HTTP受付）、`command_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルと共通の `discord_bot/` パッケージを同じZIPへ梱包します。
+Lambdaのhandlerは `command_intake_handler.py`（HTTP受付）、`command_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルは `lambda/adapters/inbound/` に置き、`adapters/`・`application/`・`domain/`・`ports/` と `composition.py` を同じZIPへ梱包します。
 
-DynamoDBへの読み書きは `discord_bot/gatcha/repositories/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロックの6つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
+DynamoDBへの読み書きは `lambda/adapters/outbound/dynamodb/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロックの6つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
 
 メンバーIDの逆引きは `MemberMappingRepository` が別テーブルの `MasterTable` を直接参照します。Web側の逆引きAPI・API ID・SigV4呼び出しは使用しません。
 
 ## コード構成
 
-[全コマンドの実行仕様・既存環境への段階導入・切り戻し](docs/command-execution.md) にissue #12のキュー形式、階層Strategy、期限、Lambda置換手順をまとめています。
+[全コマンドの実行仕様・既存環境への段階導入・切り戻し](docs/command-execution.md) にissue #12のキュー形式・期限・Lambda置換手順と、issue #19に対応するフラットなStrategyをまとめています。
 
 [コードの責務と変更の進め方](docs/code-structure.md) に、入力変換・依存注入・ジョブ型・状態遷移・配信準備・通知再試行の境界をまとめています。
 

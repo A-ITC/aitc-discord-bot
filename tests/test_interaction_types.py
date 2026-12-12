@@ -6,14 +6,14 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-from discord_bot.commands.history import command_action
-from discord_bot.interaction_types import interaction_types
-from discord_bot.interactions import parse_interaction
-from discord_bot.responses import RequestError
-from discord_bot.valueobjects.application_command_type import ApplicationCommandType
-from discord_bot.valueobjects.command_option_type import CommandOptionType
-from discord_bot.valueobjects.component_type import ComponentType
-from discord_bot.valueobjects.interaction_type import InteractionType
+from adapters.inbound.discord.history import command_action
+from adapters.inbound.discord.interaction_types import interaction_types
+from adapters.inbound.discord.interactions import parse_interaction
+from adapters.inbound.http.responses import RequestError
+from adapters.shared.discord.application_command_type import ApplicationCommandType
+from adapters.shared.discord.command_option_type import CommandOptionType
+from adapters.shared.discord.component_type import ComponentType
+from adapters.shared.discord.interaction_type import InteractionType
 
 
 class DiscordTypeTests(unittest.TestCase):

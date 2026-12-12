@@ -6,23 +6,24 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-from discord_bot.commands.history import history_job
-from discord_bot.commands.messages import execution_job
-from discord_bot.config import Config
-from discord_bot.interactions import dispatch as _dispatch
-from discord_bot.bootstrap import interaction_dependencies
+from worker_helpers import process
+from adapters.inbound.discord.history import history_job
+from adapters.inbound.sqs.messages import execution_job
+from adapters.config import Config
+from adapters.inbound.discord.interactions import dispatch as _dispatch
+from composition import interaction_dependencies
 
 def dispatch(request, config):
     return _dispatch(request, config, interaction_dependencies())
 
-from discord_bot.responses import RequestError
-from discord_bot.gatcha import runtime
-from discord_bot.gatcha.errors import Retryable
-from discord_bot.gatcha.domain import ADMIN_ROLE_ID
-from discord_bot.gatcha.repositories import GatchaRepositories
-from discord_bot.bootstrap import build_service as Service
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
-from discord_bot.gatcha.valueobjects.command_action import CommandAction
+from adapters.inbound.http.responses import RequestError
+from adapters import aws_runtime as runtime
+from domain.errors import Retryable
+from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from adapters.outbound.dynamodb import GatchaRepositories
+from composition import build_service as Service
+from domain.value_objects.history_status import HistoryStatus
+from domain.value_objects.command_action import CommandAction
 from fake_dynamodb import MemoryTable
 
 APP, GUILD, CHANNEL = '111111111111111111', '222222222222222222', '333333333333333333'
@@ -51,8 +52,8 @@ class CommandHistoryTests(unittest.TestCase):
         for context in patches:
             context.start()
             self.addCleanup(context.stop)
-        callback = patch('discord_bot.gatcha.transport.Discord.acknowledge', return_value=True)
-        error_reply = patch('discord_bot.gatcha.transport.Discord.reply')
+        callback = patch('adapters.outbound.discord.transport.Discord.acknowledge', return_value=True)
+        error_reply = patch('adapters.outbound.discord.transport.Discord.reply')
         self.callback, self.error_reply = callback.start(), error_reply.start()
         self.addCleanup(callback.stop)
         self.addCleanup(error_reply.stop)
@@ -87,7 +88,7 @@ class CommandHistoryTests(unittest.TestCase):
         for _ in range(2):
             self.assertIsNone(dispatch(request, self.config))
             self.assertEqual(self.callback.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
-            self.service.process(self.queued_job())
+            process(self.service, self.queued_job())
         self.assertEqual(self.discord.reply.call_args.args[1]['content'], 'Pong!')
         self.discord.reply.assert_called_once()
         self.assertEqual(len(self.table.items), 1)
@@ -110,7 +111,7 @@ class CommandHistoryTests(unittest.TestCase):
         request = interaction('future', [{'type': 2, 'name': 'group', 'options': [
             {'type': 1, 'name': 'run', 'options': [{'type': 3, 'name': 'secret', 'value': 'private-option'}]}]}])
         dispatch(request, self.config)
-        self.service.process(self.queued_job())
+        process(self.service, self.queued_job())
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='future', sub_command='group run'))
         self.assertIs(record.status, HistoryStatus.FAILED)
@@ -120,7 +121,7 @@ class CommandHistoryTests(unittest.TestCase):
     def test_invalid_ping_options_are_recorded_as_failed(self):
         request = interaction(options=[{'type': 3, 'name': 'extra', 'value': 'private-option'}])
         dispatch(request, self.config)
-        self.service.process(self.queued_job())
+        process(self.service, self.queued_job())
         self.assertEqual(self.record(request).result, 'invalid_command')
         self.assertIs(self.record(request).status, HistoryStatus.FAILED)
 
@@ -130,7 +131,7 @@ class CommandHistoryTests(unittest.TestCase):
         self.assertIsNone(dispatch(request, self.config))
         self.assertEqual(self.callback.call_args.args[1]['type'], 5)
         self.assertIs(self.record(request).status, HistoryStatus.QUEUED)
-        self.service.process(self.queued_job())
+        process(self.service, self.queued_job())
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='gatcha', sub_command='channel add'))
         self.assertIs(record.status, HistoryStatus.FAILED)
@@ -142,11 +143,11 @@ class CommandHistoryTests(unittest.TestCase):
         dispatch(request, self.config)
         self.assertIs(self.record(request).status, HistoryStatus.QUEUED)
         job = self.queued_job()
-        self.service.process(job)
+        process(self.service, job)
         self.assertIs(self.record(request).status, HistoryStatus.SUCCESS)
         dispatch(request, self.config)
         self.assertIs(self.record(request).status, HistoryStatus.SUCCESS)
-        self.service.process(self.queued_job())
+        process(self.service, self.queued_job())
         self.discord.reply.assert_called_once()
         self.assertEqual(len(self.table.items), 2)  # source channel plus command history
 
@@ -155,7 +156,7 @@ class CommandHistoryTests(unittest.TestCase):
         request['data'] = {'type': 3, 'name': 'gatcha register', 'target_id': '444444444444444444'}
         self.table.put(f'SOURCES|{GUILD}', CHANNEL, channel_id=CHANNEL, active=True)
         dispatch(request, self.config)
-        self.service.process(self.queued_job())
+        process(self.service, self.queued_job())
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='gatcha', sub_command='register'))
         self.assertEqual(record.target_message_id, '444444444444444444')
@@ -166,7 +167,7 @@ class CommandHistoryTests(unittest.TestCase):
         request, job = self.draw()
         self.assertIs(self.record(request).status, HistoryStatus.QUEUED)
         self.assertIsNone(self.repositories.gatcha_history.find_by_job({**execution_job(job), 'source_guild_id': GUILD}))
-        self.service.process(job)
+        process(self.service, job)
         posted = self.repositories.gatcha_history.find_by_job({**execution_job(job), 'source_guild_id': GUILD})
         command = self.record(request)
         self.assertIs(command.status, HistoryStatus.SUCCESS)
@@ -182,9 +183,9 @@ class CommandHistoryTests(unittest.TestCase):
         request, job = self.draw()
         with patch.object(self.repositories.slash_commands_history, 'update_pending', side_effect=Retryable()):
             with self.assertRaises(Retryable):
-                self.service.process(job)
+                process(self.service, job)
         self.assertIs(self.record(request).status, HistoryStatus.QUEUED)
-        self.service.process(job)
+        process(self.service, job)
         self.assertIs(self.record(request).status, HistoryStatus.SUCCESS)
         self.discord.reply.assert_called_once()
 
@@ -194,7 +195,7 @@ class CommandHistoryTests(unittest.TestCase):
         self.assertIsNone(dispatch(request, self.config))
         self.assertIn('処理が続く可能性', self.error_reply.call_args.args[1]['content'])
         self.assertIs(self.record(request).status, HistoryStatus.RETRY)
-        self.service.process(job)
+        process(self.service, job)
         self.assertIs(self.record(request).status, HistoryStatus.SUCCESS)
         self.assertEqual(self.record(request).result, 'completed')
         self.assertNotIn('private-transport-error', str(self.table.items))
@@ -213,9 +214,10 @@ class CommandHistoryTests(unittest.TestCase):
         self.repositories.timers.save(GUILD, channel_id=CHANNEL, source_guild_id=GUILD,
                                       slots=[{'day': 0, 'hour': 9}], revision='v1')
         self.discord.post.return_value = {'id': '666666666666666666'}
-        self.service.process(automatic)
+        process(self.service, automatic)
         self.assertIs(self.repositories.gatcha_history.find_by_job(automatic).status, HistoryStatus.SUCCESS)
         self.assertFalse(any(pk.startswith('SLASH_COMMANDS_HISTORY|') for pk, _ in self.table.items))
+
 
 
 if __name__ == '__main__':

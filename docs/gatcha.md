@@ -35,7 +35,7 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 - メンション通知は `allowed_mentions: {parse: []}` で抑制します。画像・動画のMedia Galleryには配信時に取得した元投稿のCDN URLをそのまま指定し、ダウンロード・再アップロード・画像動画のサイズによる事前除外を行いません。音声・PDF・ZIPなど、それ以外の添付だけをCDNから取得して再添付し、Fileコンポーネントの `attachment://<filename>` で表示します。Fileコンポーネントは外部URLを直接参照できないためです（[DiscordのMedia Gallery / File仕様](https://docs.discord.com/developers/components/reference#file)）。再添付するファイルは合計24 MiBまで、本文・見出し・日時・プロフィール案内のText Display合計は4000文字までです。投稿先のアップロード上限による確実な拒否でもその回だけ引き直します。本文も添付もない投稿や、埋め込み・スタンプだけの投稿は引き続き対象外です。
 - BotのMasterTableからDiscord IDとWebメンバーIDの対応を読み、既存の `/members-only/members/profile?id=<member-id>` にリンクします。未登録ならボタンを省略し、DynamoDBの障害や不正データなら配信前の再試行に回します。
 
-描画処理 `gatcha/render.py` はコンポーネントのtypeを `discord_bot/valueobjects/ComponentType` として保持します。DiscordへのJSON送信時に整数の `.value` へ変換します。定義値は [Discord Component Types](https://docs.discord.com/developers/components/reference#component-types) に合わせています。
+描画処理 `adapters/outbound/discord/render.py` はコンポーネントのtypeを `adapters/shared/discord/ComponentType` として保持します。DiscordへのJSON送信時に整数の `.value` へ変換します。定義値は [Discord Component Types](https://docs.discord.com/developers/components/reference#component-types) に合わせています。
 
 ## 実行と保存
 
@@ -45,7 +45,7 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 仮応答後にDynamoDBへコマンド履歴を保存し、SQSへ投入します。受信HTTPリクエストには本文なしの202を返します。ワーカーLambdaは手動・自動とも `POST /channels/<channel-id>/messages` で公開結果を新規投稿します。手動では公開結果のIDを保存した後、`PATCH /webhooks/<application-id>/<token>/messages/@original` で本人向け応答を結果へのリンクに更新します。失敗時の案内や管理操作の結果もこの仮応答を編集します。SQSの3秒遅延は維持します。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
 
-ロールやコマンド固有の引数はワーカーの末端Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、本人向け仮応答を編集します。業務操作には進みません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
+ロールやコマンド固有の引数はワーカーの各Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、本人向け仮応答を編集します。業務操作には進みません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
 
 仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付ログの `stage=acknowledged` と `stage=queued`、コマンド履歴を照合してください。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
 
@@ -57,7 +57,7 @@ DynamoDBでは登録元を `SOURCES|<source-guild>` / `<channel-id>`、作品1�
 
 保存先とのやりとりは、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・ロックの各Repositoryを通じて行います。コマンド実行処理やhandlerはキー・DynamoDB条件式を組み立てず、Repositoryの `save`、`find_by_id`、`claim` などを呼び出します。
 
-管理操作の実処理は `discord_bot/gatcha/subcommands.py` の `ChannelAddSubcommand`、`ChannelRemoveSubcommand`、`RegisterSubcommand`、`RemoveSubcommand`、`TimerConfigSubcommand`、`TimerRemoveSubcommand` が担当します。各クラスの `execute(job)` は対象の検証・Repositoryへの保存を行い、返信文を返します。bootstrapで登録したGatchaStrategy → グループStrategy → 末端Strategyが種別・階層・権限を検証し、対応する業務操作へ委譲します。各操作には必要なRepositoryだけを注入します。操作の反映後に NOTIFYING と結果を保存し、ResultNotifier が返信します。通知の一時障害では操作を再適用せず、保存した結果だけを再通知します。詳しい責務は [コード構成](code-structure.md) を参照してください。
+管理操作は `domain/strategies/` の各コマンド Strategy が担当します。ワーカーの入力変換で作った空白区切りの名前を完全一致で選択し、各 Strategy が必須引数・型・範囲・権限を検証します。実行権の取得後に対象を確認して Repository へ保存し、返信文を返します。操作反映後に NOTIFYING と結果を保存し、ResultNotifier が返信します。通知の一時障害では操作を再適用せず、保存した結果だけを再通知します。詳しい責務は [コード構成](code-structure.md) を参照してください。
 
 `SLASH_COMMANDS_HISTORY` は `ping` と `gatcha draw` を含む全コマンドの受付・実行結果を保存します。`action` は `{"command":"gatcha","sub_command":"channel add"}` のようなmapとし、pingの `sub_command` は空文字列です。手動抽選はこのコマンド履歴に加え、選ばれた作品と投稿結果を `GATCHA_HISTORY` に記録します。自動投稿は `GATCHA_HISTORY` のみです。
 

@@ -9,17 +9,17 @@ from unittest.mock import Mock, patch
 from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
-from discord_bot.gatcha.errors import Retryable
-from discord_bot.gatcha.valueobjects.history_status import HistoryStatus
-from discord_bot.gatcha.repositories import GatchaRepositories
-from discord_bot.gatcha.valueobjects.timer import Timer
-from discord_bot.gatcha.valueobjects.source_channel import SourceChannel
-from discord_bot.gatcha.valueobjects.work import Work
-from discord_bot.gatcha.valueobjects.gatcha_history import GatchaHistory
-from discord_bot.gatcha.valueobjects.slash_commands_history import SlashCommandsHistory
-from discord_bot.gatcha.valueobjects.schedule_slot import ScheduleSlot
-from discord_bot.gatcha.valueobjects.command_action import CommandAction
-from discord_bot.gatcha import runtime
+from domain.errors import Retryable
+from domain.value_objects.history_status import HistoryStatus
+from adapters.outbound.dynamodb import GatchaRepositories
+from domain.entities.timer import Timer
+from domain.entities.source_channel import SourceChannel
+from domain.entities.work import Work
+from domain.entities.gatcha_history import GatchaHistory
+from domain.entities.slash_commands_history import SlashCommandsHistory
+from domain.value_objects.schedule_slot import ScheduleSlot
+from domain.value_objects.command_action import CommandAction
+from adapters import aws_runtime as runtime
 from fake_dynamodb import MemoryTable
 
 

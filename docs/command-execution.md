@@ -1,6 +1,6 @@
 # 全コマンドの受付・実行と移行
 
-issue #12の現行仕様です。`/ping`、`/gatcha`、メッセージメニューの `gatcha register/remove` と未対応コマンドを、同じ受付 → SQS → ワーカーの経路で処理します。Discordの疎通用PING（Interaction type 1）だけは受付で即時に `{"type":1}` を返します。
+issue #12の実行契約と、issue #19・2026-12-12の設計合意を反映した現行仕様です。`/ping`、`/gatcha`、メッセージメニューの `gatcha register/remove` と未対応コマンドを、同じ受付 → SQS → ワーカーの経路で処理します。Discordの疎通用PING（Interaction type 1）だけは受付で即時に `{"type":1}` を返します。
 
 ## 受付と時間制限
 
@@ -20,11 +20,11 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 | 未対応コマンド | ワーカーでFAILED / unsupported_command、本人に利用不可を通知 |
 | 通知結果不明 | NOTIFYINGの同じ通知だけを再試行。業務操作を再実行しない |
 
-受付エラーの保存はRUNNING・SENDING・NOTIFYING・DELIVERED・終端状態を上書きしません。Callbackと永続化を一括確定することはできないため、その間の強制停止では処理中表示だけが残り得ます。`stage=acknowledged`、`stage=queued` と履歴を照合します。ログには例外型・数値ステータスなどだけを記録します。
+受付エラーの保存はRUNNING・SENDING・NOTIFYING・DELIVERED・終端状態を上書きしません。Callbackと永続化を一括確定することはできないため、その間の強制停止では処理中表示だけが残り得ます。受付のHTTP結果、投入失敗のstage、および履歴を照合します。ログには例外型・数値ステータスなどだけを記録します。
 
 ## メッセージの契約
 
-`commands/messages.py` が抽出・JSON送信用の数値化・受信時検証を担当します。
+`adapters/inbound/sqs/messages.py` が抽出・JSON送信用の数値化・受信時検証を担当します。
 
 | フィールド | 形式 |
 | --- | --- |
@@ -40,32 +40,28 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 
 例えばchannel addは `data.name=gatcha → options[type=2,name=channel] → options[type=1,name=add]` です。timer configもその配下にguild/channel/day/hour/serverの元のname・type・valueを保持します。曜日から数値のslotsへの変換はGatchaTimerConfigStrategy側で行います。
 
-旧gatchaジョブはversion/kindがない形式として引き続き検証します。ワーカー入口の互換変換だけが旧actionの空白区切りパスを階層へ変換します。新形式の振り分けにはactionを使用しません。自動投稿は利用者コマンドから分離し、timer_versionと予定時刻を維持します。
+旧gatchaジョブはversion/kindがない形式として引き続き検証します。ワーカー入口で旧actionとargsをフラットなCommandへ変換します。新形式も同じ入口でdata階層から変換し、SQS上の形式は維持します。新形式の振り分けにはactionを使用しません。自動投稿は利用者コマンドから分離し、timer_versionと予定時刻を維持します。
 
 ## Strategyと共通実行管理
 
-`bootstrap.command_dispatcher()` が唯一の対応表・依存構築箇所です。
+`composition.command_dispatcher()` が次の完全一致の対応表を生成します。すべての Strategy は `domain/strategies/` の同じ階層に置きます。
 
-Strategyは基底クラスを含めて1クラス1ファイルで定義します。共通契約は `commands/strategy.py`、共通分岐は `commands/branch_strategy.py`、pingは `commands/ping_strategy.py`、gatchaの各クラスは `gatcha/strategies/<クラス名のsnake_case>.py` に配置します。Dispatcherは `commands/dispatcher.py`、共有コンテキストと実行計画は `commands/context.py` に分離します。
+| name | Strategy |
+| --- | --- |
+| ping | PingStrategy |
+| gatcha draw | GatchaDrawStrategy |
+| gatcha channel add | GatchaChannelAddStrategy |
+| gatcha channel remove | GatchaChannelRemoveStrategy |
+| gatcha timer config | GatchaTimerConfigStrategy |
+| gatcha timer remove | GatchaTimerRemoveStrategy |
+| gatcha register | GatchaRegisterStrategy |
+| gatcha remove | GatchaRemoveStrategy |
 
-```text
-CommandDispatcher
-├─ PingStrategy
-└─ GatchaStrategy
-   ├─ GatchaDrawStrategy
-   ├─ GatchaChannelGroupStrategy
-   │  ├─ GatchaChannelAddStrategy
-   │  └─ GatchaChannelRemoveStrategy
-   ├─ GatchaTimerGroupStrategy
-   │  ├─ GatchaTimerConfigStrategy
-   │  └─ GatchaTimerRemoveStrategy
-   ├─ GatchaRegisterStrategy
-   └─ GatchaRemoveStrategy
-```
+ワーカーの受信境界で、コマンド名・グループ名・サブコマンド名を空白で結合した `name` と、引数名から値への `options` map を持つ Domain の `Command` に変換します。SQS 上では元の階層を保持し、受付ではフラット化しません。変換時は選択数・階層・重複引数名・Discordの型タグと値の整合性を確認します。重複引数を辞書で上書きしたり、空白・大文字小文字を補正して別名を受理したりしません。
 
-共通契約 `Strategy.execute(CommandContext) -> ExecutionPlan` は外部I/Oなしで直下のStrategyへ委譲し、末端で引数と権限を検証して業務操作を計画します。ExecutionPlanは、検証済み業務ジョブ・実行コールバックrun・公開投稿の有無を持ちます。選択数、グループとサブコマンドの種別、余分な階層を各段階で検証します。コンテキストメニューは元のdataを保持したまま共通変換でgatcha → register/removeへ正規化し、同じ末端Strategyへ渡します。
+値の意味は各 Strategy が検証します。例えば曜日が文字列であっても未対応値なら拒否し、hourは整数の0〜23のみを許可します。boolや文字列から整数への暗黙変換は行いません。メッセージメニューは `target_id` を `options["message_id"]` へ変換し、メニュー由来という情報を安全な実行コンテキストへ渡します。Slash Command からの register/remove は引き続き拒否します。
 
-`commands/service.py` が計画に対して一度だけリースを取得し、runを呼び、例外処理・期限・履歴・通知を管理します。Strategy階層ごとに履歴やリース、メッセージを生成しません。従来のManagementServiceの平坦な分岐は削除し、末端Strategyから既存subcommandsの業務操作を呼び出します。GatchaDrawStrategyと自動投稿は同じDeliveryServiceを使います。
+`CommandDispatcher.select(name)` が完全一致で Strategy を選びます。`CommandPlanner` は `validate` を呼んで `ExecutionPlan` を組み立て、`CommandWorkerUseCase` が一度だけリースを取得して実行します。Strategyは生のDiscordコマンド辞書・Token・Application ID・SQS形式を受け取りません。各 Strategy が自身の具体的な操作を定義し、汎用Leaf/Branchや別のSubcommand実装へ実行関数を注入しません。GatchaDrawStrategyと自動投稿は同じDeliveryServiceを共有します。
 
 pingは管理権限・gatcha設定・SSM・MasterTableを必要とせず、SLASH_COMMANDS_HISTORYだけでQUEUED → RUNNING → NOTIFYING → SUCCESSと進みます。gatchaの入力・権限エラーもコマンド履歴だけを使います。検証済みdrawは従来のGATCHA_HISTORYで配信状態を管理し、結果をコマンド履歴にも反映します。公開送信のSENDING → DELIVERED、結果不明時のUNKNOWN、通知だけの再試行は維持します。
 
