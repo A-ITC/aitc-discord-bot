@@ -50,8 +50,8 @@ class FlatCommandTests(unittest.TestCase):
             before = copy.deepcopy(raw)
             with self.subTest(option_type=option_type, value=value):
                 flattened = flatten_command_data(raw)
-                self.assertEqual(flattened, {'type': 1, 'name': 'future', 'options': [{'name': 'argument', 'value': value}]})
-                self.assertIs(type(flattened['options'][0]['value']), type(value))
+                self.assertEqual(flattened, {'type': 1, 'name': 'future', 'options': {'argument': value}})
+                self.assertIs(type(flattened['options']['argument']), type(value))
                 self.assertEqual(flat_command_data(flattened), flattened)
                 self.assertEqual(raw, before)
 
@@ -63,25 +63,58 @@ class FlatCommandTests(unittest.TestCase):
         self.assertEqual(len(flattened['name']), 98)
         self.assertEqual(to_command(flattened), Command(' '.join(names), {}))
 
-    def test_flat_wire_contract_rejects_nested_typed_duplicate_and_non_scalar_options(self):
+    def test_empty_options_are_always_emitted_for_slash_and_menu_commands(self):
+        cases = [
+            {'type': 1, 'name': 'ping'},
+            {'type': 1, 'name': 'ping', 'options': []},
+            {'type': 1, 'name': 'gatcha', 'options': [{'type': 1, 'name': 'draw'}]},
+            {'type': 3, 'name': 'gatcha register', 'target_id': CHANNEL},
+            {'type': 2, 'name': 'future', 'target_id': SOURCE},
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                flattened = flatten_command_data(raw)
+                self.assertEqual(flattened['options'], {})
+                self.assertEqual(flat_command_data(flattened), flattened)
+                if 'target_id' in raw:
+                    self.assertEqual(flattened['target_id'], raw['target_id'])
+
+    def test_flat_wire_contract_requires_options_for_every_command_type(self):
+        for kind in (1, 2, 3):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                flat_command_data({'type': kind, 'name': 'ping'})
+
+    def test_flat_wire_contract_rejects_arrays_invalid_names_and_non_scalar_values(self):
         options = [
+            None, [], 'guild', 1, False,
+            [{'name': 'guild', 'value': SOURCE}],
             [{'name': 'guild', 'type': 3, 'value': SOURCE}],
             [{'name': 'timer', 'options': [{'name': 'remove'}]}],
             [{'name': 'guild', 'value': SOURCE}, {'name': 'guild', 'value': CHANNEL}],
-            [{'name': 'guild'}], [{'name': 'guild', 'value': None}],
-            [{'name': 'guild', 'value': {}}], [{'name': 'guild', 'value': []}],
-            [{'name': 'number', 'value': float('nan')}],
-            [{'name': 'number', 'value': float('inf')}],
+            {'guild': {'type': 3, 'value': SOURCE}},
+            {'timer': {'options': [{'name': 'remove'}]}},
+            {'guild': None}, {'guild': {}}, {'guild': []},
+            {'number': float('nan')}, {'number': float('inf')}, {'number': float('-inf')},
+            {'': SOURCE}, {'bad name': SOURCE}, {'a' * 33: SOURCE}, {1: SOURCE},
+            {f'argument{index}': index for index in range(26)},
         ]
         for arguments in options:
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 flat_command_data({'type': 1, 'name': 'gatcha timer remove', 'options': arguments})
 
+    def test_option_dictionary_accepts_up_to_25_arguments(self):
+        arguments = {f'argument{index}': index for index in range(25)}
+        raw = {'type': 1, 'name': 'future', 'options': [
+            {'type': 4, 'name': name, 'value': value} for name, value in arguments.items()]}
+        flattened = flatten_command_data(raw)
+        self.assertEqual(flattened['options'], arguments)
+        self.assertEqual(to_command(flattened).options, arguments)
+
     def test_application_command_type_still_distinguishes_slash_and_message_menu(self):
         from adapters.inbound.discord.command_mapper import map_command
         slash = map_command({'type': 1, 'name': 'gatcha remove',
-                             'options': [{'name': 'message_id', 'value': CHANNEL}]})
-        menu = map_command({'type': 3, 'name': 'gatcha remove', 'target_id': CHANNEL})
+                             'options': {'message_id': CHANNEL}})
+        menu = map_command({'type': 3, 'name': 'gatcha remove', 'target_id': CHANNEL, 'options': {}})
         self.assertEqual(slash.command, menu.command)
         self.assertFalse(slash.message_menu)
         self.assertTrue(menu.message_menu)
@@ -105,10 +138,10 @@ class FlatCommandTests(unittest.TestCase):
                 flatten_command_data(data)
 
     def test_message_menu_maps_target_to_message_id(self):
-        self.assertEqual(to_command({'type': 3, 'name': 'gatcha register', 'target_id': CHANNEL}),
+        self.assertEqual(to_command({'type': 3, 'name': 'gatcha register', 'target_id': CHANNEL, 'options': {}}),
                          Command('gatcha register', {'message_id': CHANNEL}))
         with self.assertRaises(InvalidCommand):
-            to_command({'type': 1, 'name': 'gatcha', 'target_id': CHANNEL})
+            to_command({'type': 1, 'name': 'gatcha', 'target_id': CHANNEL, 'options': {}})
 
     def test_strategy_validates_missing_unknown_type_and_range_before_io(self):
         reader, timers = Mock(), Mock()

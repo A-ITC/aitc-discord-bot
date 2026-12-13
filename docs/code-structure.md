@@ -9,7 +9,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | 配置（lambda/ からの相対パス） | 責務 |
 | --- | --- |
 | adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
-| adapters/inbound/discord/command_mapper.py | 受付でDiscordの階層・引数型を検証してnameを平坦化。ワーカーで末端引数の配列をoptions mapへ変換 |
+| adapters/inbound/discord/command_mapper.py | 受付でDiscordの階層・引数型を検証してnameを平坦化し、必須のoptions辞書へ変換。ワーカーで検証してCommandを生成 |
 | adapters/inbound/discord/snowflake.py | Snowflake の形式検証、生成時刻の抽出、既定アバター番号の計算 |
 | adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
 | application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
@@ -35,7 +35,7 @@ Snowflake 固有の正規表現・エポック・ビット演算は `adapters/in
 
 ## データの境界
 
-利用者コマンドはkind=command、自動投稿はkind=scheduledで判定し、メッセージのversion属性は持ちません。受付でDiscordの階層・型タグと値・引数名の重複を検証し、data.nameを平坦化して末端引数のtypeを削除します。ワーカーでは平坦なdataからCommand(name, options)へ変換します。旧形式の識別・互換変換は設けません。旧形式専用の権限検証省略も設けません。任意の引数値やTokenを履歴へ保存しません。[契約の詳細](command-execution.md#メッセージの契約)
+利用者コマンドはkind=command、自動投稿はkind=scheduledで判定し、メッセージのversion属性は持ちません。受付でDiscordの階層・型タグと値・引数名の重複を検証し、data.nameを平坦化して末端引数を名前から値への辞書にします。data.optionsは必須で、引数がなければ空辞書です。メッセージメニューのtarget_idは維持します。ワーカーでは平坦なdataと引数辞書を検証してCommand(name, options)へ変換し、optionsの省略・旧配列形式は拒否します。旧形式の識別・互換変換は設けません。旧形式専用の権限検証省略も設けません。任意の引数値やTokenを履歴へ保存しません。[契約の詳細](command-execution.md#メッセージの契約)
 
 保存処理には不変のHistoryIdentityを渡します。Interaction TokenとApplication IDは含めません。Webhookにはreply_targetで取り出した返信情報だけを渡します。Repositoryの辞書入力対応は既存呼び出し・保存契約の互換用で、実行処理はHistoryIdentityを使います。
 

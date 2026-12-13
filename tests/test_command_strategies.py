@@ -63,11 +63,14 @@ class CommandStrategyTests(unittest.TestCase):
             message = json.loads(queue.send_message.call_args.kwargs['MessageBody'])
             self.assertEqual(message['data']['name'], expected_names[index])
             self.assertEqual(message['data']['type'], request['data']['type'])
-            for option in message['data'].get('options', []):
-                self.assertEqual(set(option), {'name', 'value'})
+            self.assertIsInstance(message['data']['options'], dict)
+            if index in (0, 1, 2, 4, 6, 7):
+                self.assertEqual(message['data']['options'], {})
+            if index in (4, 6):
+                self.assertEqual(message['data']['target_id'], request['data']['target_id'])
             if index == 5:
                 self.assertEqual(message['data'], {'type': 1, 'name': 'gatcha timer remove',
-                                                  'options': [{'name': 'guild', 'value': SOURCE}]})
+                                                  'options': {'guild': SOURCE}})
             self.assertNotIn('version', message)
             self.assertEqual(message['kind'], 'command')
             self.assertNotIn('source_guild_id', message)
@@ -138,7 +141,7 @@ class CommandStrategyTests(unittest.TestCase):
         self.assertNotIn('private-', str(message))
         invalid = [{'version': True}, {'version': 2}, {'kind': 'other'}, {'roles': 'admin'},
                    {'deadline': NOW + 841}, {'deadline': True}, {'timestamp': 1}, {'token': 'bad/token'},
-                   {'source_guild_id': SOURCE}, {'data': {'type': True, 'name': 'ping'}},
+                   {'source_guild_id': SOURCE}, {'data': {'type': True, 'name': 'ping', 'options': {}}},
                    {'data': {'type': 1, 'name': 'ping', 'options': [{'type': True, 'name': 'bad'}]}}]
         for change in invalid:
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -200,6 +203,26 @@ class CommandStrategyTests(unittest.TestCase):
             self.assertEqual(worker.lambda_handler({'Records': records}, None),
                              {'batchItemFailures': [{'itemIdentifier': '0'}, {'itemIdentifier': '3'}]})
         self.assertEqual(self.discord.post.call_count, 2)
+
+    def test_worker_rejects_missing_array_and_duplicate_dictionary_options_before_execution(self):
+        message = self.message(interaction(name='ping'))
+        missing = {**message, 'data': {'type': 1, 'name': 'ping'}}
+        invalid_options = [[], [{'name': 'guild', 'value': SOURCE}], None]
+        bodies = [json.dumps(missing)] + [json.dumps({**message, 'data': {
+            **message['data'], 'options': options}}) for options in invalid_options]
+        valid = json.dumps(message)
+        bodies += [valid.replace('"options": {}', '"options": {"guild": "first", "guild": "second"}'),
+                   valid.replace('"options": {}', '"options": {"hour": NaN}'), valid]
+        records = [{'messageId': str(index), 'eventSource': 'aws:sqs', 'body': body}
+                   for index, body in enumerate(bodies)]
+        service = Mock()
+        with patch.object(runtime, 'aws', return_value=(self.repositories, None, None)), \
+             patch('composition.worker_service', return_value=service), \
+             patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE):
+            self.assertEqual(worker.lambda_handler({'Records': records}, None), {'batchItemFailures': [
+                {'itemIdentifier': str(index)} for index in range(len(bodies) - 1)]})
+        service.execute.assert_called_once()
+        self.assertEqual(service.execute.call_args.args[0].command.options, {})
 
 
 

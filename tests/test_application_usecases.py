@@ -37,7 +37,7 @@ def message(name="ping", options=None):
             "timestamp": NOW * 1000, "guild_id": GUILD, "channel_id": CHANNEL,
             "application_id": "111111111111111111", "token": "private-token",
             "roles": [], "created_at": NOW, "deadline": NOW + 300,
-            "data": {"type": 1, "name": name, "options": options or []}}
+            "data": {"type": 1, "name": name, "options": options or {}}}
 
 
 class MemoryExecution:
@@ -280,7 +280,7 @@ class CommandWorkerUseCaseTests(unittest.TestCase):
         self.assertTrue(self.history.update_pending.call_args.kwargs["after_delivery"])
 
     def test_group_command_uses_only_the_current_message_and_flat_command(self):
-        self.message['data'] = {'type': 1, 'name': 'gatcha channel add', 'options': []}
+        self.message['data'] = {'type': 1, 'name': 'gatcha channel add', 'options': {}}
         self.execute()
         context = self.dispatcher.execute.call_args.args[0]
         self.assertFalse(hasattr(context, 'legacy_job'))

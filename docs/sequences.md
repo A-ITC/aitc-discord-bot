@@ -72,7 +72,7 @@ sequenceDiagram
         Mapping->>Worker: Records 配列を持つイベントで起動
         Worker->>Worker: runtime.aws → worker_service で依存を組み立て
         Worker->>Worker: eventSource 確認 → JSON 解析 → worker_input
-        Note right of Worker: kind・平坦な本文形式を検証<br/>平坦な名前と引数配列から Command(name, options) と<br/>履歴用 CommandAction を生成
+        Note right of Worker: kind・平坦な本文形式・必須の引数辞書を検証<br/>平坦な名前と引数辞書から Command(name, options) と<br/>履歴用 CommandAction を生成
         Worker->>Execute: execute(CommandWorkerInput)
         Execute->>Execute: CommandPlanner.execute → CommandDispatcher.select(name)
         Execute->>Strategy: validate(options, context)

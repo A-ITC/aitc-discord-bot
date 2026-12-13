@@ -98,7 +98,7 @@ EventBridge Scheduler は JST の毎正時に定時起動 Lambda を呼びます
 | `application_id` | string | 本人向け応答の編集に使う Discord Application ID |
 | `token` | string | Interaction Token。Bot Token ではない |
 | `roles` | array of string | 実行時のメンバーロール ID 一覧。管理権限の判定に使用 |
-| `data` | object | Discord のコマンド種別・平坦化した名前・末端引数の配列・対象投稿 ID |
+| `data` | object | Discord のコマンド種別・平坦化した名前・必須の末端引数辞書・対象投稿 ID |
 
 `source_guild_id`・`action`・`args` は、コマンドの SQS 本文には含めません。登録元はワーカーの設定から取得し、内部実行用の `action`・`args` は引数検証の過程で作成します。元の Interaction 全体や `resolved`、投稿本文、ユーザープロフィールもコピーしません。
 
@@ -129,7 +129,8 @@ deadline = min(created_at + 840, timestamp // 1000 + 840)
   "deadline": 1797034440,
   "data": {
     "type": 1,
-    "name": "ping"
+    "name": "ping",
+    "options": {}
   }
 }
 ```
@@ -140,10 +141,10 @@ deadline = min(created_at + 840, timestamp // 1000 + 840)
 | --- | --- | --- |
 | `data.type` | 必須 | ApplicationCommandType。`1` は Slash Command、`3` はメッセージメニュー |
 | `data.name` | 必須 | Slash Command はコマンド・グループ・サブコマンド名を空白で連結。メッセージメニューは登録名全体 |
-| `data.options` | 任意 | 末端引数だけを格納する配列。引数がなければ省略または空配列 |
+| `data.options` | 必須 | 末端引数の名前をキー、入力値を値にした辞書。引数がなければ空辞書 `{}` |
 | `data.target_id` | メッセージメニューで使用 | 選択された投稿の ID |
-| `options[].name` | 必須 | 引数名 |
-| `options[].value` | 必須 | 入力値。string、integer、有限の number、boolean のいずれか |
+| `data.options` のキー | 引数ごと | 空白を含まない1〜32文字の引数名。最大25件 |
+| `data.options` の値 | 引数ごと | 入力値。string、integer、有限の number、boolean のいずれか |
 
 `data.type` は残し、引数の `type` と子の `options` は SQS 本文に含めません。Application Command の `type: 2`（ユーザーメニュー）は共通形式では受理しますが、現在のワーカーでは未対応コマンドとして失敗結果を通知します。
 
@@ -151,7 +152,9 @@ deadline = min(created_at + 840, timestamp // 1000 + 840)
 
 末端引数では、文字列・ユーザーID・チャンネルID・ロールID・メンション対象ID・添付IDは文字列、整数は integer、真偽値は boolean、数値は integer または有限の number であることを受付で確認してから型タグを削除します。文字列や真偽値を整数へ暗黙変換しません。`0`・`false`・空文字列もそのまま保持します。重複する引数名、値の欠落、不正な階層は受付で拒否します。
 
-ワーカーは平坦な JSON の形式を検証し、必須引数、未対応の引数名、値の業務上の型・範囲、権限は各 Strategy が検証します。型タグのある引数、入れ子の引数、未定義の属性は受理しません。
+受付は検証した末端引数を辞書へ変換し、引数なし・メッセージメニューでも `options: {}` を必ず送ります。Discord 入力では `options` の省略を許容しますが、SQS 本文では必須です。
+
+ワーカーは平坦な JSON の形式を検証し、必須引数、未対応の引数名、値の業務上の型・範囲、権限は各 Strategy が検証します。`options` の欠落・旧配列形式・null、型タグのある引数、入れ子の引数、重複 JSON キー、未定義の属性は受理しません。旧形式との互換変換は行いません。
 
 ### `/gatcha timer remove` の本文例
 
@@ -172,9 +175,9 @@ deadline = min(created_at + 840, timestamp // 1000 + 840)
   "data": {
     "type": 1,
     "name": "gatcha timer remove",
-    "options": [
-      {"name": "guild", "value": "222222222222222223"}
-    ]
+    "options": {
+      "guild": "222222222222222223"
+    }
   }
 }
 ```
@@ -185,17 +188,17 @@ deadline = min(created_at + 840, timestamp // 1000 + 840)
 {
   "type": 1,
   "name": "gatcha timer config",
-  "options": [
-    {"name": "guild", "value": "222222222222222223"},
-    {"name": "channel", "value": "333333333333333333"},
-    {"name": "day", "value": "MON"},
-    {"name": "hour", "value": 9},
-    {"name": "server", "value": "aitc"}
-  ]
+  "options": {
+    "guild": "222222222222222223",
+    "channel": "333333333333333333",
+    "day": "MON",
+    "hour": 9,
+    "server": "aitc"
+  }
 }
 ```
 
-SQS では末端引数の配列を保持します。ワーカーの入力変換後、Domain の `Command` は次の形になります。このオブジェクトはワーカー内部の入力です。
+SQS の時点で末端引数を辞書にします。ワーカーは検証済みの辞書を使い、Domain の `Command` を次の形で生成します。このオブジェクトはワーカー内部の入力です。
 
 ```json
 {
@@ -218,11 +221,12 @@ Dispatcher は `name` の完全一致で `GatchaTimerConfigStrategy` を選び�
 {
   "type": 3,
   "name": "gatcha register",
-  "target_id": "444444444444444444"
+  "target_id": "444444444444444444",
+  "options": {}
 }
 ```
 
-`target_id` は入力変換で `options["message_id"]` に移し、`name="gatcha register"` の Strategy へ渡します。メッセージメニュー由来という情報も実行コンテキストに渡し、Slash Command から同じ操作を呼び出すことは拒否します。`gatcha remove` も同じ形式です。
+SQS 本文では `target_id` を維持し、`options` は空辞書にします。ワーカーの入力変換で `target_id` を内部コマンドの `options["message_id"]` に移し、`name="gatcha register"` の Strategy へ渡します。メッセージメニュー由来という情報も実行コンテキストに渡し、Slash Command から同じ操作を呼び出すことは拒否します。`gatcha remove` も同じ形式です。
 
 ## 5. 自動投稿：`kind: "scheduled"`
 

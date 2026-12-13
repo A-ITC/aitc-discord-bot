@@ -34,7 +34,7 @@ def _option_value(value):
 
 
 def flatten_command_data(value):
-    """Discordの階層と引数型を検証し、名前を平坦化して引数の型タグを除く。"""
+    """Discordの階層と引数型を検証し、平坦な名前と引数辞書へ変換する。"""
     data = command_data(value)
     kind, name = data["type"], data.get("name")
     if not isinstance(name, str) or not 1 <= len(name) <= 32:
@@ -67,26 +67,21 @@ def flatten_command_data(value):
         Option.NUMBER: (int, float),
         Option.ATTACHMENT: (str,),
     }
-    arguments, names = [], set()
+    arguments = {}
     for option in options:
         argument = _segment(option.get("name"))
         option_type = option["type"]
-        if argument in names or "options" in option or "value" not in option or option_type not in expected:
+        if argument in arguments or "options" in option or "value" not in option or option_type not in expected:
             raise InvalidCommand("コマンド引数が不正です。")
         value = _option_value(option["value"])
         if type(value) not in expected[option_type]:
             raise InvalidCommand("引数の型が不正です。")
-        names.add(argument)
-        arguments.append({
-            "name": argument,
-            "value": value,
-        })
+        arguments[argument] = value
     result = {
         "type": kind.value,
         "name": " ".join(path),
+        "options": arguments,
     }
-    if "options" in data:
-        result["options"] = arguments
     if "target_id" in data:
         if not isinstance(data["target_id"], str):
             raise InvalidCommand("対象IDが不正です。")
@@ -99,6 +94,7 @@ def flat_command_data(value):
     if not isinstance(value, dict) or not {
         "type",
         "name",
+        "options",
     } <= set(value):
         raise ValueError("Invalid command data")
     if set(value) - {
@@ -116,18 +112,12 @@ def flat_command_data(value):
             _segment(segment)
     elif not isinstance(name, str) or not 1 <= len(name) <= 32:
         raise ValueError("Invalid command name")
-    names = set()
-    for option in _option_list(value.get("options", [])):
-        if not isinstance(option, dict) or set(option) != {
-            "name",
-            "value",
-        }:
-            raise ValueError("Unexpected command option")
-        argument = _segment(option["name"])
-        if argument in names:
-            raise ValueError("Duplicate command option")
-        names.add(argument)
-        _option_value(option["value"])
+    options = value["options"]
+    if not isinstance(options, dict) or len(options) > 25:
+        raise ValueError("Invalid command options")
+    for name, argument in options.items():
+        _segment(name)
+        _option_value(argument)
     if "target_id" in value and not isinstance(value["target_id"], str):
         raise ValueError("Invalid target ID")
     return dict(value)
@@ -178,11 +168,11 @@ def _command(data) -> Command:
     if kind == Type.MESSAGE:
         if data["name"] not in ("gatcha register", "gatcha remove"):
             raise UnsupportedCommand("このコマンドは現在利用できません。")
-        if data.get("options") or "target_id" not in data:
+        if data["options"] or "target_id" not in data:
             raise InvalidCommand("コマンド引数が不正です。")
         return Command(data["name"], {"message_id": data["target_id"]})
     if kind != Type.CHAT_INPUT:
         raise UnsupportedCommand("このコマンドは現在利用できません。")
     if "target_id" in data:
         raise InvalidCommand("コマンド引数が不正です。")
-    return Command(data["name"], {option["name"]: option["value"] for option in data.get("options", [])})
+    return Command(data["name"], dict(data["options"]))
