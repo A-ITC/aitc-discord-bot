@@ -7,9 +7,9 @@
 | Slash Command（`/ping` を含む） | `2` | `data.type: 1` とコマンド名・引数 | Callback による仮応答 → SQS → ワーカーで元の応答を編集 |
 | Discord の接続確認用 PING | `1` | コマンドデータは不要 | 受付 Lambda が HTTP 200 と `{"type":1}` を返す |
 
-## 1. Slash Command を受信して返信するまで
+## 1. Slash Command を受信して SQS メッセージを送信するまで
 
-`/ping`、gatcha の管理コマンド、`/gatcha draw` に共通する受付・実行・結果通知と、業務処理の分岐です。図中の DynamoDB は、コマンド履歴・公開投稿履歴・管理対象データの各 Repository の保存先をまとめて表しています。
+`/ping`、gatcha の管理コマンド、`/gatcha draw` に共通する受付・仮応答・SQS メッセージ送信の流れです。
 
 ```mermaid
 sequenceDiagram
@@ -21,12 +21,6 @@ sequenceDiagram
     participant Accept as CommandIntakeUseCase
     participant DB as DynamoDB
     participant Queue as GatchaQueue
-    participant Mapping as SQS イベントソースマッピング
-    participant Worker as ワーカー Lambda
-    participant Execute as CommandWorkerUseCase
-    participant Strategy as 選択された Strategy
-    participant Delivery as DeliveryService
-    participant Notify as ResultNotifier
 
     rect rgb(240, 247, 255)
         User->>Discord: Slash Command を実行
@@ -51,6 +45,25 @@ sequenceDiagram
         Intake-->>API: HTTP 202、空の本文
         API-->>Discord: HTTP 202、空の本文
     end
+```
+
+## 2. SQS メッセージを受信して返信するまで
+
+前節で GatchaQueue に送信されたメッセージの受信から、コマンドの実行・結果通知までの流れと、業務処理の分岐です。図中の DynamoDB は、コマンド履歴・公開投稿履歴・管理対象データの各 Repository の保存先をまとめて表しています。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 利用者
+    participant Discord as Discord
+    participant Queue as GatchaQueue
+    participant Mapping as SQS イベントソースマッピング
+    participant Worker as ワーカー Lambda
+    participant Execute as CommandWorkerUseCase
+    participant Strategy as 選択された Strategy
+    participant DB as DynamoDB
+    participant Delivery as DeliveryService
+    participant Notify as ResultNotifier
 
     rect rgb(246, 250, 242)
         Note over Queue,Worker: GatchaQueueConsumer が SQS をポーリング<br/>BatchSize=1、ReportBatchItemFailures
@@ -134,9 +147,9 @@ sequenceDiagram
 | 公開投稿の送信結果が不明 | UNKNOWN として公開投稿の自動再送を止める |
 | 一時障害や SQS 本文の形式不正 | 対象の SQS messageId を batchItemFailures に返す |
 
-## 2. Discord の接続確認用 PING を受信して返答するまで
+## 3. Discord の接続確認用 PING を受信して返答するまで
 
-ここでの PING は、Discord が Interactions Endpoint の接続確認として送る `type: 1` のリクエストです。Slash Command の `/ping` は前節の非同期経路を通ります。
+ここでの PING は、Discord が Interactions Endpoint の接続確認として送る `type: 1` のリクエストです。Slash Command の `/ping` は第1節・第2節の非同期経路を通ります。
 
 ```mermaid
 sequenceDiagram
