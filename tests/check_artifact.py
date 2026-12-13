@@ -10,7 +10,22 @@ import zipfile
 def check(path):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
-        assert "app.py" in names and "discord_bot/commands/ping.py" in names
+        for required in ("composition.py", "adapters/inbound/command_intake_handler.py",
+                         "adapters/inbound/command_worker_handler.py", "adapters/inbound/gatcha_scheduler_handler.py",
+                         "adapters/inbound/discord/command_mapper.py", "adapters/inbound/sqs/worker_input.py",
+                         "adapters/inbound/discord/snowflake.py", "ports/identifier_validator.py",
+                         "ports/execution.py", "ports/delivery.py", "domain/value_objects/source_info.py",
+                         "adapters/outbound/discord/gateway.py",
+                         "adapters/inbound/sqs/scheduled_message.py",
+                         "application/usecases/command_worker_usecase.py", "domain/value_objects/command.py",
+                         "domain/strategies/command_dispatcher.py", "domain/strategies/strategy.py",
+                         "domain/strategies/ping_strategy.py",
+                         *(f"domain/strategies/{name}_strategy.py" for name in (
+                             "gatcha_draw", "gatcha_channel_add", "gatcha_channel_remove",
+                             "gatcha_timer_config", "gatcha_timer_remove", "gatcha_register", "gatcha_remove"))):
+            assert required in names, f"Missing ZIP entry: {required}"
+        assert not any(name.startswith("discord_bot/") for name in names)
+        assert "adapters/inbound/sqs/jobs.py" not in names
         native = []
         versions = {}
         for name in names:
@@ -28,7 +43,7 @@ def check(path):
                 metadata = BytesParser().parsebytes(archive.read(name))
                 versions[metadata["Name"].lower()] = metadata["Version"]
         assert native, "No native libraries found"
-        assert versions == {"cryptography": "50.0.2", "cffi": "2.1.1", "pycparser": "3.12"}, versions
+        assert versions == {"cryptography": "50.0.2", "cffi": "2.1.1", "pycparser": "3.12", "boto3": "1.44.12", "botocore": "1.44.12", "jmespath": "1.1.0", "s3transfer": "0.19.3", "python-dateutil": "2.9.0.post0", "six": "1.17.0", "urllib3": "2.8.0"}, versions
         print(f"Verified {len(names)} ZIP entries, {len(native)} Linux aarch64 libraries, pinned dependencies")
 
 

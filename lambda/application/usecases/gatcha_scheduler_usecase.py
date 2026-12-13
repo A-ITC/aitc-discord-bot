@@ -1,0 +1,49 @@
+"""有効なタイマーから、毎正時の自動投稿ジョブを生成して投入する。"""
+from collections.abc import Callable
+from datetime import timedelta, timezone
+import hashlib
+import time
+
+from application.dto.command_worker_dto import ScheduledMessage
+from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput, GatchaSchedulerOutput
+from domain.value_objects.schedule_slot import ScheduleSlot
+from ports.gatcha_scheduler import ActiveTimers
+from ports.job_queue import JobQueue
+
+JST = timezone(timedelta(hours=9))
+
+
+class GatchaSchedulerUseCase:
+    def __init__(self, *, timers: ActiveTimers, queue: JobQueue, guild_ids: frozenset[str],
+                 clock: Callable[[], float] = time.time):
+        self.timers = timers
+        self.queue = queue
+        self.guild_ids = frozenset(guild_ids)
+        self.clock = clock
+
+    def execute(self, request: GatchaSchedulerInput) -> GatchaSchedulerOutput:
+        stamp = request.scheduled_at
+        scheduled_at = int(stamp.timestamp())
+        now = int(self.clock())
+        if now < scheduled_at or now > scheduled_at + 300:
+            return GatchaSchedulerOutput(queued=0, result="outside_window")
+        local = stamp.astimezone(JST)
+        slot = ScheduleSlot(day=local.weekday(), hour=local.hour)
+        queued = 0
+        for timer in self.timers.list_active():
+            if not timer.active or timer.guild_id not in self.guild_ids or slot not in timer.slots:
+                continue
+            if timer.channel_id is None or timer.source_guild_id is None:
+                raise ValueError("Active timer must have destination and source")
+            job_id = hashlib.sha256(f"{timer.guild_id}#{scheduled_at}".encode()).hexdigest()[:24]
+            job: ScheduledMessage = {
+                "version": 1, "kind": "scheduled", "id": job_id,
+                "action": {"command": "gatcha", "sub_command": "auto"},
+                "guild_id": timer.guild_id, "channel_id": timer.channel_id,
+                "source_guild_id": timer.source_guild_id, "timestamp": scheduled_at * 1000,
+                "created_at": scheduled_at, "deadline": scheduled_at + 300,
+                "timer_version": timer.version,
+            }
+            self.queue.enqueue(job)
+            queued += 1
+        return GatchaSchedulerOutput(queued=queued)
