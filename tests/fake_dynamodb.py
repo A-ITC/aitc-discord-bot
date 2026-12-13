@@ -34,7 +34,7 @@ class MemoryTable:
         return self.get(pk, f"{job['timestamp']:016d}|{job['id']}")
 
     def update_job(self, job, **values):
-        from discord_bot.gatcha.repositories import GatchaRepositories
+        from adapters.outbound.dynamodb import GatchaRepositories
         GatchaRepositories(table=self).history_for(job).update(job, **values)
 
     @staticmethod

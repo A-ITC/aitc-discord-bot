@@ -248,7 +248,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 | `EXPIRED` | 期限超過。配信しない |
 | `SKIPPED` | 投稿先が許可対象外、または設定変更・停止。配信しない |
 
-管理操作は通常 QUEUED → RUNNING → NOTIFYING → SUCCESS、管理・手動操作の失敗通知は NOTIFYING → FAILED になります。NOTIFYING ではアプリ生成の案内文 notification_text と最終状態 completion_status（SUCCESS / FAILED）を保存します。通知の再試行で操作自体は再適用しません。pingはCallback応答後に受付Lambda内で QUEUED → SUCCESS へ記録します。`status` はアプリケーション内では `valueobjects/HistoryStatus`、DynamoDB上ではその文字列値として扱います。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
+管理操作は通常 QUEUED → RUNNING → NOTIFYING → SUCCESS、管理・手動操作の失敗通知は NOTIFYING → FAILED になります。NOTIFYING ではアプリ生成の案内文 notification_text と最終状態 completion_status（SUCCESS / FAILED / EXPIRED）を保存します。通知の再試行で操作自体は再適用しません。pingもワーカーで QUEUED → RUNNING → NOTIFYING → SUCCESSへ進みます。引数・権限不正はコマンド履歴だけへ記録します。通知期限後は保存済み業務結果を維持し、resultにnotification_expiredを記録します。`status` はアプリケーション内では `valueobjects/HistoryStatus`、DynamoDB上ではその文字列値として扱います。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
 
 `SENDING` の保存時には元投稿の識別情報・URLを持ち、Components V2の公開送信成功時に `posted_message_id` と実投稿時刻を `DELIVERED` とともに保存します。本文・添付バイト列・署名付きCDN URLは履歴へ保存しません。通知だけの再開では公開投稿を繰り返しません。送信結果不明や送信中断は `UNKNOWN` とします。旧 `details_payload_json` / `details_message_id` が残る履歴でも追加投稿はせず、既存の `DELIVERED` は完了処理だけを再開します。
 
@@ -294,7 +294,7 @@ TTLや定期削除はありません。登録元・作品の解除は無効化�
 
 ## Repositoryの分担
 
-`lambda/discord_bot/gatcha/repositories/` にデータ種別ごとのRepositoryを定義します。`aitc-web-infra/aitc_dynamodb/repositories/` と同様に共通の `DynamoRepository` を継承し、キー生成・保存形式・DynamoDB条件式を内部へ集約します。呼出側はギルドID・チャンネルID・メッセージIDなどを渡し、戻り値のデータには `PK` / `SK` を含めません。
+`lambda/adapters/outbound/dynamodb/` にデータ種別ごとのRepositoryを定義します。`aitc-web-infra/aitc_dynamodb/repositories/` と同様に共通の `DynamoRepository` を継承し、キー生成・保存形式・DynamoDB条件式を内部へ集約します。呼出側はギルドID・チャンネルID・メッセージIDなどを渡し、戻り値のデータには `PK` / `SK` を含めません。
 
 アイテムを返す取得処理と履歴の `claim` は、辞書ではなく `valueobjects/` に定義した変更不可のValueObjectを返します。単一取得で未登録の場合や処理権を取得できない場合は `None`、一覧取得はValueObjectのリストです。DynamoDBの数値はPythonの `int` に変換し、不正な保存値は例外にします。
 

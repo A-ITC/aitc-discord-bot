@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:lang="ja" width="2160" height="1345" viewBox="0 0 2160 1345" role="img" aria-labelledby="title description">
 <title id="title">AITC Discord Bot システム構成図</title>
-<desc id="description">Discordの署名付きInteractionをHTTP APIと受付Lambdaが処理し、SQSから配信ワーカーを起動する。EventBridge Schedulerは1時間ごとに定時起動Lambdaを呼び、DynamoDBの投稿設定から同じSQSへジョブを投入する。ワーカーは作品と履歴をDynamoDBで管理し、Parameter StoreのBot Tokenと、別スタックのIAM認証付きWeb逆引きAPIを使用してDiscordへ投稿する。ログ、IAM、DLQ、CloudFormationと既存S3成果物バケットの関係も示す。</desc>
+<desc id="description">Discordの署名付きInteractionをHTTP APIと受付Lambdaが処理し、SQSから配信ワーカーを起動する。EventBridge Schedulerは1時間ごとに定時起動Lambdaを呼び、DynamoDBの投稿設定から同じSQSへジョブを投入する。ワーカーは作品と履歴をDynamoDBで管理し、Parameter StoreのBot Tokenと、Bot所有のMasterTableを使用してDiscordへ投稿する。ログ、IAM、DLQ、CloudFormationと既存S3成果物バケットの関係も示す。</desc>
 <defs><style>
 text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-serif;fill:#18263b}
 .title{font-size:40px;font-weight:700}.subtitle{font-size:17px;fill:#475770}
@@ -125,8 +125,8 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <rect x="1680" y="232" width="410" height="260" rx="10" fill="#edf6f2" stroke="#97b7a7" stroke-width="1.4" stroke-dasharray="6 4"/>
 <text class="section" x="1700" y="262" style="font-size:18px">Token保管（既存・スタック外）</text>
 <rect x="1680" y="548" width="410" height="402" rx="10" fill="#f6f1fc" stroke="#b6a0d0" stroke-width="1.4"/>
-<text class="section" x="1700" y="577" style="font-size:19px">別スタック：aitc-web-infra</text>
-<text class="detail" x="1700" y="599" style="font-size:15px">IAM認証の逆引きAPIへ直接アクセス</text>
+<text class="section" x="1700" y="577" style="font-size:19px">Bot所有：MasterTable</text>
+<text class="detail" x="1700" y="599" style="font-size:15px">statefulスタックで対応表を管理</text>
 <rect x="318" y="1025" width="1772" height="164" rx="14" fill="#f8fafc" stroke="#b9c8d8" stroke-width="1.4"/>
 <text class="section" x="340" y="1053">デプロイ・スタック管理</text>
 <path class="edge" d="M252 490H345"/>
@@ -136,7 +136,7 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <path class="edge" d="M585 490H650"/>
 <text class="edge-label" x="617" y="478" text-anchor="middle" style="font-size:13px">Proxy</text>
 <path class="edge" d="M650 552H585"/>
-<text class="edge-label" x="618" y="574" text-anchor="middle" style="font-size:13px">応答</text>
+<text class="edge-label" x="618" y="574" text-anchor="middle" style="font-size:13px">空202</text>
 <path class="edge" d="M900 490H970"/>
 <text class="edge-label" x="935" y="478" text-anchor="middle" style="font-size:13px">ジョブ投入</text>
 <path class="edge" d="M1190 490H1260"/>
@@ -151,10 +151,6 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <text class="edge-label" x="1454" y="416" style="font-size:15px">読取・更新</text>
 <path class="auth-edge" d="M1610 480H1656V346H1700"/>
 <path class="auth-edge" d="M1610 526H1656V655H1700"/>
-<path class="edge" d="M1885 700V738"/>
-<text class="edge-label" x="1903" y="724" style="font-size:13px">Proxy</text>
-<path class="edge" d="M1885 814V852"/>
-<text class="edge-label" x="1903" y="838" style="font-size:13px">読取</text>
 <path class="retry-edge" d="M1530 575V656H1224V546H1190"/>
 <text class="edge-label" x="1380" y="640" text-anchor="middle">失敗応答 → 再配信</text>
 <path class="retry-edge" d="M1080 575V730"/>
@@ -211,9 +207,9 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <rect x="650" y="450" width="250" height="145" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
 <use xlink:href="#aws-lambda" x="666" y="468" width="56" height="56"/>
 <text class="name" x="738" y="485" style="font-size:21px">受付 Lambda</text>
-<text class="code" x="738" y="510">InteractionsFunction</text>
-<text class="detail" x="668" y="554" style="font-size:15px">署名・Guild・ロール検証</text>
-<text class="detail" x="668" y="577" style="font-size:15px">/ping 即時 / gatcha 受付</text>
+<text class="code" x="738" y="510">command-intake</text>
+<text class="detail" x="668" y="554" style="font-size:15px">署名・Guild・共通形式検証</text>
+<text class="detail" x="668" y="577" style="font-size:15px">全コマンド仮応答・履歴・SQS</text>
 </g>
 <g aria-label="Amazon SQS">
 <rect x="970" y="450" width="220" height="145" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
@@ -223,13 +219,13 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <text class="detail" x="988" y="554" style="font-size:15px">可視性90秒 / 保持15分</text>
 <text class="detail" x="988" y="577" style="font-size:15px">1ジョブずつ処理</text>
 </g>
-<g aria-label="配信ワーカー Lambda">
+<g aria-label="コマンド処理 Lambda">
 <rect x="1260" y="450" width="350" height="145" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
 <use xlink:href="#aws-lambda" x="1276" y="468" width="56" height="56"/>
-<text class="name" x="1348" y="485" style="font-size:21px">配信ワーカー Lambda</text>
-<text class="code" x="1348" y="510">GatchaWorkerFunction</text>
-<text class="detail" x="1278" y="554" style="font-size:15px">作品取得・抽選・再添付・公開投稿</text>
-<text class="detail" x="1278" y="577" style="font-size:15px">最大60秒 / 成功時に履歴を確定</text>
+<text class="name" x="1348" y="485" style="font-size:21px">コマンド処理 Lambda</text>
+<text class="code" x="1348" y="510">command-worker</text>
+<text class="detail" x="1278" y="554" style="font-size:15px">完全一致Strategy・引数／権限検証</text>
+<text class="detail" x="1278" y="577" style="font-size:15px">ping・gatcha・自動投稿 / 60秒</text>
 </g>
 <use xlink:href="#aws-iam" x="660" y="603" width="22" height="22"/>
 <text class="code" x="691" y="620" style="font-size:14px">FunctionRole</text>
@@ -251,7 +247,7 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 </g>
 <text class="detail" x="668" y="825" style="font-size:14px">受付：SQS送信</text>
 <text class="detail" x="668" y="847" style="font-size:14px">定時起動：設定読取＋SQS送信</text>
-<text class="detail" x="668" y="869" style="font-size:14px">配信：DB・Token・Web API</text>
+<text class="detail" x="668" y="869" style="font-size:14px">処理：DB・Token・対応表</text>
 <g aria-label="SQS / DLQ">
 <rect x="970" y="730" width="220" height="152" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
 <use xlink:href="#aws-sqs" x="986" y="748" width="56" height="56"/>
@@ -277,26 +273,18 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <use xlink:href="#aws-kms" x="1716" y="408" width="38" height="38"/>
 <text class="name" x="1770" y="428" style="font-size:18px">AWS KMS で復号取得</text>
 <text class="code" x="1770" y="453" style="font-size:13px">WithDecryption=true</text>
-<text class="detail" x="1700" y="478" style="font-size:15px">実行系のToken取得は WorkerRole のみ</text>
-<g aria-label="API Gateway">
-<rect x="1700" y="610" width="370" height="90" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
-<use xlink:href="#aws-api" x="1716" y="625" width="48" height="48"/>
-<text class="name" x="1788" y="645" style="font-size:21px">API Gateway</text>
-<text class="code" x="1788" y="670">?id=&lt;discord-id&gt; / AWS_IAM</text>
+<text class="detail" x="1700" y="478" style="font-size:15px">gatcha業務で必要時のみToken取得</text>
+<g aria-label="MasterTable">
+<rect x="1700" y="610" width="370" height="110" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
+<use xlink:href="#aws-dynamodb" x="1716" y="625" width="48" height="48"/>
+<text class="name" x="1788" y="645" style="font-size:21px">Amazon DynamoDB</text>
+<text class="code" x="1788" y="670">MasterTable / GetItem</text>
+<text class="detail" x="1718" y="703" style="font-size:15px">Discord ID → WebメンバーID</text>
 </g>
-<text class="code" x="1718" y="687" style="font-size:13px">GET /members-only/members/discord</text>
-<g aria-label="Web API Lambda">
-<rect x="1700" y="738" width="370" height="76" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
-<use xlink:href="#aws-lambda" x="1716" y="753" width="48" height="48"/>
-<text class="name" x="1788" y="773" style="font-size:20px">Web API Lambda</text>
-<text class="code" x="1788" y="798">Discord ID → WebメンバーID</text>
-</g>
-<g aria-label="Amazon DynamoDB">
-<rect x="1700" y="852" width="370" height="76" rx="9" fill="#fff" stroke="#b9c8d8" stroke-width="1.4"/>
-<use xlink:href="#aws-dynamodb" x="1716" y="867" width="48" height="48"/>
-<text class="name" x="1788" y="887" style="font-size:20px">Amazon DynamoDB</text>
-<text class="code" x="1788" y="912">既存コンテンツテーブル</text>
-</g>
+<text class="detail" x="1700" y="765" style="font-size:15px">プロフィール表示が必要な配信で参照</text>
+<text class="detail" x="1700" y="800" style="font-size:15px">pingはToken・対応表・gatcha設定不要</text>
+<text class="detail" x="1700" y="835" style="font-size:15px">対応CSVは専用スクリプトで管理</text>
+<text class="detail" x="1700" y="870" style="font-size:15px">Web APIの呼び出しなし</text>
 <path class="edge" d="M252 1123H345"/>
 <text class="edge-label" x="299" y="1109" text-anchor="middle" style="font-size:14px">変更セット</text>
 <path class="edge" d="M230 1045V1008H1165V1070"/>
@@ -333,6 +321,6 @@ text {font-family:"Noto Sans CJK JP","Noto Sans JP","Yu Gothic",Meiryo,sans-seri
 <text class="detail" x="1088" y="1259" style="font-size:16px">失敗時の再配信・DLQ</text>
 <path class="log-edge" d="M1450 1253H1508"/>
 <text class="detail" x="1523" y="1259" style="font-size:16px">ログ出力</text>
-<text class="foot" x="42" y="1307">Source: template.yaml / discord_bot.gatcha  ・  2026-11-28</text>
+<text class="foot" x="42" y="1307">Source: template.yaml / application / domain / adapters  ・  2026-12-12</text>
 <text class="foot" x="2118" y="1307" text-anchor="end">AWS Architecture Icons（既存SVG） + AWS Labs v23.1</text>
 </svg>

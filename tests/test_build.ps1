@@ -17,17 +17,16 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($artifact)
     try {
         $names = @($archive.Entries | ForEach-Object FullName)
-        foreach ($required in 'interactions_handler.py','gatcha_worker_handler.py','gatcha_scheduler_handler.py','discord_bot/config.py','discord_bot/commands/ping.py','discord_bot/gatcha/subcommands.py','dependency.so') {
+        foreach ($required in 'composition.py','adapters/inbound/command_intake_handler.py','adapters/inbound/command_worker_handler.py','adapters/inbound/gatcha_scheduler_handler.py','domain/strategies/command_dispatcher.py','dependency.so') {
             if ($required -notin $names) { throw "Missing ZIP entry: $required" }
         }
-        foreach ($repository in (Get-ChildItem -LiteralPath (Join-Path $root 'lambda/discord_bot/gatcha/repositories') -File -Filter '*.py')) {
-            $required = "discord_bot/gatcha/repositories/$($repository.Name)"
-            if ($required -notin $names) { throw "Missing repository in ZIP: $required" }
+        $sourceRoot = Join-Path $root 'lambda'
+        foreach ($source in (Get-ChildItem -LiteralPath $sourceRoot -File -Filter '*.py' -Recurse)) {
+            $required = [IO.Path]::GetRelativePath($sourceRoot, $source.FullName).Replace('\','/')
+            if ($required -notin $names) { throw "Missing project module in ZIP: $required" }
         }
-        foreach ($valueObject in (Get-ChildItem -LiteralPath (Join-Path $root 'lambda/discord_bot/valueobjects') -File -Filter '*.py')) {
-            $required = "discord_bot/valueobjects/$($valueObject.Name)"
-            if ($names -notcontains $required) { throw "Missing value object in ZIP: $required" }
-        }
+        if (@($names | Where-Object { $_ -like 'discord_bot/*' -or $_ -match '(branch|leaf|group)_strategy.py$' }).Count) { throw 'ZIP includes obsolete strategy hierarchy' }
+        if ('adapters/inbound/sqs/jobs.py' -in $names) { throw 'ZIP includes the obsolete SQS decoder' }
         if (@($names | Where-Object { $_ -match '\\|\.pyc$|^config/|^scripts/|^tests/' }).Count) { throw 'ZIP includes unexpected files' }
     } finally { $archive.Dispose() }
     $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()

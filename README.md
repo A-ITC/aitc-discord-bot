@@ -2,7 +2,7 @@
 
 指定したDiscordサーバーの `/ping` と `/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。`/ping` は本人だけへの `Pong!`、`/gatcha draw` は選択した登録元の作品の公開投稿です。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
-[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名を検証して配信ジョブをSQSへ投入します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
+[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、全コマンドに本人向け仮応答を送ってから履歴保存・SQS投入を行います。pingのPongもワーカーで生成します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
 
 [gatchaの仕様・コマンド・導入手順](docs/gatcha.md) に、管理者ロール、登録元チャンネル、JSTの投稿枠、Bot所有のメンバー対応表、失敗時の扱いをまとめています。
 
@@ -15,8 +15,8 @@
 ```mermaid
 flowchart LR
     Discord --> API[API Gateway] --> Intake[受付Lambda]
-    Intake -->|gatchaの先行仮応答| Discord
-    Intake --> Queue[SQS] --> Worker[配信ワーカー]
+    Intake -->|全コマンドの本人向け仮応答| Discord
+    Intake --> Queue[SQS] --> Worker[コマンド処理Lambda]
     Intake --> Object[ObjectTable]
     Scheduler[定時起動Lambda] --> Queue
     Scheduler --> Object
@@ -28,13 +28,15 @@ flowchart LR
 
 [AWSリソースの関係と管理範囲](docs/system-architecture.md)
 
-Lambdaのhandlerは `interactions_handler.py`（HTTP受付）、`gatcha_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルと共通の `discord_bot/` パッケージを同じZIPへ梱包します。
+Lambdaのhandlerは `command_intake_handler.py`（HTTP受付）、`command_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルは `lambda/adapters/inbound/` に置き、`adapters/`・`application/`・`domain/`・`ports/` と `composition.py` を同じZIPへ梱包します。
 
-DynamoDBへの読み書きは `discord_bot/gatcha/repositories/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロックの6つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
+DynamoDBへの読み書きは `lambda/adapters/outbound/dynamodb/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロックの6つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
 
 メンバーIDの逆引きは `MemberMappingRepository` が別テーブルの `MasterTable` を直接参照します。Web側の逆引きAPI・API ID・SigV4呼び出しは使用しません。
 
 ## コード構成
+
+[全コマンドの実行仕様・既存環境への段階導入・切り戻し](docs/command-execution.md) にissue #12のキュー形式・期限・Lambda置換手順と、issue #19に対応するフラットなStrategyをまとめています。
 
 [コードの責務と変更の進め方](docs/code-structure.md) に、入力変換・依存注入・ジョブ型・状態遷移・配信準備・通知再試行の境界をまとめています。
 
@@ -76,7 +78,7 @@ Token は非表示入力で受け取り、アクセスを現在のユーザー�
 
 ## 手動デプロイ
 
-`stateful.template.yaml` がObjectTable・MasterTable・通常キュー・DLQを、`template.yaml` がAPI・Lambda・IAM・Scheduler・ログ・SQSトリガーを管理します。初回はstateful側の変更セットを作成し、内容を確認して適用します。既存のstatefulスタックへMasterTableを追加する場合も、stateful側を先に更新してからアプリ側を更新します。
+`stateful.template.yaml` がObjectTable・MasterTable・通常キュー・DLQを、`template.yaml` がAPI・Lambda・IAM・Scheduler・ログ・SQSトリガーを管理します。アプリ更新時は [現行メッセージ契約の更新手順](docs/command-execution.md#既存環境への段階的な導入) を参照してください。初回はstateful側の変更セットを作成し、内容を確認して適用します。既存のstatefulスタックへMasterTableを追加する場合も、stateful側を先に更新してからアプリ側を更新します。
 
 ```powershell
 .\scripts\deploy-stateful.ps1
@@ -100,6 +102,8 @@ statefulスタックの適用完了後、アプリ側のテスト・Linux arm64 
 完了まで待機して Outputs を表示します。初回作成用の変更セットはスタックを `REVIEW_IN_PROGRESS` の状態にするため、適用が終わるまでは同じ変更セットを使います。初回適用が失敗して `ROLLBACK_COMPLETE` になった場合は、スタックイベントを調べて復旧方針を決めます。
 
 アプリ側はstatefulスタックの `MasterTableName`、`MasterTableArn`、`GatchaTableName`、`GatchaTableArn`、`GatchaQueueUrl`、`GatchaQueueArn`、`GatchaDeadLetterQueueUrl` を読み、CloudFormationパラメーターへ渡します。適用時も現在の出力と変更セットの値を照合します。statefulスタックが未適用・更新中、または必要な出力が不足している場合は停止します。通常のコード更新ではアプリ側だけをデプロイできます。
+
+全コマンドの非同期処理は、version=1 の command・scheduled 形式に対応した受付・Scheduler・ワーカーを組み合わせて更新します。旧形式SQSジョブの受信互換は設けません。関数の論理IDは維持し、物理名は `<StackName>-command-intake` / `<StackName>-command-worker` へ変更します。
 
 通常のデプロイは Discord 側の Endpoint URL・コマンド・旧 Bot のプロセスを変更しません。更新時の旧テンプレートと旧パラメーターは、アプリ側が `dist/deploy-<ID>/previous-*`、stateful側が `dist/deploy-stateful-<ID>/previous-*` に保存します。以前の ZIP も保持するため、障害時はこれらを使って CloudFormation から前の構成へ戻します。ロググループはスタック削除後も保持します。
 
