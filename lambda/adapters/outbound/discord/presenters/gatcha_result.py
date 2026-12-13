@@ -1,29 +1,28 @@
-"""One Components V2 post with attribution, source text, CDN media and uploaded files."""
-import re
+"""取得済みのガチャ結果をDiscordのComponents V2投稿データへ変換する。"""
 from urllib.parse import quote
 
 from domain.errors import TooLarge
 from domain.value_objects.original_post import OriginalPost
-from adapters.outbound.discord.models import original_post
+from adapters.outbound.discord.presenters.user_display import build_avatar_url, format_display_name
 from adapters.shared.discord.component_type import ComponentType
-from adapters.inbound.discord.snowflake import default_avatar_index
 
 
-def payload(message, profile_base, member_id, *, source_url, nickname=None, files=()):
-    # Normalize only at the compatibility boundary; application code supplies OriginalPost.
-    if isinstance(message, dict):
-        message = original_post(message)
-    name = nickname or message.global_name or message.username
-    name = re.sub(r"[\x00-\x1f]", " ", name)
-    name = re.sub(r"([\\`*_{}\[\]()#+.!|>~])", r"\\\1", name)
-    user_id, avatar = message.author_id, message.avatar
-    if isinstance(avatar, str) and re.fullmatch(r"(?:a_)?[0-9a-f]{32}", avatar):
-        icon = f"https://cdn.discordapp.com/avatars/{user_id}/{avatar}.png"
-    else:
-        icon = f"https://cdn.discordapp.com/embed/avatars/{default_avatar_index(user_id)}.png"
+def build_gatcha_result_payload(
+    post: OriginalPost,
+    profile_base: str,
+    member_id: str | None,
+    *,
+    source_url: str,
+    nickname: str | None = None,
+    files=(),
+) -> dict:
+    """元投稿と表示用の補助情報から、送信用ペイロードを構築する。"""
+    name = format_display_name(post.username, global_name=post.global_name, nickname=nickname)
+    user_id = post.author_id
+    icon = build_avatar_url(user_id, post.avatar)
     title = f"# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\n{name}さん (<@{user_id}>) からの投稿\n{source_url}"
-    body = message.content
-    posted = f"-# 元の投稿日時：<t:{int(message.posted_at.timestamp())}:f>"
+    body = post.content
+    posted = f"-# 元の投稿日時：<t:{int(post.posted_at.timestamp())}:f>"
     profile_label = "投稿者のプロフィール"
     if len(title) + len(body) + len(posted) + (len(profile_label) if member_id is not None else 0) > 4000:
         raise TooLarge("text_limit")
@@ -34,7 +33,7 @@ def payload(message, profile_base, member_id, *, source_url, nickname=None, file
     if body:
         components.append({"type": ComponentType.TEXT_DISPLAY, "content": body})
     gallery = [{"media": {"url": attachment.url}, "spoiler": attachment.spoiler}
-               for attachment in message.attachments if attachment.is_gallery]
+               for attachment in post.attachments if attachment.is_gallery]
     if gallery:
         components.append({"type": ComponentType.MEDIA_GALLERY, "items": gallery})
     components.extend({"type": ComponentType.FILE, "file": {"url": "attachment://" + file["filename"]},

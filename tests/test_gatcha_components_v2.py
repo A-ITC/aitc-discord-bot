@@ -12,8 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lambda'))
 from worker_helpers import process
 from adapters.outbound.discord.models import original_post
 from domain.errors import Retryable, TooLarge, UnknownDelivery, WorkUnavailable
-from adapters.outbound.discord.models import OriginalPost
-from adapters.outbound.discord.render import payload
+from adapters.outbound.discord.presenters.gatcha_result import build_gatcha_result_payload
 from adapters.outbound.discord.transport import Discord, MAX_UPLOAD
 from domain.value_objects.history_status import HistoryStatus as Status
 from adapters.shared.discord.component_type import ComponentType as C
@@ -43,12 +42,12 @@ def decode_request(headers, body):
     return json.loads(parts[0].get_payload(decode=True)), parts[1:]
 
 
-class RenderTests(unittest.TestCase):
+class GatchaResultPresenterTests(unittest.TestCase):
     def test_layout_uses_cdn_gallery_then_files_then_original_time(self):
         image, video = attachment(), attachment('SPOILER_clip.mp4', 'video/mp4')
         files = [{'filename': '2-manual.pdf', 'spoiler': False}, {'filename': '3-song.mp3', 'spoiler': True}]
         original = message(attachments=(image, video))
-        result = payload(original, 'https://example.com', 'alice', source_url=ORIGINAL_URL, files=files)
+        result = build_gatcha_result_payload(original_post(original), 'https://example.com', 'alice', source_url=ORIGINAL_URL, files=files)
         parts = result['components'][0]['components']
         self.assertEqual([part['type'] for part in parts],
                          [C.SECTION, C.SEPARATOR, C.TEXT_DISPLAY, C.MEDIA_GALLERY,
@@ -68,35 +67,36 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn('embeds', result)
 
     def test_text_only_post_has_no_empty_gallery_or_file_components(self):
-        parts = payload(message(), 'https://example.com', None, source_url=ORIGINAL_URL)['components'][0]['components']
+        parts = build_gatcha_result_payload(original_post(message()), 'https://example.com', None,
+                                           source_url=ORIGINAL_URL)['components'][0]['components']
         self.assertEqual([part['type'] for part in parts], [C.SECTION, C.SEPARATOR, C.TEXT_DISPLAY, C.TEXT_DISPLAY])
 
     def test_attachments_only_post_has_no_empty_body(self):
-        parts = payload(message(content='', attachments=(attachment(),)), 'https://example.com', None,
-                        source_url=ORIGINAL_URL)['components'][0]['components']
+        parts = build_gatcha_result_payload(original_post(message(content='', attachments=(attachment(),))),
+                                           'https://example.com', None, source_url=ORIGINAL_URL)['components'][0]['components']
         self.assertEqual([part['type'] for part in parts], [C.SECTION, C.SEPARATOR, C.MEDIA_GALLERY, C.TEXT_DISPLAY])
 
     def test_timezone_offsets_describe_the_same_source_instant(self):
-        results = [payload(message(timestamp=stamp), 'https://example.com', None,
-                           source_url=ORIGINAL_URL)['components'][0]['components'][-1]['content']
+        results = [build_gatcha_result_payload(original_post(message(timestamp=stamp)), 'https://example.com', None,
+                                              source_url=ORIGINAL_URL)['components'][0]['components'][-1]['content']
                    for stamp in ('2026-12-08T01:23:45+09:00', '2026-12-07T16:23:45Z')]
         self.assertEqual(results[0], results[1])
         with self.assertRaises(ValueError):
             original_post(message(timestamp='2026-12-08T01:23:45'))
 
     def test_text_budget_includes_attribution_timestamp_and_profile(self):
-        result = payload(message(content=''), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
+        result = build_gatcha_result_payload(original_post(message(content='')), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
         parts = result['components'][0]['components']
         overhead = len(parts[0]['components'][0]['content']) + len(parts[-1]['components'][0]['content']) + len(parts[-3]['content'])
         body = 'あ' * (4000 - overhead)
-        result = payload(message(content=body), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
+        result = build_gatcha_result_payload(original_post(message(content=body)), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
         self.assertEqual(result['components'][0]['components'][2]['content'], body)
         with self.assertRaises(TooLarge):
-            payload(message(content=body + 'あ'), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
+            build_gatcha_result_payload(original_post(message(content=body + 'あ')), 'https://example.com', 'alice', source_url=ORIGINAL_URL)
 
     def test_gallery_limit_and_mime_fallback(self):
         original = original_post(message(attachments=[attachment(f'{i}.png') for i in range(10)]))
-        result = payload(original, 'https://example.com', None, source_url=ORIGINAL_URL)
+        result = build_gatcha_result_payload(original, 'https://example.com', None, source_url=ORIGINAL_URL)
         self.assertEqual(len(result['components'][0]['components'][3]['items']), 10)
         with self.assertRaises(TooLarge):
             original_post(message(attachments=[attachment() for _ in range(11)]))

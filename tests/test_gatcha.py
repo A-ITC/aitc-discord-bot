@@ -30,7 +30,8 @@ from domain.entities.work import Work
 from domain.entities.gatcha_history import GatchaHistory
 from domain.entities.slash_commands_history import SlashCommandsHistory
 from adapters.outbound.discord.transport import Discord, DiscordError
-from adapters.outbound.discord.render import payload
+from adapters.outbound.discord.models import original_post
+from adapters.outbound.discord.presenters.gatcha_result import build_gatcha_result_payload
 from adapters import aws_runtime as runtime
 from fake_dynamodb import MemoryTable
 
@@ -780,7 +781,7 @@ class ProtocolTests(unittest.TestCase):
                    'content': '作品 @everyone', 'timestamp': '2026-01-01T00:00:00Z',
                    'attachments': [{'filename': 'image.png', 'url': 'https://cdn.discordapp.com/attachments/333333333333333333/444444444444444444/image.png', 'content_type': 'image/png'}]}
         files = [{'filename': 'audio.mp3', 'spoiler': False}]
-        result = payload(message, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL, files=files)
+        result = build_gatcha_result_payload(original_post(message), 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL, files=files)
         self.assertEqual(result['flags'], 32768)
         self.assertEqual(result['allowed_mentions'], {'parse': []})
         parts = result['components'][0]['components']
@@ -800,7 +801,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_unmapped_author_has_no_empty_separator_or_profile_section(self):
         message = {'author': {'id': AUTHOR, 'username': 'alice'}, 'timestamp': '2026-01-01T00:00:00Z'}
-        result = payload(message, 'https://a-i-t-c.com', None, source_url=ORIGINAL_URL)
+        result = build_gatcha_result_payload(original_post(message), 'https://a-i-t-c.com', None, source_url=ORIGINAL_URL)
         self.assertEqual(len(result['components'][0]['components']), 3)
 
     def test_author_name_prefers_guild_nickname_then_global_name_then_username(self):
@@ -811,7 +812,7 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(nickname=nickname, global_name=global_name):
                 message = {'author': {'id': AUTHOR, 'username': 'alice', 'global_name': global_name},
                            'content': '作品', 'timestamp': '2026-01-01T00:00:00Z'}
-                result = payload(message, 'https://a-i-t-c.com', None,
+                result = build_gatcha_result_payload(original_post(message), 'https://a-i-t-c.com', None,
                                  source_url=ORIGINAL_URL, nickname=nickname)
                 heading = result['components'][0]['components'][0]['components'][0]['content']
                 self.assertEqual(heading.splitlines()[1], '🎲ガチャ結果')
@@ -897,7 +898,7 @@ class ProtocolTests(unittest.TestCase):
                        {'filename': 'audio.mp3', 'gallery': False, 'spoiler': True, 'data': b'audio-data'}]
         for files in ([], attachments):
             with self.subTest(attachments=bool(files)):
-                outgoing = payload(message, 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
+                outgoing = build_gatcha_result_payload(original_post(message), 'https://a-i-t-c.com', 'alice', source_url=ORIGINAL_URL)
                 with patch('adapters.outbound.discord.transport.request', return_value=(200, b'{"id":"123"}')) as network:
                     Discord('private-bot-token').reply(job(), outgoing, files)
                 headers, body = network.call_args.args[3:5]

@@ -49,12 +49,12 @@ def build_delivery(repositories, discord, lookup, guild_ids, profile_base, *,
     from application.services.delivery_service import DeliveryService
     from domain.services.gatcha_rules import choose
     from application.services.work_preparer import WorkPreparer
-    from adapters.outbound.discord.render import payload
+    from adapters.outbound.discord.presenters.gatcha_result import build_gatcha_result_payload
     from adapters.outbound.discord.gateway import DiscordWorkReader, DiscordWorkPublisher
     from adapters.inbound.discord.snowflake import SnowflakeValidator
     return DeliveryService(sources=repositories.sources, works=repositories.works, timers=repositories.timers,
         history=repositories.gatcha_history, locks=repositories.delivery_locks,
-        preparer=WorkPreparer(DiscordWorkReader(discord), lookup, profile_base, renderer=payload,
+        preparer=WorkPreparer(DiscordWorkReader(discord), lookup, profile_base, renderer=build_gatcha_result_payload,
                              identifiers=SnowflakeValidator()), publisher=DiscordWorkPublisher(discord),
         guild_ids=guild_ids, clock=clock, choose_work=choose_work or choose,
         budget_factory=lambda: TimeBudget(remaining_millis=remaining_millis))

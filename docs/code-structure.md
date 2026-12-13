@@ -24,6 +24,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | ports/ | 保存・取得・公開・通知・キュー・実行状態のインターフェース |
 | ports/execution.py・delivery.py | 通知用・配信用・ワーカー用の実行状態契約、配信履歴の照会、所有者付きロック |
 | adapters/outbound/discord/gateway.py | RESTの辞書を取得情報の型へ変換し、Discord固有エラーを意味別の例外へ変換 |
+| adapters/outbound/discord/presenters/ | 結果ごとのDiscord表示変換。gatcha_result.pyはガチャ結果の投稿データを構築。user_display.pyは表示名の整形・アイコンURLの構築を共通化 |
 | adapters/outbound/dynamodb/・discord/・sqs/・ssm/ | DynamoDB、Discord HTTP・描画・外部データ変換、SQS、Bot Token取得の実装 |
 | adapters/shared/discord/ | Discord のプロトコル Enum・Token の共通形式検証 |
 | composition.py | 具体的な依存とコマンド名対応表を組み立て、遅延生成を設定 |

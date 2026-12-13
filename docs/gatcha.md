@@ -35,7 +35,11 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 - メンション通知は `allowed_mentions: {parse: []}` で抑制します。画像・動画のMedia Galleryには配信時に取得した元投稿のCDN URLをそのまま指定し、ダウンロード・再アップロード・画像動画のサイズによる事前除外を行いません。音声・PDF・ZIPなど、それ以外の添付だけをCDNから取得して再添付し、Fileコンポーネントの `attachment://<filename>` で表示します。Fileコンポーネントは外部URLを直接参照できないためです（[DiscordのMedia Gallery / File仕様](https://docs.discord.com/developers/components/reference#file)）。再添付するファイルは合計24 MiBまで、本文・見出し・日時・プロフィール案内のText Display合計は4000文字までです。投稿先のアップロード上限による確実な拒否でもその回だけ引き直します。本文も添付もない投稿や、埋め込み・スタンプだけの投稿は引き続き対象外です。
 - BotのMasterTableからDiscord IDとWebメンバーIDの対応を読み、既存の `/members-only/members/profile?id=<member-id>` にリンクします。未登録ならボタンを省略し、DynamoDBの障害や不正データなら配信前の再試行に回します。
 
-描画処理 `adapters/outbound/discord/render.py` はコンポーネントのtypeを `adapters/shared/discord/ComponentType` として保持します。DiscordへのJSON送信時に整数の `.value` へ変換します。定義値は [Discord Component Types](https://docs.discord.com/developers/components/reference#component-types) に合わせています。
+ガチャ結果の表示変換は `adapters/outbound/discord/presenters/gatcha_result.py` の `build_gatcha_result_payload()` が担当します。取得Adapterで正規化した `OriginalPost` と取得済みの補助情報から、見出し・本文・メディア・プロフィールを含むComponents V2のペイロードを構築し、表示文字数の上限を検証します。抽選・情報取得・HTTP送信は行いません。他のコマンドに固有の表示変換が必要になった場合は、`presenters/` に結果ごとのモジュールを追加します。
+
+表示名の選択・Markdown用の整形は `presenters/user_display.py` の `format_display_name()`、アイコンURLの構築は同モジュールの `build_avatar_url()` に分けています。いずれも取得済みのユーザー情報を受け取り、通信を行わず、他のPresenterからも利用できます。
+
+コンポーネントのtypeは `adapters/shared/discord/ComponentType` として保持します。DiscordへのJSON送信時に整数の `.value` へ変換します。定義値は [Discord Component Types](https://docs.discord.com/developers/components/reference#component-types) に合わせています。
 
 ## 実行と保存
 
