@@ -5,6 +5,8 @@ import re
 from urllib.parse import urlsplit
 from http.client import HTTPSConnection, HTTPException
 import uuid
+import time
+from application.support.diagnostics import emit, elapsed_ms, log_context, logger, reason_code
 
 from adapters.inbound.discord.snowflake import SNOWFLAKE_DIGITS, snowflake
 from application.support.time_budget import bounded_timeout
@@ -14,7 +16,9 @@ from adapters.shared.discord.component_type import ComponentType
 
 MAX_UPLOAD = 24 * 1024 * 1024
 
-LOGGER = logging.getLogger("discord_bot.gatcha")
+LOGGER = logger("discord_bot.gatcha")
+OPERATIONS = frozenset(("discord_request", "channel_fetch", "source_message_fetch", "member_fetch",
+                        "initial_callback", "result_notification", "public_post"))
 
 # Log only known request field names, never Discord's error messages or values.
 ERROR_FIELDS = frozenset((
@@ -81,7 +85,30 @@ class Discord:
     def __init__(self, token):
         self.token = token
 
-    def call(self, method, path, payload=None, files=(), *, webhook=False, timeout=5):
+    def call(self, method, path, payload=None, files=(), *, webhook=False, timeout=5, operation="discord_request"):
+        started = time.perf_counter()
+        diagnostic = {}
+        with log_context(operation=operation if operation in OPERATIONS else "discord_request",
+                         method=method if method in ("GET", "POST", "PATCH") else "OTHER"):
+            try:
+                result = self._call(method, path, payload, files, webhook=webhook, timeout=timeout, diagnostic=diagnostic)
+            except Exception as error:
+                fallback = {400: "invalid_request", 401: "authentication_failed", 403: "access_denied",
+                            404: "not_found"}.get(diagnostic.get("http_status"), "internal_error")
+                if isinstance(error, (OSError, HTTPException)):
+                    fallback = "discord_transport" if method in ("POST", "PATCH") else "read_transport"
+                if isinstance(error, UnknownDelivery):
+                    level = logging.WARNING if operation == "result_notification" else logging.ERROR
+                else:
+                    level = logging.WARNING if isinstance(error, (Retryable, DiscordError, TooLarge, WorkUnavailable, OSError, HTTPException)) else logging.ERROR
+                emit(LOGGER, level, "discord_failed", error=error, stage="discord_request",
+                     reason_code=reason_code(error, fallback), duration_ms=elapsed_ms(started), **diagnostic)
+                raise
+            emit(LOGGER, logging.DEBUG, "discord_completed", stage="discord_request",
+                 duration_ms=elapsed_ms(started), **diagnostic)
+            return result
+
+    def _call(self, method, path, payload, files, *, webhook, timeout, diagnostic):
         writing = method in ("POST", "PATCH")
         headers = {"User-Agent": "DiscordBot (https://github.com/A-ITC/aitc-discord-bot, 2.0)"}
         if not webhook:
@@ -108,35 +135,38 @@ class Discord:
                 headers["Content-Type"] = "application/json"
                 body = json.dumps(data, ensure_ascii=False, default=_json_default).encode()
         status, raw = request("discord.com", method, "/api/v10" + path, headers, body, writing=writing, timeout=timeout)
+        diagnostic["http_status"] = status
         try:
             result = json.loads(raw) if raw else {}
         except (ValueError, UnicodeError):
             raise (UnknownDelivery("invalid_write_response") if writing else Retryable("invalid_read_response")) from None
+        if isinstance(result, dict):
+            diagnostic["discord_code"] = result.get("code")
+            errors = result.get("errors")
+            diagnostic["invalid_fields"] = sorted(ERROR_FIELDS.intersection(errors)) if isinstance(errors, dict) else []
         if status == 429:
+            if isinstance(result, dict):
+                diagnostic["retry_after_seconds"] = result.get("retry_after")
             raise Retryable("discord_rate_limit")
         if status >= 500:
             raise (UnknownDelivery("discord_write_5xx") if writing else Retryable("discord_read_5xx"))
-        if status == 413 or (status == 400 and result.get("code") in (40005, 50045)):
+        if status == 413 or (status == 400 and isinstance(result, dict) and result.get("code") in (40005, 50045)):
             raise TooLarge("discord_upload_limit")
         if not 200 <= status < 300:
-            errors = result.get("errors")
-            fields = sorted(ERROR_FIELDS.intersection(errors)) if isinstance(errors, dict) else []
-            LOGGER.warning("discord request method=%s status=%s code=%s invalid_fields=%s",
-                           method, status, result.get("code"), ",".join(fields) or "none")
-            raise DiscordError(status, result.get("code"))
+            raise DiscordError(status, diagnostic.get("discord_code"))
         if not isinstance(result, dict):
             raise (UnknownDelivery("invalid_write_response") if writing else Retryable("invalid_read_response"))
         return result
 
     def channel(self, channel_id):
-        return self.call("GET", f"/channels/{snowflake(channel_id)}")
+        return self.call("GET", f"/channels/{snowflake(channel_id)}", operation="channel_fetch")
 
     def message(self, channel_id, message_id):
-        return self.call("GET", f"/channels/{snowflake(channel_id)}/messages/{snowflake(message_id)}")
+        return self.call("GET", f"/channels/{snowflake(channel_id)}/messages/{snowflake(message_id)}", operation="source_message_fetch")
 
     def guild_member(self, guild_id, user_id):
         try:
-            return self.call("GET", f"/guilds/{snowflake(guild_id)}/members/{snowflake(user_id)}")
+            return self.call("GET", f"/guilds/{snowflake(guild_id)}/members/{snowflake(user_id)}", operation="member_fetch")
         except DiscordError as error:
             if error.status == 403 or (error.status == 404 and error.code == 10007):
                 # Nicknames are optional; a departed/inaccessible member must not hide a work.
@@ -146,7 +176,7 @@ class Discord:
     def acknowledge(self, job, payload) -> bool:
         try:
             self.call("POST", f"/interactions/{snowflake(job['id'])}/{job['token']}/callback",
-                      payload, webhook=True, timeout=2)
+                      payload, webhook=True, timeout=2, operation="initial_callback")
         except DiscordError as error:
             if error.status == 400 and error.code == 40060:
                 # Discord retried an interaction whose initial response already exists.
@@ -163,7 +193,7 @@ class Discord:
                 "poll": None,
             }
         return self.call("PATCH", f"/webhooks/{job['application_id']}/{job['token']}/messages/@original",
-                         payload, files, webhook=True, timeout=timeout)
+                         payload, files, webhook=True, timeout=timeout, operation="result_notification")
 
     def post(self, job, payload, files=()):
         return self.call("POST", f"/channels/{snowflake(job['channel_id'])}/messages",
@@ -171,7 +201,7 @@ class Discord:
                              **payload,
                              "nonce": job["id"][:25],
                              "enforce_nonce": True,
-                         }, files)
+                         }, files, operation="public_post")
 
     def attachments(self, post, per_file_limit=MAX_UPLOAD):
         """Keep image/video URLs; download only files that File components must attach."""
@@ -193,12 +223,24 @@ class Discord:
             limit = min(per_file_limit, MAX_UPLOAD - total)
             if type(size) is not int or size < 0 or size > limit:
                 raise TooLarge("attachment_limit")
-            status, data = request(location.hostname, "GET", location.path + ("?" + location.query if location.query else ""),
-                                   {}, limit=limit)
-            if status == 429 or status >= 500:
-                raise Retryable("attachment_unavailable")
-            if status != 200:
-                raise WorkUnavailable()
+            started = time.perf_counter()
+            status = None
+            with log_context(operation="attachment_download", method="GET"):
+                try:
+                    status, data = request(location.hostname, "GET", location.path + ("?" + location.query if location.query else ""),
+                                           {}, limit=limit)
+                    if status == 429 or status >= 500:
+                        raise Retryable("attachment_unavailable")
+                    if status != 200:
+                        raise WorkUnavailable()
+                except Exception as error:
+                    reason = ("discord_rate_limit" if status == 429 else "discord_read_5xx" if status is not None and status >= 500
+                              else reason_code(error, "attachment_unavailable"))
+                    emit(LOGGER, logging.WARNING, "discord_failed", error=error, stage="discord_request",
+                         http_status=status, reason_code=reason, duration_ms=elapsed_ms(started))
+                    raise
+                emit(LOGGER, logging.DEBUG, "discord_completed", stage="discord_request",
+                     http_status=status, duration_ms=elapsed_ms(started))
             total += len(data)
             filename = f"{index}-" + re.sub(r"[^A-Za-z0-9._-]", "_", attachment.filename)[:100]
             result.append({

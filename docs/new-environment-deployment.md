@@ -327,7 +327,7 @@ aws logs tail "/aws/lambda/$($config.StackName)-command-worker" --since 10m --fo
 
 受付Lambdaは `/aws/lambda/<StackName>-command-intake`、定時起動Lambdaは `/aws/lambda/<StackName>-gatcha-scheduler` にログを出力します。初回起動を含め、Discordの初回応答期限内に応答することを実環境で確認します。
 
-gatchaはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に履歴保存・SQS投入を行います。受付ログの `stage=acknowledged` が先、`stage=queued` が後にあることと、ワーカーが仮応答を実行結果へ編集することを確認してください。仮応答後のAWS処理のため受付Lambdaは25秒、API Gatewayの統合は30秒のタイムアウトです。Discordの初回応答期限は3秒のままです。
+全コマンドはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に履歴保存・SQS投入を行います。同じ `job_id` のJSONログで、`event=intake_stage_completed` の `stage=acknowledged` → `receipt_saved` → `queued` と、ワーカーの `event=notification_completed business_status=SUCCESS` を確認してください。HTTPの `processing_status=acknowledged` と業務上の `intake_status=queued` は別項目です。[CloudWatch検索例と障害調査手順](diagnostics.md)に、UNKNOWN・通知期限切れ・定時投入の途中失敗・DLQの確認方法をまとめています。仮応答後のAWS処理のため受付Lambdaは25秒、API Gatewayの統合は30秒のタイムアウトです。Discordの初回応答期限は3秒のままです。
 
 ## 12. 導入時に止まった場合
 

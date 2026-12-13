@@ -76,11 +76,11 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 - 配信準備は作品一覧・成功履歴の取得を含む35秒の共通予算で制限し、Lambdaの残り時間から状態保存用の10秒を予約します。HTTPの各読み取りでも残り時間を確認します。
 - キュー可視性90秒、ワーカー上限60秒、ジョブとロックのリース80秒です。最大受信回数5回でDLQへ移します。DLQを再投入する場合も、期限と送信状態を確認してください。`UNKNOWN` を機械的にリセットしないでください。
 
-キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBやログには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログにはジョブID・結果・例外型と、DiscordのHTTPステータス・数値エラーコード・HTTPメソッド・許可した検証エラーのフィールド名だけを記録し、本文・添付・Token・署名付きURL・APIパス・Discordのエラー説明文を出しません。
+キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBやログには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログは共通のJSON形式で、ジョブID・段階・業務結果・固定の理由コード・安全な例外位置と、AWS・Discordの診断情報を記録します。本文・添付・Token・署名付きURL・APIパス・Discordのエラー説明文・例外本文は出しません。[ログ項目と障害調査手順](diagnostics.md)
 
 ### Discord APIの失敗を調べる
 
-受付ログの `stage=acknowledged` と `stage=queued` は受付・SQS投入の成功を示し、公開投稿の成功は示しません。ワーカー側で同じInteraction IDの `worker job=<id>` または `gatcha job=<id>` を検索します。拒否された操作は `exception_type=ExternalOperationRejected rejection_reason=<理由>`（取得不能の場合は `exception_type=WorkUnavailable`）、ワーカーの受信処理完了は `result=processed` として記録します。SUCCESS / FAILEDなどの最終状態はコマンド・配信履歴を確認します。同じログストリームの `discord request method=... status=... code=... invalid_fields=...` も確認してください。HTTPステータスとDiscordコードは通信Adapterが記録し、Applicationは `authentication_failed`・`access_denied`・`not_found`・`invalid_request`・`rejected` という意味別の理由を扱います。`invalid_fields` は `components`、`flags`、`message_reference` など既知のトップレベル項目だけです。
+受付ログの `stage=acknowledged` と `stage=queued` は受付・SQS投入の成功を示し、公開投稿の成功は示しません。3つのLambdaロググループを選び、同じInteraction IDを `job_id` で検索します。拒否された操作は `event=business_result` の `exception_type` と `reason_code`、業務結果は `business_status` と保存履歴を確認します。ワーカーの `event=record_completed processing_status=processed` は受信処理の完了です。同じjob_idの `event=discord_failed` から `operation`・`http_status`・`discord_code`・`invalid_fields` を確認してください。Applicationは `authentication_failed`・`access_denied`・`not_found`・`invalid_request`・`rejected` という意味別の理由を扱います。`invalid_fields` は `components`、`flags`、`message_reference` など既知のトップレベル項目だけです。[CloudWatchの検索例、UNKNOWN・通知期限切れ・DLQの調査](diagnostics.md)
 
 `403`（コード `50001` / `50013` など）はBotのアクセス権・権限、`401` はBot認証、`404` はチャンネル・メッセージの存在、`400`（コード `50035` など）は送信形式を確認します。利用者への案内もHTTPステータスに応じて分けます。変更前の「Discordの権限・チャンネル設定を確認してください。」はすべてのDiscord API拒否で表示されていたため、旧ログの `FAILED` とこの案内文だけでは権限不足と断定できません。エラーコードの意味は [Discord公式一覧](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) を参照してください。
 

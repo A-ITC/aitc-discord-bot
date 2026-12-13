@@ -34,7 +34,11 @@ class DiscordFailureTests(unittest.TestCase):
                 with self.assertLogs(level='ERROR') as captured:
                     process(fixture.service, job())
                 log = '\n'.join(captured.output)
-                self.assertIn(f'worker job=job1 exception_type=ExternalOperationRejected rejection_reason={reason}', log)
+                record = next(json.loads(r.getMessage()) for r in captured.records
+                              if json.loads(r.getMessage()).get('event') == 'business_result')
+                self.assertEqual(record['exception_type'], 'ExternalOperationRejected')
+                self.assertEqual(record['reason_code'], reason)
+                self.assertEqual(record['business_status'], 'FAILED')
                 self.assertNotIn('test-token', log)
                 self.assertIn(guidance, fixture.discord.reply.call_args.args[1]['content'])
                 self.assertEqual(fixture.state(), 'FAILED')
@@ -68,7 +72,9 @@ class DiscordFailureTests(unittest.TestCase):
             with self.assertRaises(DiscordError):
                 Discord(secret).reply(job(token=secret), {'content': secret})
         log = '\n'.join(captured.output)
-        self.assertIn('method=PATCH status=400 code=50035 invalid_fields=components,flags', log)
+        record = json.loads(captured.records[0].getMessage())
+        self.assertEqual((record['method'], record['http_status'], record['discord_code']), ('PATCH', 400, 50035))
+        self.assertEqual(record['invalid_fields'], ['components', 'flags'])
         for value in (secret, '/webhooks/', 'Authorization', 'INVALID'):
             self.assertNotIn(value, log)
 
@@ -77,4 +83,6 @@ class DiscordFailureTests(unittest.TestCase):
                 self.assertLogs(level='WARNING') as captured:
             with self.assertRaises(DiscordError):
                 Discord('test-token').post(job(), {'content': 'work'})
-        self.assertIn('method=POST status=403 code=50013 invalid_fields=none', captured.output[0])
+        record = json.loads(captured.records[0].getMessage())
+        self.assertEqual((record['method'], record['http_status'], record['discord_code']), ('POST', 403, 50013))
+        self.assertEqual(record['invalid_fields'], [])

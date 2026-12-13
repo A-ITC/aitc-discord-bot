@@ -163,7 +163,8 @@ class CallbackIntakeTests(unittest.TestCase):
         self.aws.assert_not_called()
         self.queue.send_message.assert_not_called()
         self.assertEqual(self.table.items, {})
-        self.assertIn('status=404 code=10062', '\n'.join(logs.output))
+        records = [json.loads(r.getMessage()) for r in logs.records]
+        self.assertTrue(any(r.get('http_status') == 404 and r.get('discord_code') == 10062 for r in records))
         self.assertNotIn(self.request['token'], '\n'.join(logs.output))
 
     def test_aws_initialization_failure_edits_placeholder_and_returns_empty_202(self):
@@ -179,21 +180,31 @@ class CallbackIntakeTests(unittest.TestCase):
 
     def test_history_failure_does_not_enqueue_and_marks_known_failure(self):
         self.enter(patch.object(self.repositories.slash_commands_history, 'receive', side_effect=RuntimeError('storage')))
-        with self.assertLogs(level='INFO'):
+        with self.assertLogs(level='INFO') as captured:
             response = self.invoke()
         self.assertEqual(response['statusCode'], 202)
         self.assertIs(self.record().status, HistoryStatus.FAILED)
         self.queue.send_message.assert_not_called()
         self.assertEqual(self.events, ['callback', 'aws', 'error_reply'])
+        records = [json.loads(r.getMessage()) for r in captured.records]
+        summary = next(r for r in records if r['event'] == 'http_completed')
+        self.assertEqual((summary['processing_status'], summary['intake_status']), ('acknowledged', 'receipt_failed'))
+        self.assertTrue(any(r['stage'] == 'acknowledged' for r in records))
+        self.assertFalse(any(r['stage'] == 'queued' for r in records))
 
     def test_uncertain_queue_send_preserves_retry_and_warns_that_processing_may_continue(self):
         self.queue.send_message.side_effect = RuntimeError('private-queue-details')
-        with self.assertLogs(level='INFO'):
+        with self.assertLogs(level='INFO') as captured:
             response = self.invoke()
         self.assertEqual(response['statusCode'], 202)
         self.assertIs(self.record().status, HistoryStatus.RETRY)
         self.assertEqual(self.record().result, 'intake_failure')
         self.assertIn('処理が続く可能性', json.loads(self.network.call_args.args[4])['content'])
+        records = [json.loads(r.getMessage()) for r in captured.records]
+        summary = next(r for r in records if r['event'] == 'http_completed')
+        self.assertEqual((summary['http_status'], summary['intake_status']), (202, 'enqueue_unknown'))
+        self.assertTrue(any(r['stage'] == 'receipt_saved' for r in records))
+        self.assertFalse(any(r['stage'] == 'queued' for r in records))
 
     def test_worker_success_during_uncertain_send_is_not_overwritten_with_intake_error(self):
         service, discord = self.worker()
@@ -224,7 +235,7 @@ class CallbackIntakeTests(unittest.TestCase):
         with self.assertLogs(level='INFO') as logs:
             self.assertEqual(self.invoke()['statusCode'], 202)
         self.assertEqual(self.network.call_count, 2)
-        self.assertIn('stage=error_reply', '\n'.join(logs.output))
+        self.assertTrue(any(json.loads(r.getMessage()).get('stage') == 'error_reply' for r in logs.records))
         self.assertNotIn(self.request['token'], '\n'.join(logs.output))
 
     def test_callback_path_imports_no_aws_sdk_in_a_fresh_process(self):

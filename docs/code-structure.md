@@ -14,6 +14,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
 | application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
 | application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
+| application/support/diagnostics.py | 標準ライブラリだけを使うJSONログ、呼び出し・ジョブ単位の相関情報、安全な理由コード・例外位置・診断情報の抽出 |
 | application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
 | application/services/execution.py・result_notifier.py | リース、状態遷移、操作結果の通知と通知だけの再試行 |
 | application/services/delivery_service.py・work_preparer.py | 抽選・作品準備・公開送信の調整 |

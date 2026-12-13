@@ -18,6 +18,7 @@ def check(path):
                          "adapters/outbound/discord/gateway.py",
                          "adapters/inbound/sqs/scheduled_message.py",
                          "application/usecases/command_worker_usecase.py", "domain/value_objects/command.py",
+                         "application/support/diagnostics.py",
                          "domain/strategies/command_dispatcher.py", "domain/strategies/strategy.py",
                          "domain/strategies/ping_strategy.py",
                          *(f"domain/strategies/{name}_strategy.py" for name in (

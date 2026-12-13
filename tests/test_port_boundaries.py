@@ -1,5 +1,6 @@
 """Portだけを満たす実装への差し替えと、Discord境界の変換を検証する。"""
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -216,7 +217,7 @@ class ConsumerContractTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertLogs("application.usecases.command_worker_usecase", "ERROR") as logs:
                 fixture.execute()
             self.assertIs(fixture.execution.record.status, Status.FAILED)
-            self.assertIn(f"rejection_reason={reason.value}", "\n".join(logs.output))
+            self.assertEqual(json.loads(logs.records[0].getMessage())["reason_code"], reason.value)
             self.assertNotIn("discord_status", "\n".join(logs.output))
 
 

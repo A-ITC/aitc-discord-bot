@@ -2,6 +2,9 @@
 from collections.abc import Callable
 import logging
 import time
+from application.support.diagnostics import (
+    emit, elapsed_ms, job_fields, log_context, logger, reason_code, set_context,
+)
 
 from application.dto.command_worker_dto import (
     CommandContext, CommandWorkerInput, CommandWorkerOutput, ExecutionPlan,
@@ -18,7 +21,7 @@ from ports.command_worker import CommandDispatcher, ResultNotifier, WorkDelivery
 from ports.execution import CommandExecution
 from domain.errors import RejectionReason
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logger(__name__)
 
 
 class CommandWorkerUseCase:
@@ -36,6 +39,19 @@ class CommandWorkerUseCase:
         self.clock = clock
 
     def execute(self, request: CommandWorkerInput) -> CommandWorkerOutput:
+        started = time.perf_counter()
+        with log_context(**job_fields(request.job, request.action), stage="planning", retry_scope="business"):
+            emit(LOGGER, logging.INFO, "worker_started")
+            try:
+                return self._execute(request)
+            except Exception as error:
+                reason = reason_code(error, "internal_error")
+                emit(LOGGER, logging.WARNING if isinstance(error, Retryable) or reason == "aws_throttled" else logging.ERROR,
+                     "worker_retry", error=error, reason_code=reason,
+                     processing_status="retry", duration_ms=elapsed_ms(started))
+                raise
+
+    def _execute(self, request: CommandWorkerInput) -> CommandWorkerOutput:
         job = request.job
         if job.get("kind") not in ("command", "scheduled"):
             raise ValueError("Unsupported worker message")
@@ -56,20 +72,25 @@ class CommandWorkerUseCase:
         elif job["kind"] == "scheduled":
             plan = ExecutionPlan(job, lambda execution: self.delivery.deliver(job, execution), posting=True)
         job = plan.job
+        set_context(**job_fields(job), stage="execution_init")
         execution = self.execution_for(history_identity(job))
         try:
             self._process(plan, execution, failure)
         finally:
             if plan.posting and job["action"]["sub_command"] == "draw":
-                record = execution.read()
-                if record is not None:
-                    values = {"status": record.status}
-                    if record.lease_until is not None:
-                        values["leaseUntil"] = record.lease_until
-                    if record.result is not None:
-                        values["result"] = record.result
-                    self.command_history.update_pending(execution.identity,
-                        after_delivery=isinstance(record, GatchaHistory) and record.posted_message_id is not None, **values)
+                try:
+                    record = execution.read()
+                    if record is not None:
+                        values = {"status": record.status}
+                        if record.lease_until is not None:
+                            values["leaseUntil"] = record.lease_until
+                        if record.result is not None:
+                            values["result"] = record.result
+                        self.command_history.update_pending(execution.identity,
+                            after_delivery=isinstance(record, GatchaHistory) and record.posted_message_id is not None, **values)
+                except Exception:
+                    set_context(stage="command_history")
+                    raise
         return CommandWorkerOutput(job_id=job["id"])
 
     @staticmethod
@@ -79,11 +100,14 @@ class CommandWorkerUseCase:
     def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure):
         job = plan.job
         now = int(self.clock())
+        set_context(stage="history_read")
         record = execution.read()
         if record is not None:
             if record.status.is_terminal:
+                self._log_terminal(record)
                 return
             if record.status == Status.NOTIFYING:
+                set_context(stage="notification", retry_scope="notification")
                 self.notifier.send(job, execution)
                 return
             if record.status == Status.DELIVERED:
@@ -94,23 +118,28 @@ class CommandWorkerUseCase:
                     raise ValueError("Sending history must have a lease")
                 if now <= record.lease_until:
                     raise Retryable("delivery_in_progress")
-                execution.unknown("worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
-                                  else "worker_interrupted_during_send")
+                self._unknown(execution, "worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
+                              else "worker_interrupted_during_send")
                 return
+        set_context(stage="claim")
         if execution.claim(now) is None:
             current = execution.read()
             if current is None or not current.status.is_terminal:
                 raise Retryable("job_busy")
+            self._log_terminal(current)
             return
         if now > job["deadline"]:
+            emit(LOGGER, logging.INFO, "business_result", business_status="EXPIRED", reason_code="deadline_exceeded")
             if plan.posting and job["action"]["sub_command"] == "auto":
                 execution.expire()
             else:
                 execution.begin_notification("処理期限を過ぎたため実行できませんでした。時間をおいて再実行してください。",
                     Status.EXPIRED, result="deadline_exceeded")
+                set_context(stage="notification", retry_scope="notification")
                 self.notifier.send(job, execution)
             return
         try:
+            set_context(stage="business", retry_scope="business")
             if failure is not None:
                 raise failure
             text = plan.run(execution)
@@ -120,10 +149,10 @@ class CommandWorkerUseCase:
                     self._finish_delivery(job, execution)
             else:
                 execution.begin_notification(text, Status.SUCCESS, result="completed")
+                set_context(stage="notification", retry_scope="notification")
                 self.notifier.send(job, execution)
-        except UnknownDelivery:
-            execution.unknown("discord_delivery_unknown")
-            LOGGER.error("worker job=%s result=UNKNOWN", job["id"])
+        except UnknownDelivery as error:
+            self._unknown(execution, "discord_delivery_unknown", error)
         except Retryable:
             current = execution.read()
             if current is not None and current.status in (Status.RUNNING, Status.SENDING):
@@ -135,9 +164,11 @@ class CommandWorkerUseCase:
                 raise
             if isinstance(error, InvalidCommand):
                 text = str(error)
+                emit(LOGGER, logging.INFO, "business_result", business_status="FAILED",
+                     reason_code="unsupported_command" if isinstance(error, UnsupportedCommand) else "invalid_command")
             else:
-                LOGGER.error("worker job=%s exception_type=%s rejection_reason=%s",
-                             job["id"], type(error).__name__, error.reason.value)
+                emit(LOGGER, logging.ERROR, "business_result", error=error, business_status="FAILED",
+                     reason_code=error.reason.value)
                 text = {
                     RejectionReason.AUTHENTICATION_FAILED: "Botの認証に失敗しました。管理者はBot Tokenの設定を確認してください。",
                     RejectionReason.ACCESS_DENIED: "Discordの権限・チャンネル設定を確認してください。",
@@ -151,16 +182,28 @@ class CommandWorkerUseCase:
                 if isinstance(error, UnsupportedCommand):
                     result = "unsupported_command"
                 execution.begin_notification(text, Status.FAILED, result=result)
+                set_context(stage="notification", retry_scope="notification")
                 self.notifier.send(job, execution)
-        except Exception:
+        except Exception as error:
             current = execution.read()
             if current is not None and current.status == Status.SENDING:
-                execution.unknown("storage_or_worker_failure_after_send_started")
-                LOGGER.error("worker job=%s result=UNKNOWN", job["id"])
+                self._unknown(execution, "storage_or_worker_failure_after_send_started", error)
                 return
             if current is not None and current.status == Status.RUNNING:
                 execution.retry()
             raise
+
+    @staticmethod
+    def _log_terminal(record):
+        emit(LOGGER, logging.ERROR if record.status == Status.UNKNOWN else logging.INFO,
+             "worker_terminal", status=record.status.value, business_status=record.status.value,
+             reason_code=reason_code_from_record(record), manual_review=record.status == Status.UNKNOWN)
+
+    @staticmethod
+    def _unknown(execution, reason, error=None):
+        execution.unknown(reason)
+        emit(LOGGER, logging.ERROR, "business_result", error=error, business_status="UNKNOWN",
+             status="UNKNOWN", reason_code=reason, manual_review=True)
 
     def _finish_delivery(self, job, execution: CommandExecution):
         if job["action"]["sub_command"] == "auto":
@@ -171,4 +214,11 @@ class CommandWorkerUseCase:
             raise ValueError("Incomplete delivery state")
         result_url = f"https://discord.com/channels/{job['guild_id']}/{job['channel_id']}/{record.posted_message_id}"
         execution.begin_notification(f"ガチャ結果を投稿しました。\n{result_url}", Status.SUCCESS, result="completed")
+        set_context(stage="notification", retry_scope="notification")
         self.notifier.send(job, execution)
+
+
+def reason_code_from_record(record):
+    # Persisted results are not arbitrary log strings either.
+    from application.support.diagnostics import REASONS
+    return record.result if isinstance(record.result, str) and record.result in REASONS else "terminal"

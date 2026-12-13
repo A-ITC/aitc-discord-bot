@@ -3,6 +3,8 @@ from collections.abc import Callable
 from datetime import timedelta, timezone
 import hashlib
 import time
+import logging
+from application.support.diagnostics import emit, elapsed_ms, job_fields, log_context, logger, set_context
 
 from application.dto.command_worker_dto import ScheduledMessage
 from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput, GatchaSchedulerOutput
@@ -11,6 +13,7 @@ from ports.gatcha_scheduler import ActiveTimers
 from ports.job_queue import JobQueue
 
 JST = timezone(timedelta(hours=9))
+LOGGER = logger(__name__)
 
 
 class GatchaSchedulerUseCase:
@@ -22,6 +25,21 @@ class GatchaSchedulerUseCase:
         self.clock = clock
 
     def execute(self, request: GatchaSchedulerInput) -> GatchaSchedulerOutput:
+        started = time.perf_counter()
+        with log_context(scheduled_at=int(request.scheduled_at.timestamp()), queued_count=0, stage="schedule_window"):
+            emit(LOGGER, logging.INFO, "scheduler_started")
+            try:
+                result = self._execute(request)
+            except Exception as error:
+                emit(LOGGER, logging.ERROR, "scheduler_failed", error=error, reason_code="internal_error",
+                     duration_ms=elapsed_ms(started))
+                raise
+            reason = result.result if result.result != "queued" else "queued" if result.queued else "no_targets"
+            emit(LOGGER, logging.INFO, "scheduler_completed", reason_code=reason,
+                 queued_count=result.queued, duration_ms=elapsed_ms(started))
+            return result
+
+    def _execute(self, request):
         stamp = request.scheduled_at
         scheduled_at = int(stamp.timestamp())
         now = int(self.clock())
@@ -30,6 +48,7 @@ class GatchaSchedulerUseCase:
         local = stamp.astimezone(JST)
         slot = ScheduleSlot(day=local.weekday(), hour=local.hour)
         queued = 0
+        set_context(stage="timer_scan")
         for timer in self.timers.list_active():
             if not timer.active or timer.guild_id not in self.guild_ids or slot not in timer.slots:
                 continue
@@ -51,6 +70,14 @@ class GatchaSchedulerUseCase:
                 "deadline": scheduled_at + 300,
                 "timer_version": timer.version,
             }
-            self.queue.enqueue(job)
-            queued += 1
+            with log_context(**job_fields(job), stage="enqueue", queued_count=queued):
+                try:
+                    self.queue.enqueue(job)
+                except Exception as error:
+                    emit(LOGGER, logging.ERROR, "scheduler_enqueue_failed", error=error,
+                         reason_code="enqueue_unknown")
+                    raise
+                queued += 1
+                emit(LOGGER, logging.INFO, "scheduler_job_queued", stage="queued", queued_count=queued)
+            set_context(queued_count=queued)
         return GatchaSchedulerOutput(queued=queued)
