@@ -20,7 +20,7 @@ $global:aitcDeployTestState = @{
         GatchaDeadLetterQueueUrl='https://sqs.ap-northeast-1.amazonaws.com/123456789012/gatcha-dlq'
     }
     WrongStatefulOutput=$false;ReviewedEnvironment='prod';Existing=$false;LintCalls=0;TestCalls=0;BuildCalls=0;FailLint=$false;NoChanges=$false
-    CreatedParameters=@();CreatedArguments=@()
+    CreatedParameters=@();CreatedArguments=@();DescribeErrorCode=$null
 }
 function aws {
     $state = $global:aitcDeployTestState
@@ -29,6 +29,10 @@ function aws {
     $value = switch ("$($args[0]) $($args[1])") {
         'sts get-caller-identity' { @{Account='123456789012'} }
         'cloudformation describe-change-set' {
+            if ($state.DescribeErrorCode) {
+                $global:LASTEXITCODE = 254
+                return "An error occurred ($($state.DescribeErrorCode)) when calling the DescribeChangeSet operation: private stderr must not be printed"
+            }
             $parameters = if ($args[3] -eq 'bot-prod-stateful') { @(@{ParameterKey='Environment';ParameterValue=$state.ReviewedEnvironment}) } else { @(
                 @{ParameterKey='DiscordApplicationId';ParameterValue=$(if ($state.WrongApplication) {'999999999999999999'} else {'111111111111111111'})},
                 @{ParameterKey='DiscordPublicKey';ParameterValue=('a'*64)},
@@ -74,6 +78,15 @@ function uv {
     $global:LASTEXITCODE = if ($global:aitcDeployTestState.FailLint) { 1 } else { 0 }
 }
 try {
+    foreach ($errorCode in 'ChangeSetNotFound','ValidationError','AccessDenied') {
+        $global:aitcDeployTestState.DescribeErrorCode = $errorCode
+        $global:aitcDeployTestState.Requests = @()
+        $caught = $null
+        try { & (Join-Path $projectRoot 'scripts/deploy-stateful.ps1') -ConfigPath $configPath -ExecuteChangeSet 'missing-stateful' } catch { $caught = $_ }
+        if ($null -eq $caught -or $caught.ToString() -notmatch "exit 254; AWS error: $errorCode" -or $caught.ToString() -match 'private stderr') { throw 'Describe failure must report the service code without disclosing output' }
+        if (@($global:aitcDeployTestState.Requests | Where-Object { $_ -like 'cloudformation execute*' -or $_ -like 'cloudformation wait *' }).Count) { throw 'Describe failure must prevent execution and waiting' }
+    }
+    $global:aitcDeployTestState.DescribeErrorCode = $null
     foreach ($status in 'REVIEW_IN_PROGRESS','CREATE_COMPLETE','UPDATE_ROLLBACK_COMPLETE') {
         $global:aitcDeployTestState.Status = $status
         $global:aitcDeployTestState.Requests = @()

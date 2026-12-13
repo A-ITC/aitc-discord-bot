@@ -30,7 +30,13 @@ function Read-BotConfig {
 function Invoke-AwsJson {
     param([hashtable]$Config, [string[]]$Arguments)
     $output = & aws @Arguments --profile $Config.AwsProfile --region $Config.AwsRegion --no-cli-pager --output json 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "AWS operation failed: $($Arguments[0]) $($Arguments[1]) (exit $LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) {
+        $exitCode = $LASTEXITCODE
+        # Keep service error codes for diagnosis without exposing response bodies or secrets.
+        $errorCode = [regex]::Match(($output -join "`n"), 'An error occurred \(([A-Za-z][A-Za-z0-9_.-]*)\) when calling ')
+        $detail = if ($errorCode.Success) { "; AWS error: $($errorCode.Groups[1].Value)" } else { '' }
+        throw "AWS operation failed: $($Arguments[0]) $($Arguments[1]) (exit $exitCode$detail)"
+    }
     $text = $output -join "`n"
     if (-not [string]::IsNullOrWhiteSpace($text)) {
         return ConvertFrom-Json -InputObject $text -AsHashtable -Depth 100

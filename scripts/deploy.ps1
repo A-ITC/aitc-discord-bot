@@ -24,6 +24,7 @@ $identity = Invoke-AwsJson $config @('sts','get-caller-identity')
 Write-Host "Account=$($identity.Account) Region=$($config.AwsRegion) Stack=$stackName Template=$templateName"
 
 if ($ExecuteChangeSet) {
+    Write-Host "ChangeSet=$ExecuteChangeSet"
     $change = Invoke-AwsJson $config @('cloudformation','describe-change-set','--stack-name',$stackName,'--change-set-name',$ExecuteChangeSet)
     if ($change.Status -ne 'CREATE_COMPLETE' -or $change.ExecutionStatus -ne 'AVAILABLE') { throw 'Change set is not ready to execute' }
     foreach ($name in $expected.Keys) {

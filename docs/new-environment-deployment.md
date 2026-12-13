@@ -335,6 +335,7 @@ gatchaはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に�
 | --- | --- |
 | アプリデプロイがstateful確認で停止する | statefulスタックが適用済みか、設定のアカウント・リージョン・スタック名、MasterTableを含む7つのOutputs |
 | テーブル名の重複で作成できない | 同じEnvironmentのテーブルやRetainされたテーブルが既に存在していないか |
+| `describe-change-set` が `exit 254` で停止する | AWSエラー種別、変更セット名、作成時と同じアカウント・リージョン・スタックか、`cloudformation:DescribeChangeSet` 権限 |
 | 変更セットのパラメーター不一致 | 作成時と適用時に同じ設定ファイルを使っているか。変更した場合は変更セットを見直す |
 | Endpoint URLの検証に失敗する | `/interactions` を含むURL、Application IDとPublic Key、受付Lambdaのログ |
 | コマンド同期が失敗する | TokenとApplication IDの組み合わせ、Botの各サーバーへの導入、AWS CLI履歴設定、SSM／KMS権限 |
@@ -344,6 +345,16 @@ gatchaはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に�
 | 配信可能な作品がない | 有効な登録元チャンネルと登録作品、チャンネル権限、MESSAGE CONTENT INTENT、本文・添付・容量 |
 | 抽選受付後に投稿されない | ワーカーログ、SQS・DLQ、SSM Token、MasterTableのGetItem権限・対応データ、Botの投稿権限 |
 | 履歴が `UNKNOWN` | 実際のDiscord投稿と照合する。重複投稿を防ぐため機械的に再実行可能状態へ戻さない |
+
+`describe-change-set` の `exit 254` は、変更セットの参照要求にAWSがエラーを返したことを示します。この参照に失敗した実行では、変更セットの適用には進んでいません。スクリプトはAWSエラーコードを表示しますが、応答本文は表示しません。詳細は、同じ設定と変更セット名で以下の参照コマンドを直接実行して確認します。
+
+```powershell
+$config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+aws cloudformation describe-change-set --stack-name $config.StatefulStackName --change-set-name $statefulChangeSet --profile $config.AwsProfile --region $config.AwsRegion --no-cli-pager
+aws cloudformation list-change-sets --stack-name $config.StatefulStackName --profile $config.AwsProfile --region $config.AwsRegion --query 'Summaries[].{Name:ChangeSetName,Status:Status,ExecutionStatus:ExecutionStatus}' --output table --no-cli-pager
+```
+
+設定の `StatefulStackName` を省略している場合は、`--stack-name` に `"$($config.StackName)-stateful"` を指定します。`ChangeSetNotFound` なら名前と参照先を、`ValidationError` ならAWSの詳細メッセージを、`AccessDenied` なら実行者の権限を確認します。変更セット名はstateful側の作成結果を使い、アプリ側の名前や手順書のプレースホルダーと取り違えないでください。見つからない場合はアカウント・リージョン・スタックを確認してから、作成・レビューの手順へ戻ります。
 
 CloudFormation適用失敗時はスタックイベントを確認します。初回作成に失敗して `ROLLBACK_COMPLETE` になった場合は、その状態に対する復旧方針を決めてから再作成します。DynamoDBと両SQSキュー、ログはRetain対象なので、スタックの削除だけで全リソースが消える構成ではありません。
 
