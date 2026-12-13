@@ -74,7 +74,7 @@ class CallbackIntakeTests(unittest.TestCase):
 
     def worker(self):
         discord = Mock()
-        discord.channel.return_value = {'guild_id': GUILD_ID, 'type': 0}
+        discord.channel.return_value = {'id': CHANNEL, 'guild_id': GUILD_ID, 'type': 0}
         service = Service(self.repositories, discord, Mock(), GUILD_ID, {GUILD_ID}, 'https://example.com', clock=lambda: NOW)
         return service, discord
 
@@ -134,7 +134,7 @@ class CallbackIntakeTests(unittest.TestCase):
         self.aws.assert_not_called()
         self.queue.send_message.assert_not_called()
         self.assertEqual(self.table.items, {})
-        self.assertIn('discord_code=10062', '\n'.join(logs.output))
+        self.assertIn('status=404 code=10062', '\n'.join(logs.output))
         self.assertNotIn(self.request['token'], '\n'.join(logs.output))
 
     def test_aws_initialization_failure_edits_placeholder_and_returns_empty_202(self):

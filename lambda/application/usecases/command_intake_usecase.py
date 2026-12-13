@@ -3,7 +3,6 @@ from collections.abc import Callable
 import logging
 
 from application.dto.command_intake_dto import CommandIntakeInput, CommandIntakeOutput, ReplyTarget
-from application.mappers.history_identity_mapper import history_identity
 from ports.command_history import CommandHistory
 from ports.interaction_responder import InteractionResponder
 from ports.job_queue import JobQueue
@@ -20,7 +19,7 @@ class CommandIntakeUseCase:
 
     def execute(self, request: CommandIntakeInput) -> CommandIntakeOutput:
         job = request.message
-        identity = history_identity(job)
+        identity = request.identity
         target: ReplyTarget = {name: job[name] for name in ("id", "application_id", "token")}
         # 履歴ファクトリーを解決する前に初回応答を完了する。
         newly_acknowledged = self.responder.acknowledge(target, {"type": 5, "data": {"flags": 64}})

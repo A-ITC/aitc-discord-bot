@@ -1,35 +1,24 @@
 """Safe, stable metadata for every accepted application command."""
-from adapters.config import SNOWFLAKE
+from adapters.inbound.discord.snowflake import is_snowflake, timestamp_ms
 from adapters.inbound.discord.interaction_types import command_data
 from adapters.inbound.http.responses import RequestError
-from adapters.shared.discord.application_command_type import ApplicationCommandType
-from adapters.shared.discord.command_option_type import CommandOptionType
+from adapters.inbound.discord.command_mapper import command_action as mapped_action
 
 
 def command_action(data):
-    data = command_data(data)
-    name = data["name"]
-    if data["type"] == ApplicationCommandType.MESSAGE and name in ("gatcha register", "gatcha remove"):
-        command, sub_command = name.split(" ", 1)
-        return {"command": command, "sub_command": sub_command}
-    path = []
-    options = data.get("options")
-    # Only command/subcommand names are durable; never copy arbitrary option values.
-    for _ in range(2):
-        if not isinstance(options, list) or len(options) != 1:
-            break
-        option = options[0]
-        if (option["type"] not in (CommandOptionType.SUB_COMMAND, CommandOptionType.SUB_COMMAND_GROUP)
-                or not isinstance(option.get("name"), str)):
-            break
-        path.append(option["name"])
-        options = option.get("options")
-    return {"command": name, "sub_command": " ".join(path)}
+    action = mapped_action(command_data(data))
+    return {"command": action.command, "sub_command": action.sub_command}
+
+
+def message_identity(message):
+    """受信境界で、検証済みメッセージから資格情報を持たない識別情報を作る。"""
+    from application.mappers.history_identity_mapper import execution_job, history_identity
+    return history_identity(execution_job(message, mapped_action(message["data"])))
 
 
 def history_job(interaction):
     values = {name: interaction.get(name) for name in ("id", "guild_id", "channel_id")}
-    if any(not isinstance(value, str) or not SNOWFLAKE.fullmatch(value) for value in values.values()):
+    if any(not is_snowflake(value) for value in values.values()):
         raise RequestError(400, "invalid_command_context")
     return {**values, "action": command_action(interaction["data"]),
-            "timestamp": (int(values["id"]) >> 22) + 1420070400000, "args": {}}
+            "timestamp": timestamp_ms(values["id"]), "args": {}}

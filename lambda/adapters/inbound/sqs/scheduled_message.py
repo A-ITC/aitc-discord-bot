@@ -1,6 +1,6 @@
 """Validate the current Scheduler message, without accepting unversioned jobs."""
 from application.dto.command_worker_dto import ScheduledMessage
-from domain.services.gatcha_rules import snowflake
+from adapters.inbound.discord.snowflake import snowflake
 
 
 def decode_scheduled_message(value: object) -> ScheduledMessage:

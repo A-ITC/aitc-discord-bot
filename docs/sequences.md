@@ -36,7 +36,7 @@ sequenceDiagram
         Note right of Intake: 元の本文で署名・時刻を検証後、JSON と種別を解析
         Intake->>Intake: dispatch で Application ID・許可サーバー・実行コンテキストを確認
         Intake->>Intake: accept → prepare で CommandMessage を作成
-        Note right of Intake: version=1、kind=command<br/>data の階層を保持し、CommandIntakeInput に格納
+        Note right of Intake: version=1、kind=command<br/>data の階層をSQS用に保持<br/>操作名を変換し、HistoryIdentity とともに CommandIntakeInput に格納
         Intake->>Accept: execute(CommandIntakeInput)
         Accept->>Discord: POST /api/v10/interactions/id/token/callback<br/>type=5、data.flags=64
         Discord-->>Accept: HTTP 204（仮応答を受付）
@@ -59,7 +59,7 @@ sequenceDiagram
         Mapping->>Worker: Records 配列を持つイベントで起動
         Worker->>Worker: runtime.aws → worker_service で依存を組み立て
         Worker->>Worker: eventSource 確認 → JSON 解析 → worker_input
-        Note right of Worker: version・kind・本文形式を検証<br/>data を Command(name, options) に変換
+        Note right of Worker: version・kind・本文形式を検証<br/>同じ階層解釈で Command(name, options) と<br/>履歴用 CommandAction を生成
         Worker->>Execute: execute(CommandWorkerInput)
         Execute->>Execute: CommandPlanner.execute → CommandDispatcher.select(name)
         Execute->>Strategy: validate(options, context)
@@ -75,7 +75,7 @@ sequenceDiagram
         else gatcha の管理コマンド
             opt チャンネル・投稿の確認が必要な操作
                 Strategy->>Discord: 対象チャンネル・投稿を取得して確認
-                Discord-->>Strategy: 対象データ
+                Discord-->>Strategy: 取得Adapterが ChannelInfo・SourceMessage へ変換
             end
             Strategy->>DB: Repository 経由で世代付きの保存・停止
             DB-->>Strategy: 操作の適用結果
@@ -84,7 +84,7 @@ sequenceDiagram
             Strategy->>Delivery: GatchaDrawStrategy から deliver を呼び出す
             Delivery->>DB: 配信ロック取得、候補・直近履歴の取得
             Delivery->>Discord: 元投稿・投稿者情報・必要な添付を取得
-            Discord-->>Delivery: 作品準備用のデータ
+            Discord-->>Delivery: 取得Adapterが SourceMessage・MemberInfo へ変換<br/>OriginalPost の正規化もAdapter内で完了
             Note right of Delivery: 候補を準備し、投稿内容を生成
             Delivery->>DB: 登録元・作品が現在も有効かを再確認
             Delivery->>DB: Execution.sending（RUNNING → SENDING）
@@ -179,4 +179,4 @@ sequenceDiagram
 - [実行計画の作成](../lambda/application/services/command_planner.py)
 - [公開配信](../lambda/application/services/delivery_service.py)
 - [結果通知](../lambda/application/services/result_notifier.py)
-- [SQS メッセージ仕様](../docs/message.md)
+- [SQS メッセージ仕様](message.md)

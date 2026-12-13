@@ -11,6 +11,7 @@ from application.mappers.history_identity_mapper import history_identity
 from adapters.config import Config
 from adapters.inbound.discord.interactions import dispatch
 from adapters.inbound.sqs.messages import prepare
+from adapters.outbound.discord.gateway import DiscordWorkPublisher, DiscordInteractionResponder
 from application.support.time_budget import TimeBudget
 from domain.errors import Retryable, UnknownDelivery
 from domain.value_objects.history_identity import HistoryIdentity
@@ -97,8 +98,8 @@ class ArchitectureRegressionTests(unittest.TestCase):
             data = json.loads(body) if body else {}
             requests.append((method, path, headers, data))
             return (204, b"") if path.endswith('/callback') else (200, b'{"id":"666666666666666666"}')
-        self.service.delivery.publisher = client
-        self.service.notifier.responder = client
+        self.service.delivery.publisher = DiscordWorkPublisher(client)
+        self.service.notifier.responder = DiscordInteractionResponder(client)
         with patch("adapters.outbound.discord.transport.request", side_effect=network):
             with self.assertLogs(level="ERROR"):
                 self.assertIsNone(dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
@@ -113,7 +114,8 @@ class ArchitectureRegressionTests(unittest.TestCase):
         self.assertIn('/666666666666666666', requests[-1][3]['content'])
         self.assertNotIn('components', requests[-1][3])
         self.assertNotIn('Authorization', requests[-1][2])
-        self.assertIs(self.repositories.gatcha_history.find_by_job(value).status, Status.SUCCESS)
+        self.assertIs(self.repositories.gatcha_history.find_by_job(
+            {**value, 'action': {'command': 'gatcha', 'sub_command': 'draw'}, 'source_guild_id': SOURCE}).status, Status.SUCCESS)
 
     def test_preparation_exceeding_budget_does_not_start_a_send(self):
         add_work(self.fixture.store)

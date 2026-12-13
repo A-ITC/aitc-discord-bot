@@ -9,7 +9,7 @@ class CommandPlanner:
         self.dispatcher = dispatcher
 
     def execute(self, request):
-        job = execution_job(request.message)
+        job = execution_job(request.message, request.action)
         context = CommandContext(
             job_id=job["id"], guild_id=job["guild_id"], channel_id=job["channel_id"],
             timestamp=job["timestamp"], created_at=job["created_at"], deadline=job["deadline"],

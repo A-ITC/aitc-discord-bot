@@ -1,15 +1,7 @@
 """Validated Discord ID to Web member ID mappings owned by the bot."""
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 import re
-
-import re
-SNOWFLAKE = re.compile(r"[0-9]{17,20}\Z")
-
-
-def validate_discord_id(value):
-    if not isinstance(value, str) or not SNOWFLAKE.fullmatch(value):
-        raise ValueError("discordId must be a Discord snowflake string")
-    return value
+from ports.identifier_validator import IdentifierValidator
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,9 +11,13 @@ class MemberMapping:
     プロフィールへのリンク作成に使い、Web側のメンバー存在確認は行わない。"""
     discord_id: str
     member_id: str
+    identifiers: InitVar[IdentifierValidator]
 
-    def __post_init__(self):
-        validate_discord_id(self.discord_id)
+    def __post_init__(self, identifiers: IdentifierValidator):
+        try:
+            identifiers.validate(self.discord_id)
+        except ValueError:
+            raise ValueError("discordId must be a Discord snowflake string") from None
         if (not isinstance(self.member_id, str) or not 1 <= len(self.member_id) <= 128
                 or not self.member_id.strip() or re.search(r"[/\\?#\x00-\x1f]", self.member_id)):
             raise ValueError("memberId must be a nonempty, URL-safe Web member ID")

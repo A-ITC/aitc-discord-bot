@@ -8,7 +8,8 @@ from pathlib import PurePath
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from adapters.config import Config, SNOWFLAKE
+from adapters.config import Config
+from adapters.inbound.discord.snowflake import is_snowflake
 from composition import interaction_dependencies
 from adapters.inbound.discord.interactions import dispatch, parse_interaction
 from adapters.inbound.http.responses import RequestError, http_response
@@ -46,7 +47,7 @@ def lambda_handler(event, context):
         interaction = parse_interaction(body)
         # 6. ログには検証済み ID と固定の ping 名だけを加え、Token や本文は含めない。
         interaction_id = interaction.get("id")
-        if isinstance(interaction_id, str) and SNOWFLAKE.fullmatch(interaction_id):
+        if is_snowflake(interaction_id):
             record["interaction_id"] = interaction_id
         if isinstance(interaction.get("data"), dict) and interaction["data"].get("name") == "ping":
             record["command"] = "ping"

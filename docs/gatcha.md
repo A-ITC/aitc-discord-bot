@@ -76,7 +76,7 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 
 ### Discord APIの失敗を調べる
 
-受付ログの `stage=acknowledged` と `stage=queued` は受付・SQS投入の成功を示し、公開投稿の成功は示しません。ワーカー側で同じInteraction IDの `gatcha job=<id>` を検索します。拒否された操作は `exception_type=DiscordError discord_status=<HTTP status> discord_code=<Discord code>`、ワーカーの受信処理完了は `result=processed` として記録します。SUCCESS / FAILEDなどの最終状態はコマンド・配信履歴を確認します。同じログストリームの `discord request method=... status=... code=... invalid_fields=...` も確認してください。`invalid_fields` は `components`、`flags`、`message_reference` など既知のトップレベル項目だけです。
+受付ログの `stage=acknowledged` と `stage=queued` は受付・SQS投入の成功を示し、公開投稿の成功は示しません。ワーカー側で同じInteraction IDの `worker job=<id>` または `gatcha job=<id>` を検索します。拒否された操作は `exception_type=ExternalOperationRejected rejection_reason=<理由>`（取得不能の場合は `exception_type=WorkUnavailable`）、ワーカーの受信処理完了は `result=processed` として記録します。SUCCESS / FAILEDなどの最終状態はコマンド・配信履歴を確認します。同じログストリームの `discord request method=... status=... code=... invalid_fields=...` も確認してください。HTTPステータスとDiscordコードは通信Adapterが記録し、Applicationは `authentication_failed`・`access_denied`・`not_found`・`invalid_request`・`rejected` という意味別の理由を扱います。`invalid_fields` は `components`、`flags`、`message_reference` など既知のトップレベル項目だけです。
 
 `403`（コード `50001` / `50013` など）はBotのアクセス権・権限、`401` はBot認証、`404` はチャンネル・メッセージの存在、`400`（コード `50035` など）は送信形式を確認します。利用者への案内もHTTPステータスに応じて分けます。変更前の「Discordの権限・チャンネル設定を確認してください。」はすべてのDiscord API拒否で表示されていたため、旧ログの `FAILED` とこの案内文だけでは権限不足と断定できません。エラーコードの意味は [Discord公式一覧](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) を参照してください。
 

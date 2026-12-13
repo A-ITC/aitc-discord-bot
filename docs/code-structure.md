@@ -10,6 +10,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | --- | --- |
 | adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
 | adapters/inbound/discord/command_mapper.py | Discord の階層を空白区切りの name と options map へ変換 |
+| adapters/inbound/discord/snowflake.py | Snowflake の形式検証、生成時刻の抽出、既定アバター番号の計算 |
 | adapters/inbound/sqs/worker_input.py | version=1 の command・scheduled を検証し、利用者コマンドを内部形式へ変換 |
 | application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
 | application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
@@ -21,11 +22,15 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | domain/entities/ | 作品・登録元・タイマー・実行履歴 |
 | domain/value_objects/・services/ | Command、返信情報を持たない CommandContext・HistoryIdentity、曜日・投稿枠、業務ルール |
 | ports/ | 保存・取得・公開・通知・キュー・実行状態のインターフェース |
+| ports/execution.py・delivery.py | 通知用・配信用・ワーカー用の実行状態契約、配信履歴の照会、所有者付きロック |
+| adapters/outbound/discord/gateway.py | RESTの辞書を取得情報の型へ変換し、Discord固有エラーを意味別の例外へ変換 |
 | adapters/outbound/dynamodb/・discord/・sqs/・ssm/ | DynamoDB、Discord HTTP・描画・外部データ変換、SQS、Bot Token取得の実装 |
 | adapters/shared/discord/ | Discord のプロトコル Enum・Token の共通形式検証 |
 | composition.py | 具体的な依存とコマンド名対応表を組み立て、遅延生成を設定 |
 
 `Command` のフィールドは `name: str` と `options: Mapping[str, Any]` です。例えば `/gatcha timer config` は `name="gatcha timer config"` になります。親・グループ・Leaf・Branch Strategy はありません。各 Strategy は `validate(options, context)` と `execute(arguments, context, execution)` を持ちます。前者は外部 I/O を行わず、必須・未対応引数、値の型・範囲、権限を検証します。後者は実行権の取得後に呼び出します。
+
+Snowflake 固有の正規表現・エポック・ビット演算は `adapters/inbound/discord/snowflake.py` に集約します。Domain と Application は `ports/identifier_validator.py` の契約に依存し、`composition.py` が `SnowflakeValidator` を注入します。`MemberMapping` の検証にもこの契約を使い、検証オブジェクト自体は値オブジェクトの保存項目・比較対象には含めません。
 
 ## データの境界
 
@@ -33,9 +38,13 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 保存処理には不変のHistoryIdentityを渡します。Interaction TokenとApplication IDは含めません。Webhookにはreply_targetで取り出した返信情報だけを渡します。Repositoryの辞書入力対応は既存呼び出し・保存契約の互換用で、実行処理はHistoryIdentityを使います。
 
-元投稿のDiscord辞書は取得境界でOriginalPostへ変換し、描画へ渡します。HTTPステータスやDiscord固有コードを使う判定は取得境界でWorkUnavailableへ変換します。
+`command_mapper` が `Command(name, options)` と監査用の `CommandAction` を同じ階層解釈から生成します。不正な引数でも操作名は境界で抽出し、Application は変換済みの操作情報を使います。受付にはTokenを含まない `HistoryIdentity` を渡し、Application 内では Discord のコマンド種別や option type を解釈しません。
+
+取得Portは `ChannelInfo`・`SourceMessage`・`MemberInfo` を返します。元投稿のDiscord辞書から `OriginalPost` への正規化、チャンネル種別の数値解釈は取得Adapterで完了します。公開Portは `PublishedMessage` を返します。HTTPステータスとDiscordコードはAdapter内で解釈し、Applicationには認証失敗・参照不可・対象なし・入力拒否などの `RejectionReason` を渡します。取得不能の作品は `WorkUnavailable` で候補から除外し、対象メッセージの削除を確認した場合だけ `deleted=True` として登録を無効化します。
 
 ## 状態と通知
+
+`NotificationExecution` は通知本文の取得・通知完了・期限切れを、`DeliveryExecution` はスキップ・期限切れ・送信開始・候補の再準備・配信完了を定義します。ワーカーは両契約と実行権・再試行などを統合した `CommandExecution` に依存します。配信履歴照会は `DeliveryHistory`、ロック取得・解放は `DeliveryLocks` に依存し、利用側が具体的なRepositoryを前提にしません。
 
 公開投稿はRUNNING → SENDING → DELIVEREDと進みます。自動投稿はその後SUCCESSを確定し、手動抽選はNOTIFYINGへ進み、本人向けの結果リンク通知後にSUCCESSとなります。OriginalPostは投稿者・本文・タイムゾーン付き日時・OriginalAttachmentの一覧を持ち、PreparedWorkはComponents V2のペイロードと再添付データを持ちます。画像・動画は元CDN URLのMedia Gallery、その他の添付はアップロードしたFileとして表示し、1回のCreate Messageで公開します。本文・添付・署名付きCDN URLは履歴へ保存しません。送信結果不明や送信中のリース切れはUNKNOWNとして公開投稿の再送を止めます。旧2通方式のDETAILS_SENDINGは再送防止のため読み取りのみ継続し、新しいジョブは使用しません。
 

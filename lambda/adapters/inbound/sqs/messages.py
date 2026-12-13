@@ -6,7 +6,8 @@ from application.dto.command_intake_dto import CommandData, CommandMessage
 from adapters.inbound.discord.interaction_types import command_data
 from adapters.shared.discord.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
-from adapters.shared.discord.validation import interaction_token, snowflake
+from adapters.shared.discord.validation import interaction_token
+from adapters.inbound.discord.snowflake import snowflake, timestamp_ms
 from adapters.inbound.discord.history import history_job
 
 
@@ -75,7 +76,7 @@ def decode_message(value: object) -> CommandMessage:
     for name in ("timestamp", "created_at", "deadline"):
         if type(value.get(name)) is not int or value[name] < 0:
             raise ValueError("Invalid command time")
-    if value["timestamp"] != (int(value["id"]) >> 22) + 1420070400000:
+    if value["timestamp"] != timestamp_ms(value["id"]):
         raise ValueError("Invalid interaction timestamp")
     if value["deadline"] > min(value["created_at"] + 840, value["timestamp"] // 1000 + 840):
         raise ValueError("Invalid command deadline")
@@ -92,5 +93,6 @@ def decode_message(value: object) -> CommandMessage:
 
 def execution_job(message):
     """Only safe path metadata is added for persistence, never raw option values."""
-    from adapters.inbound.discord.history import command_action
-    return {**message, "action": command_action(message["data"]), "args": {}}
+    from adapters.inbound.discord.command_mapper import command_action
+    from application.mappers.history_identity_mapper import execution_job as normalized_job
+    return normalized_job(message, command_action(message["data"]))

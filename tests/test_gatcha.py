@@ -24,6 +24,8 @@ from composition import build_service as Service
 from adapters.outbound.dynamodb import GatchaRepositories, SlashCommandsHistoryRepository, GatchaHistoryRepository, WorkRepository
 from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
 from domain.value_objects.member_mapping import MemberMapping
+from adapters.inbound.discord.snowflake import SnowflakeValidator
+from adapters.inbound.discord.history import message_identity
 from domain.entities.work import Work
 from domain.entities.gatcha_history import GatchaHistory
 from domain.entities.slash_commands_history import SlashCommandsHistory
@@ -48,11 +50,12 @@ def command(request, source_guild, allowed_guilds, now):
     from adapters.inbound.sqs.messages import prepare
     from application.dto.command_worker_dto import CommandContext
     from application.services.command_planner import CommandPlanner
-    from adapters.inbound.discord.command_mapper import to_command
+    from adapters.inbound.discord.command_mapper import to_command, command_action
     try:
         message = prepare(request, Config(request['application_id'], b'', frozenset(allowed_guilds)), now=now)
         prepared = CommandPlanner(command_dispatcher(None, None, None, source_guild, allowed_guilds)).execute(
-            CommandContext(message, to_command(message['data']), message_menu=message['data']['type'] == 3)).job
+            CommandContext(message, to_command(message['data']), command_action(message['data']),
+                           message_menu=message['data']['type'] == 3)).job
         return ExecutionFixture({key: value for key, value in prepared.items() if key not in ('kind', 'version', 'data', 'roles')})
     except (ValueError, RecursionError):
         raise InvalidCommand('コマンド引数が不正です。') from None
@@ -355,7 +358,7 @@ class DeliveryTests(unittest.TestCase):
         process(self.service, job(source_guild_id=other_source))
         history = self.history(source=other_source)[0]
         self.assertEqual(history['message_id'], identifier)
-        self.assertEqual(history['source_url'], source_url(other_source, CHANNEL, identifier))
+        self.assertEqual(history['source_url'], source_url(other_source, CHANNEL, identifier, SnowflakeValidator()))
         self.discord.guild_member.assert_called_once_with(other_source, AUTHOR)
         heading = self.discord.post.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
         self.assertEqual(heading, f'# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\naliceさん (<@{AUTHOR}>) からの投稿\n'
@@ -405,7 +408,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(record['SK'], f'{NOW * 1000:016d}|job1')
         self.assertEqual(record['posted_timestamp_ms'], (NOW + 30) * 1000)
         self.assertEqual(record['source_channel_id'], CHANNEL)
-        self.assertEqual(record['source_url'], source_url(SOURCE, CHANNEL, identifier))
+        self.assertEqual(record['source_url'], source_url(SOURCE, CHANNEL, identifier, SnowflakeValidator()))
         self.assertEqual(record['status'], 'SUCCESS')
         self.assertNotIn('history', record)
         self.assertNotIn('token', record)
@@ -440,7 +443,7 @@ class DeliveryTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(worker.lambda_handler(event, None), {'batchItemFailures': []})
         self.assertEqual(self.discord.reply.call_count, 1)
-        self.assertEqual(self.repositories.slash_commands_history.find_by_job(message).status, HistoryStatus.SUCCESS)
+        self.assertEqual(self.repositories.slash_commands_history.find_by_job(message_identity(message)).status, HistoryStatus.SUCCESS)
 
     def test_manual_and_automatic_histories_are_independent(self):
         ids = [add_work(self.store, i) for i in range(11)]
@@ -618,7 +621,7 @@ class DeliveryTests(unittest.TestCase):
         add_work(self.store)
         master = MemoryTable()
         repository = MemberMappingRepository(table=master)
-        repository.save(MemberMapping(AUTHOR, 'alice'))
+        repository.save(MemberMapping(AUTHOR, 'alice', SnowflakeValidator()))
         self.service.delivery.preparer.lookup = repository
         with patch.object(master, 'get_item', side_effect=ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'GetItem')):
             with self.assertRaises(ClientError):
@@ -674,7 +677,8 @@ class DeliveryTests(unittest.TestCase):
 
     def test_empty_or_unreadable_content_does_not_publish_header_only(self):
         add_work(self.store)
-        self.discord.message.side_effect = lambda channel, identifier: {'id': identifier, 'content': '', 'attachments': []}
+        self.discord.message.side_effect = lambda channel, identifier: {
+            'id': identifier, 'channel_id': channel, 'content': '', 'attachments': []}
         process(self.service, job())
         self.assertEqual(self.history(), [])
         self.assertNotIn('components', self.discord.reply.call_args.args[1])

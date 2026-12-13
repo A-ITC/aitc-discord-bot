@@ -1,6 +1,7 @@
 """Read and write the bot's master data without depending on the Web API."""
 from collections.abc import Mapping
-from domain.value_objects.member_mapping import MemberMapping, validate_discord_id
+from domain.value_objects.member_mapping import MemberMapping
+from adapters.inbound.discord.snowflake import SnowflakeValidator, validate_discord_id
 from adapters.outbound.dynamodb.dynamo_repository import DynamoRepository
 from adapters.outbound.dynamodb.item_converters import string
 
@@ -11,7 +12,8 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
     未登録と不正データ・保存先の障害を区別し、Web APIへは依存しない。"""
     @staticmethod
     def _data(item: Mapping[str, object]) -> MemberMapping:
-        return MemberMapping(discord_id=string(item, "discordId"), member_id=string(item, "memberId"))
+        return MemberMapping(discord_id=string(item, "discordId"), member_id=string(item, "memberId"),
+                             identifiers=SnowflakeValidator())
 
     @staticmethod
     def _key(discord_id):

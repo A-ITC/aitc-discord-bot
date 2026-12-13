@@ -1,6 +1,6 @@
 """Current wire inputs and explicit internal execution fixtures for use-case tests."""
 from application.dto.command_worker_dto import CommandWorkerInput
-from adapters.inbound.discord.command_mapper import to_command
+from adapters.inbound.discord.command_mapper import map_command
 from adapters.inbound.sqs.worker_input import worker_input
 from domain.services.gatcha_rules import ADMIN_ROLE_ID
 
@@ -28,7 +28,9 @@ class ExecutionFixture(dict):
         message = {name: self[name] for name in ('id', 'timestamp', 'guild_id', 'channel_id',
                                                 'application_id', 'token', 'created_at', 'deadline')}
         message.update(version=1, kind='command', roles=[ADMIN_ROLE_ID], data=data)
-        return CommandWorkerInput(message, to_command(data), message_menu=menu)
+        mapped = map_command(data)
+        return CommandWorkerInput(message, mapped.command, failure=mapped.failure,
+                                  message_menu=mapped.message_menu, action=mapped.action)
 
 
 def process(service, value):

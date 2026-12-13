@@ -13,6 +13,8 @@ sys.path.insert(0, str(LAMBDA))
 from application.dto.command_intake_dto import CommandIntakeInput
 from application.dto.command_worker_dto import CommandWorkerInput, ExecutionPlan
 from adapters.inbound.discord.command_mapper import to_command
+from adapters.inbound.discord.history import message_identity
+from domain.value_objects.command_action import CommandAction
 from domain.value_objects.command import Command
 from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput
 from application.errors import InvalidCommand, Retryable, UnknownDelivery, UnsupportedCommand
@@ -88,7 +90,7 @@ class CommandIntakeUseCaseTests(unittest.TestCase):
         self.queue.enqueue.side_effect = lambda *_: self.events.append("enqueue")
         self.factory = Mock(side_effect=lambda: self.events.append("history") or self.history)
         self.usecase = CommandIntakeUseCase(history=self.factory, queue=self.queue, responder=self.responder)
-        self.request = CommandIntakeInput(message())
+        self.request = CommandIntakeInput(message(), message_identity(message()))
 
     def execute_with_failure(self):
         with self.assertLogs("application.usecases.command_intake_usecase", "ERROR"):
@@ -157,7 +159,7 @@ class CommandIntakeUseCaseTests(unittest.TestCase):
 class CommandWorkerUseCaseTests(unittest.TestCase):
     def setUp(self):
         self.message = message()
-        self.job = execution_job(self.message)
+        self.job = execution_job(self.message, CommandAction("ping", ""))
         self.events = []
         self.execution = MemoryExecution(self.job, events=self.events)
         self.operation = Mock(side_effect=lambda _: self.events.append("operation") or "Pong!")
@@ -178,7 +180,8 @@ class CommandWorkerUseCaseTests(unittest.TestCase):
     def execute(self, job=None):
         value = self.message if job is None else job
         command = to_command(value['data']) if value.get('kind') == 'command' else None
-        return self.usecase.execute(CommandWorkerInput(value, command))
+        action = CommandAction("ping", "") if command is not None else None
+        return self.usecase.execute(CommandWorkerInput(value, command, action=action))
 
     def test_claims_before_running_and_notifies_using_the_same_execution(self):
         output = self.execute()

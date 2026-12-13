@@ -1,5 +1,6 @@
 """Manual draws use delivery without passing reply credentials into the domain."""
 from dataclasses import dataclass
+from ports.identifier_validator import IdentifierValidator
 from domain.services.command_validation import option_names, selected_source, source_guild
 from domain.value_objects.command import CommandArguments
 from ports.work_delivery import WorkDelivery
@@ -8,12 +9,13 @@ from ports.work_delivery import WorkDelivery
 class GatchaDrawStrategy:
     delivery: WorkDelivery
     source: object
+    identifiers: IdentifierValidator
     posting = True
 
     def validate(self, options, context):
         option_names(options, optional={"server"})
         selected_source(options)
-        return CommandArguments(source_guild_id=source_guild(self.source))
+        return CommandArguments(source_guild_id=source_guild(self.source, self.identifiers))
 
     def execute(self, arguments, context, execution):
         self.delivery.deliver({

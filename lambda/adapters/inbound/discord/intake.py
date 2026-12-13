@@ -1,6 +1,7 @@
 """Translate the HTTP command to the common receipt use case."""
 from application.dto.command_intake_dto import CommandIntakeInput
 from application.usecases.command_intake_usecase import CommandIntakeUseCase
+from application.mappers.history_identity_mapper import history_identity
 from adapters.inbound.http.responses import RequestError
 import logging
 
@@ -15,9 +16,8 @@ def accept(interaction, config, receipt, dependencies):
     usecase = CommandIntakeUseCase(history=dependencies.history, queue=dependencies.queue,
                                   responder=dependencies.responder)
     try:
-        usecase.execute(CommandIntakeInput(message))
+        usecase.execute(CommandIntakeInput(message, history_identity(receipt)))
     except Exception as error:
-        LOGGER.error("intake stage=callback exception_type=%s discord_status=%s discord_code=%s",
-                     type(error).__name__, getattr(error, "status", None), getattr(error, "code", None))
+        LOGGER.error("intake stage=callback exception_type=%s", type(error).__name__)
         raise
     return None

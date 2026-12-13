@@ -16,6 +16,7 @@ from domain.strategies.gatcha_timer_config_strategy import GatchaTimerConfigStra
 from domain.strategies.gatcha_register_strategy import GatchaRegisterStrategy
 from domain.value_objects.command import Command, CommandContext
 from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from adapters.inbound.discord.snowflake import SnowflakeValidator
 
 SOURCE = '222222222222222222'
 CHANNEL = '333333333333333333'
@@ -67,7 +68,7 @@ class FlatCommandTests(unittest.TestCase):
 
     def test_strategy_validates_missing_unknown_type_and_range_before_io(self):
         reader, timers = Mock(), Mock()
-        strategy = GatchaTimerConfigStrategy(timers, reader, SOURCE, frozenset({SOURCE}))
+        strategy = GatchaTimerConfigStrategy(timers, reader, SOURCE, frozenset({SOURCE}), SnowflakeValidator())
         context = CommandContext('job', SOURCE, CHANNEL, 0, 0, 300, (ADMIN_ROLE_ID,))
         valid = {'guild': SOURCE, 'channel': CHANNEL, 'day': 'MON', 'hour': 0}
         invalid = [dict(valid, hour=True), dict(valid, hour='9'), dict(valid, hour=24),
@@ -97,7 +98,7 @@ class FlatCommandTests(unittest.TestCase):
 
     def test_management_requires_roles_and_message_menu_without_a_trusted_bypass(self):
         reader, sources, works = Mock(), Mock(), Mock()
-        strategy = GatchaRegisterStrategy(sources, works, reader, SOURCE)
+        strategy = GatchaRegisterStrategy(sources, works, reader, SOURCE, SnowflakeValidator())
         options = {'message_id': CHANNEL}
         for roles, menu in [((), True), ((ADMIN_ROLE_ID,), False)]:
             context = CommandContext('job', SOURCE, CHANNEL, 0, 0, 300, roles, menu)
@@ -134,7 +135,7 @@ class FlatCommandTests(unittest.TestCase):
                     with self.subTest(path=path):
                         self.assertFalse({name.split('.')[0] for name in names} & forbidden)
         # Ports used directly by domain strategies must not depend on application.
-        for name in ('gatcha', 'work_delivery'):
+        for name in ('gatcha', 'work_delivery', 'identifier_validator', 'execution', 'delivery'):
             tree = ast.parse((BASE / f'ports/{name}.py').read_text(encoding='utf-8'))
             self.assertFalse(any(isinstance(node, ast.ImportFrom) and node.module and
                                  node.module.startswith(('adapters', 'application')) for node in ast.walk(tree)))

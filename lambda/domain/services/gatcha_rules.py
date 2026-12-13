@@ -1,21 +1,13 @@
 """Pure command validation, schedule parsing and random selection."""
 from datetime import datetime, timezone, timedelta
 import random
-import re
-
-SNOWFLAKE = re.compile(r"[0-9]{17,20}\Z")
 from domain.errors import InvalidCommand
 from domain.value_objects.weekday import Weekday
 from domain.entities.work import Work
+from ports.identifier_validator import IdentifierValidator
 
 ADMIN_ROLE_ID = "840827308251283456"
 JST = timezone(timedelta(hours=9))
-
-
-def snowflake(value):
-    if not isinstance(value, str) or not SNOWFLAKE.fullmatch(value):
-        raise InvalidCommand("IDは文字列のDiscord IDを指定してください。")
-    return value
 
 
 def schedule(day, hour):
@@ -35,5 +27,5 @@ def choose(values):
     return random.SystemRandom().choice(values)
 
 
-def source_url(guild, channel, message):
-    return f"https://discord.com/channels/{snowflake(guild)}/{snowflake(channel)}/{snowflake(message)}"
+def source_url(guild, channel, message, identifiers: IdentifierValidator):
+    return f"https://discord.com/channels/{identifiers.validate(guild)}/{identifiers.validate(channel)}/{identifiers.validate(message)}"

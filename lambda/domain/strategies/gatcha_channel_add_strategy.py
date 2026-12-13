@@ -1,5 +1,6 @@
 """Validate and enable the invoking channel as a work source."""
 from dataclasses import dataclass
+from ports.identifier_validator import IdentifierValidator
 from domain.services.command_validation import management, option_names, require_applied, source_guild, text_channel
 from domain.value_objects.command import CommandArguments
 from ports.gatcha import SourceStore, WorkReader
@@ -9,11 +10,12 @@ class GatchaChannelAddStrategy:
     sources: SourceStore
     reader: WorkReader
     source: object
+    identifiers: IdentifierValidator
     posting = False
 
     def validate(self, options, context):
         option_names(options)
-        source = source_guild(self.source)
+        source = source_guild(self.source, self.identifiers)
         management(context, source)
         return CommandArguments(source_guild_id=source)
 

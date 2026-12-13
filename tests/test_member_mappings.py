@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'lambda'))
 from adapters import aws_runtime as runtime
 from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
 from domain.value_objects.member_mapping import MemberMapping
+from adapters.inbound.discord.snowflake import SnowflakeValidator
 from fake_dynamodb import MemoryTable
 
 spec = importlib.util.spec_from_file_location('manage_member_mappings', ROOT / 'scripts/manage-member-mappings.py')
@@ -30,14 +31,14 @@ class MemberMappingTests(unittest.TestCase):
     def test_valid_mapping_round_trips_and_updates_only_the_same_discord_id(self):
         table = MemoryTable()
         repository = MemberMappingRepository(table=table)
-        first = MemberMapping(DISCORD_ID, 'alice')
+        first = MemberMapping(DISCORD_ID, 'alice', SnowflakeValidator())
         repository.save(first)
-        repository.save(MemberMapping('555555555555555556', 'bob'))
+        repository.save(MemberMapping('555555555555555556', 'bob', SnowflakeValidator()))
         self.assertEqual(repository.find_by_discord_id(DISCORD_ID), first)
         self.assertEqual(repository.resolve(DISCORD_ID), 'alice')
         self.assertEqual(table.get(f'DISCORD#{DISCORD_ID}', '-'), {
             'PK': f'DISCORD#{DISCORD_ID}', 'SK': '-', 'discordId': DISCORD_ID, 'memberId': 'alice'})
-        repository.save(MemberMapping(DISCORD_ID, 'new-member'))
+        repository.save(MemberMapping(DISCORD_ID, 'new-member', SnowflakeValidator()))
         self.assertEqual(repository.resolve(DISCORD_ID), 'new-member')
         self.assertEqual(repository.resolve('555555555555555556'), 'bob')
         repository.delete(DISCORD_ID)
@@ -54,10 +55,10 @@ class MemberMappingTests(unittest.TestCase):
     def test_invalid_ids_and_stored_data_are_not_treated_as_missing_mappings(self):
         for discord_id in (None, '', '123', 555555555555555555, True):
             with self.subTest(discord_id=discord_id), self.assertRaises(ValueError):
-                MemberMapping(discord_id, 'alice')
+                MemberMapping(discord_id, 'alice', SnowflakeValidator())
         for member_id in (None, '', ' ', 'a/b', 'a?b', 'a#b', 'a\\b', '\n', 'a' * 129):
             with self.subTest(member_id=member_id), self.assertRaises(ValueError):
-                MemberMapping(DISCORD_ID, member_id)
+                MemberMapping(DISCORD_ID, member_id, SnowflakeValidator())
         table = MemoryTable()
         repository = MemberMappingRepository(table=table)
         for item in ({'discordId': DISCORD_ID, 'memberId': ''}, {'memberId': 'alice'},
@@ -107,7 +108,7 @@ class MappingImportTests(unittest.TestCase):
 
     def test_web_member_csv_can_supply_id_and_empty_discord_ids_are_skipped(self):
         self.write(f'id,name,discordId\nalice,Alice,{DISCORD_ID}\nbob,Bob,\n')
-        self.assertEqual(manager.read_mappings(self.csv), [MemberMapping(DISCORD_ID, 'alice')])
+        self.assertEqual(manager.read_mappings(self.csv), [MemberMapping(DISCORD_ID, 'alice', SnowflakeValidator())])
 
     def test_csv_expands_both_discord_ids_and_supports_secondary_id_only(self):
         self.write('memberId,ignore,discordId,discordId2\n'
@@ -115,9 +116,9 @@ class MappingImportTests(unittest.TestCase):
                    'bob,,,555555555555555557\n'
                    'no-discord,false,,\n')
         self.assertEqual(manager.read_mappings(self.csv), [
-            MemberMapping(DISCORD_ID, 'alice'),
-            MemberMapping('555555555555555556', 'alice'),
-            MemberMapping('555555555555555557', 'bob')])
+            MemberMapping(DISCORD_ID, 'alice', SnowflakeValidator()),
+            MemberMapping('555555555555555556', 'alice', SnowflakeValidator()),
+            MemberMapping('555555555555555557', 'bob', SnowflakeValidator())])
 
     def test_ignored_rows_skip_validation_and_duplicate_detection_for_both_ids(self):
         self.write('memberId,ignore,discordId,discordId2\n'
@@ -125,7 +126,7 @@ class MappingImportTests(unittest.TestCase):
                    f'ignored, TRUE ,{DISCORD_ID},555555555555555556\n'
                    f'alice,false,{DISCORD_ID},555555555555555556\n')
         self.assertEqual(manager.read_mappings(self.csv), [
-            MemberMapping(DISCORD_ID, 'alice'), MemberMapping('555555555555555556', 'alice')])
+            MemberMapping(DISCORD_ID, 'alice', SnowflakeValidator()), MemberMapping('555555555555555556', 'alice', SnowflakeValidator())])
 
     def test_invalid_or_duplicate_csv_is_fully_rejected_before_creating_aws_clients(self):
         for content in ('memberId\nalice\n', 'memberId,discordId\nalice,\n',
@@ -159,7 +160,7 @@ class MappingImportTests(unittest.TestCase):
     def test_explicit_delete_uses_the_same_repository_and_is_previewed_by_default(self):
         table = MemoryTable()
         repository = MemberMappingRepository(table=table)
-        repository.save(MemberMapping(DISCORD_ID, 'alice'))
+        repository.save(MemberMapping(DISCORD_ID, 'alice', SnowflakeValidator()))
         arguments = ['--delete-discord-id', DISCORD_ID, '--table-name', 'master', '--profile', 'test', '--region', 'ap-northeast-1']
         with patch('boto3.Session') as session, contextlib.redirect_stdout(io.StringIO()):
             manager.main(arguments)

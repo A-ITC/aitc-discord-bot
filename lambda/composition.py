@@ -8,13 +8,14 @@ def interaction_dependencies():
     from adapters.inbound.discord.dependencies import IntakeDependencies, InteractionDependencies
     from adapters.inbound.sqs.messages import prepare
     from adapters.outbound.discord.transport import Discord
+    from adapters.outbound.discord.gateway import DiscordInteractionResponder
     from adapters.outbound.sqs.job_queue import SqsJobQueue
     @cache
     def infrastructure():
         return runtime.aws()
     return InteractionDependencies(IntakeDependencies(
         prepare=prepare, history=lambda: infrastructure()[0].slash_commands_history,
-        queue=SqsJobQueue(lambda: infrastructure()[1]), responder=Discord("")))
+        queue=SqsJobQueue(lambda: infrastructure()[1]), responder=DiscordInteractionResponder(Discord(""))))
 
 
 def scheduler_usecase(repositories, queue, guild_ids, *, clock=time.time):
@@ -30,6 +31,7 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
     from application.services.result_notifier import ResultNotifier
     from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
     from application.services.command_planner import CommandPlanner
+    from adapters.outbound.discord.gateway import DiscordInteractionResponder
 
     delivery = build_delivery(repositories, discord, lookup, guild_ids, profile_base,
         clock=clock, choose_work=choose_work, remaining_millis=remaining_millis)
@@ -37,7 +39,8 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
         return Execution(repositories.history_for(identity), identity)
     return Service(execution_for=execution_for, delivery=delivery,
                    dispatcher=CommandPlanner(command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)),
-                   notifier=ResultNotifier(discord, clock=clock), command_history=repositories.slash_commands_history, clock=clock)
+                   notifier=ResultNotifier(DiscordInteractionResponder(discord), clock=clock),
+                   command_history=repositories.slash_commands_history, clock=clock)
 
 
 def build_delivery(repositories, discord, lookup, guild_ids, profile_base, *,
@@ -47,10 +50,12 @@ def build_delivery(repositories, discord, lookup, guild_ids, profile_base, *,
     from domain.services.gatcha_rules import choose
     from application.services.work_preparer import WorkPreparer
     from adapters.outbound.discord.render import payload
-    from adapters.outbound.discord.models import original_post
+    from adapters.outbound.discord.gateway import DiscordWorkReader, DiscordWorkPublisher
+    from adapters.inbound.discord.snowflake import SnowflakeValidator
     return DeliveryService(sources=repositories.sources, works=repositories.works, timers=repositories.timers,
         history=repositories.gatcha_history, locks=repositories.delivery_locks,
-        preparer=WorkPreparer(discord, lookup, profile_base, renderer=payload, post_mapper=original_post), publisher=discord,
+        preparer=WorkPreparer(DiscordWorkReader(discord), lookup, profile_base, renderer=payload,
+                             identifiers=SnowflakeValidator()), publisher=DiscordWorkPublisher(discord),
         guild_ids=guild_ids, clock=clock, choose_work=choose_work or choose,
         budget_factory=lambda: TimeBudget(remaining_millis=remaining_millis))
 
@@ -65,6 +70,8 @@ class LazyDependency:
 
 
 def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids):
+    from adapters.outbound.discord.gateway import DiscordWorkReader
+    from adapters.inbound.discord.snowflake import SnowflakeValidator
     from domain.strategies.command_dispatcher import CommandDispatcher
     from domain.strategies.ping_strategy import PingStrategy
     from domain.strategies.gatcha_draw_strategy import GatchaDrawStrategy
@@ -79,15 +86,17 @@ def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)
     sources = LazyDependency(lambda: repositories.sources)
     works = LazyDependency(lambda: repositories.works)
     timers = LazyDependency(lambda: repositories.timers)
+    identifiers = SnowflakeValidator()
+    reader = DiscordWorkReader(discord)
     return CommandDispatcher({
         "ping": PingStrategy(),
-        "gatcha draw": GatchaDrawStrategy(delivery, source_guild),
-        "gatcha channel add": GatchaChannelAddStrategy(sources, discord, source_guild),
-        "gatcha channel remove": GatchaChannelRemoveStrategy(sources, discord, source_guild),
-        "gatcha timer config": GatchaTimerConfigStrategy(timers, discord, source_guild, frozenset(guild_ids)),
-        "gatcha timer remove": GatchaTimerRemoveStrategy(timers, source_guild, frozenset(guild_ids)),
-        "gatcha register": GatchaRegisterStrategy(sources, works, discord, source_guild),
-        "gatcha remove": GatchaRemoveStrategy(works, discord, source_guild),
+        "gatcha draw": GatchaDrawStrategy(delivery, source_guild, identifiers),
+        "gatcha channel add": GatchaChannelAddStrategy(sources, reader, source_guild, identifiers),
+        "gatcha channel remove": GatchaChannelRemoveStrategy(sources, reader, source_guild, identifiers),
+        "gatcha timer config": GatchaTimerConfigStrategy(timers, reader, source_guild, frozenset(guild_ids), identifiers),
+        "gatcha timer remove": GatchaTimerRemoveStrategy(timers, source_guild, frozenset(guild_ids), identifiers),
+        "gatcha register": GatchaRegisterStrategy(sources, works, reader, source_guild, identifiers),
+        "gatcha remove": GatchaRemoveStrategy(works, reader, source_guild, identifiers),
     })
 
 
@@ -99,7 +108,8 @@ def worker_service(repositories, session, guild_ids, *, remaining_millis=None, c
     from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
     from application.services.command_planner import CommandPlanner
     from adapters.outbound.discord.transport import Discord
-    from domain.services.gatcha_rules import snowflake
+    from adapters.outbound.discord.gateway import DiscordInteractionResponder
+    from adapters.inbound.discord.snowflake import snowflake
 
     def bot_discord():
         from adapters.outbound.ssm.bot_token_provider import bot_token
@@ -115,4 +125,5 @@ def worker_service(repositories, session, guild_ids, *, remaining_millis=None, c
     delivery = LazyDependency(delivery_service)
     return Service(execution_for=lambda identity: Execution(repositories.history_for(identity), identity),
         delivery=delivery, dispatcher=CommandPlanner(command_dispatcher(repositories, discord, delivery, source, guild_ids)),
-        notifier=ResultNotifier(Discord(""), clock=clock), command_history=repositories.slash_commands_history, clock=clock)
+        notifier=ResultNotifier(DiscordInteractionResponder(Discord("")), clock=clock),
+        command_history=repositories.slash_commands_history, clock=clock)

@@ -4,7 +4,7 @@ import os
 import time
 from urllib.parse import urlsplit
 
-from domain.services.gatcha_rules import snowflake
+from adapters.inbound.discord.snowflake import snowflake
 
 _aws_clients = None
 _member_mappings = None

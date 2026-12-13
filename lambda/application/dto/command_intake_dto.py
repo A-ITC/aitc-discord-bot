@@ -1,6 +1,7 @@
 """受付ユースケースに渡す検証済みコマンドと、受付結果。"""
 from dataclasses import dataclass, field
 from typing import Literal, Required, TypedDict
+from domain.value_objects.history_identity import HistoryIdentity
 
 
 class CommandOption(TypedDict, total=False):
@@ -43,6 +44,7 @@ class CommandIntakeInput:
     """署名・実行先・メッセージ形式の検証を終えた入力。"""
 
     message: CommandMessage = field(repr=False)
+    identity: HistoryIdentity
 
 
 @dataclass(frozen=True, slots=True)

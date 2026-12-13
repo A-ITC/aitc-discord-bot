@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from http.client import HTTPSConnection, HTTPException
 import uuid
 
-from domain.services.gatcha_rules import snowflake
+from adapters.inbound.discord.snowflake import SNOWFLAKE_DIGITS, snowflake
 from application.support.time_budget import bounded_timeout
 from adapters.outbound.discord.errors import DiscordError
 from domain.errors import Retryable, UnknownDelivery, TooLarge, WorkUnavailable
@@ -157,7 +157,7 @@ class Discord:
                 trusted = (location.scheme == "https" and location.hostname in ("cdn.discordapp.com", "media.discordapp.net")
                     and location.port in (None, 443) and not location.username and not location.password
                     and not location.fragment
-                    and re.fullmatch(r"/(?:attachments|ephemeral-attachments)/[0-9]{17,20}/[0-9]{17,20}/[^/]+", location.path))
+                    and re.fullmatch(rf"/(?:attachments|ephemeral-attachments)/{SNOWFLAKE_DIGITS}/{SNOWFLAKE_DIGITS}/[^/]+", location.path))
             except ValueError:
                 trusted = False
             if not trusted:

@@ -182,7 +182,9 @@ class DeliveryTests(unittest.TestCase):
         self.discord.message.return_value = original
         client = Discord('bot-token')
         self.discord.attachments.side_effect = client.attachments
-        self.service.delivery.publisher = self.service.notifier.responder = client
+        from adapters.outbound.discord.gateway import DiscordWorkPublisher, DiscordInteractionResponder
+        self.service.delivery.publisher = DiscordWorkPublisher(client)
+        self.service.notifier.responder = DiscordInteractionResponder(client)
         requests = []
         def network(host, method, path, headers, body=None, **kwargs):
             requests.append((host, method, path, headers, body))

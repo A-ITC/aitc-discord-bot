@@ -6,6 +6,7 @@ from domain.errors import TooLarge
 from domain.value_objects.original_post import OriginalPost
 from adapters.outbound.discord.models import original_post
 from adapters.shared.discord.component_type import ComponentType
+from adapters.inbound.discord.snowflake import default_avatar_index
 
 
 def payload(message, profile_base, member_id, *, source_url, nickname=None, files=()):
@@ -19,7 +20,7 @@ def payload(message, profile_base, member_id, *, source_url, nickname=None, file
     if isinstance(avatar, str) and re.fullmatch(r"(?:a_)?[0-9a-f]{32}", avatar):
         icon = f"https://cdn.discordapp.com/avatars/{user_id}/{avatar}.png"
     else:
-        icon = f"https://cdn.discordapp.com/embed/avatars/{(int(user_id) >> 22) % 6}.png"
+        icon = f"https://cdn.discordapp.com/embed/avatars/{default_avatar_index(user_id)}.png"
     title = f"# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\n{name}さん (<@{user_id}>) からの投稿\n{source_url}"
     body = message.content
     posted = f"-# 元の投稿日時：<t:{int(message.posted_at.timestamp())}:f>"

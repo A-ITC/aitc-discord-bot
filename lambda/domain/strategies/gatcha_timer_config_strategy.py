@@ -1,7 +1,8 @@
 """Validate timer options and replace the destination's weekly slot."""
 from dataclasses import dataclass
+from ports.identifier_validator import IdentifierValidator
 from domain.services.command_validation import destination_guild, management, option_names, require_applied, selected_source, source_guild, text_channel
-from domain.services.gatcha_rules import schedule, snowflake
+from domain.services.gatcha_rules import schedule
 from domain.value_objects.command import CommandArguments
 from ports.gatcha import TimerStore, WorkReader
 
@@ -11,16 +12,17 @@ class GatchaTimerConfigStrategy:
     reader: WorkReader
     source: object
     guild_ids: frozenset[str]
+    identifiers: IdentifierValidator
     posting = False
 
     def validate(self, options, context):
         option_names(options, {"guild", "channel", "day", "hour"}, {"server"})
-        source = source_guild(self.source)
+        source = source_guild(self.source, self.identifiers)
         management(context, source)
         selected_source(options)
         return CommandArguments({
-            "guild": destination_guild(options["guild"], self.guild_ids),
-            "channel": snowflake(options["channel"]),
+            "guild": destination_guild(options["guild"], self.guild_ids, self.identifiers),
+            "channel": self.identifiers.validate(options["channel"]),
             "slots": schedule(options["day"], options["hour"]),
         }, source)
 

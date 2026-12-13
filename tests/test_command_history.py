@@ -58,7 +58,7 @@ class CommandHistoryTests(unittest.TestCase):
         self.addCleanup(callback.stop)
         self.addCleanup(error_reply.stop)
         self.discord = Mock()
-        self.discord.channel.return_value = {'guild_id': GUILD, 'type': 0}
+        self.discord.channel.return_value = {'id': CHANNEL, 'guild_id': GUILD, 'type': 0}
         self.discord.message.return_value = {'id': '444444444444444444', 'channel_id': CHANNEL,
                                              'timestamp': '2026-01-01T00:00:00Z',
                                              'content': 'work', 'attachments': [],
@@ -208,7 +208,7 @@ class CommandHistoryTests(unittest.TestCase):
                      'source_guild_id': GUILD,
                      'timer_version': 'v1'}
         for name in ('data', 'roles', 'args'):
-            automatic.pop(name)
+            automatic.pop(name, None)
         automatic.update(version=1, kind='scheduled', deadline=automatic['created_at'] + 300)
         automatic.pop('token')
         automatic.pop('application_id')

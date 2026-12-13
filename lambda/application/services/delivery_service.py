@@ -6,6 +6,9 @@ from application.support.time_budget import TimeBudget
 from domain.services.gatcha_rules import candidates, choose
 from domain.errors import InvalidCommand, TooLarge, WorkUnavailable
 from ports.gatcha import SourceStore, WorkStore, TimerStore, WorkPublisher
+from ports.delivery import DeliveryHistory, DeliveryLocks
+from ports.execution import DeliveryExecution
+from application.services.work_preparer import WorkPreparer
 from application.dto.command_worker_dto import ExecutionJob, ScheduledMessage
 
 
@@ -13,7 +16,8 @@ class DeliveryService:
     """作品の抽選から公開送信と配信履歴の確定までを調整する。
     候補の除外・設定の再確認・配信ロック・時間予算を管理する。
     投稿内容の準備と状態遷移は、注入された協力オブジェクトへ委ねる。"""
-    def __init__(self, *, sources: SourceStore, works: WorkStore, timers: TimerStore, history, locks, preparer, publisher: WorkPublisher,
+    def __init__(self, *, sources: SourceStore, works: WorkStore, timers: TimerStore,
+                 history: DeliveryHistory, locks: DeliveryLocks, preparer: WorkPreparer, publisher: WorkPublisher,
                  guild_ids, clock=time.time, choose_work=choose, budget_factory=TimeBudget):
         self.sources, self.works, self.timers = sources, works, timers
         self.history, self.locks = history, locks
@@ -26,7 +30,7 @@ class DeliveryService:
         return (timer is not None and timer.active and timer.version == job["timer_version"]
                 and timer.channel_id == job["channel_id"] and timer.source_guild_id == job["source_guild_id"])
 
-    def deliver(self, job: ExecutionJob | ScheduledMessage, execution):
+    def deliver(self, job: ExecutionJob | ScheduledMessage, execution: DeliveryExecution):
         automatic = job["action"]["sub_command"] == "auto"
         mode = "AUTO" if automatic else "MANUAL"
         guild, source, job_id = job["guild_id"], job["source_guild_id"], job["id"]
@@ -94,7 +98,7 @@ class DeliveryService:
                         skipped.add(work.message_id)
                         continue
                     posted_at = self.clock()
-                    execution.delivered(posted_message_id=sent["id"], posted_timestamp_ms=int(posted_at * 1000),
+                    execution.delivered(posted_message_id=sent.id, posted_timestamp_ms=int(posted_at * 1000),
                         posted_at=datetime.fromtimestamp(posted_at, timezone.utc).isoformat())
                     return
         finally:

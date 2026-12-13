@@ -6,6 +6,8 @@ from typing import Literal, Required, TypedDict
 from .command_intake_dto import CommandMessage
 from domain.errors import InvalidCommand
 from domain.value_objects.command import Command
+from domain.value_objects.command_action import CommandAction
+from ports.execution import CommandExecution
 
 
 class JobAction(TypedDict):
@@ -62,6 +64,7 @@ class CommandWorkerInput:
     command: Command | None = None
     failure: InvalidCommand | None = field(default=None, repr=False)
     message_menu: bool = False
+    action: CommandAction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +81,7 @@ class CommandWorkerOutput:
 class CommandContext:
     message: CommandMessage = field(repr=False)
     command: Command
+    action: CommandAction
     message_menu: bool = False
 
 
@@ -86,5 +90,5 @@ class ExecutionPlan:
     """Strategyが内部で決めた操作。runはリース取得後にだけ呼ぶ。"""
 
     job: ExecutionJob | ScheduledMessage = field(repr=False)
-    run: Callable[[object], str | None] = field(repr=False)
+    run: Callable[[CommandExecution], str | None] = field(repr=False)
     posting: bool = False

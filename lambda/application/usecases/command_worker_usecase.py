@@ -11,9 +11,12 @@ from application.errors import (
 )
 from application.mappers.history_identity_mapper import execution_job, history_identity
 from domain.value_objects.history_identity import HistoryIdentity
+from domain.entities.gatcha_history import GatchaHistory
 from domain.value_objects.history_status import HistoryStatus as Status
 from ports.command_history import CommandHistory
-from ports.command_worker import CommandDispatcher, Execution, ResultNotifier, WorkDelivery
+from ports.command_worker import CommandDispatcher, ResultNotifier, WorkDelivery
+from ports.execution import CommandExecution
+from domain.errors import RejectionReason
 
 LOGGER = logging.getLogger(__name__)
 
@@ -21,7 +24,7 @@ LOGGER = logging.getLogger(__name__)
 class CommandWorkerUseCase:
     """入力の形式検証は受信境界、引数・権限の意味の検証はStrategyの責務。"""
 
-    def __init__(self, *, execution_for: Callable[[HistoryIdentity], Execution],
+    def __init__(self, *, execution_for: Callable[[HistoryIdentity], CommandExecution],
                  delivery: WorkDelivery, dispatcher: CommandDispatcher,
                  notifier: ResultNotifier, command_history: CommandHistory,
                  clock: Callable[[], float] = time.time):
@@ -37,14 +40,19 @@ class CommandWorkerUseCase:
         if job.get("kind") not in ("command", "scheduled"):
             raise ValueError("Unsupported worker message")
         failure = request.failure
+        if job["kind"] == "command" and request.action is None:
+            raise ValueError("Command input requires a normalized action")
+        if job["kind"] == "command" and failure is None and request.command is None:
+            raise ValueError("Command input requires a normalized command or a failure")
         if failure is not None:
-            plan = ExecutionPlan(execution_job(job), self._no_operation)
+            plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
         elif job.get("kind") == "command":
             try:
-                plan = self.dispatcher.execute(CommandContext(job, request.command, message_menu=request.message_menu))
+                plan = self.dispatcher.execute(CommandContext(job, request.command, request.action,
+                                                             message_menu=request.message_menu))
             except InvalidCommand as error:
                 failure = error
-                plan = ExecutionPlan(execution_job(job), self._no_operation)
+                plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
         elif job["kind"] == "scheduled":
             plan = ExecutionPlan(job, lambda execution: self.delivery.deliver(job, execution), posting=True)
         job = plan.job
@@ -61,14 +69,14 @@ class CommandWorkerUseCase:
                     if record.result is not None:
                         values["result"] = record.result
                     self.command_history.update_pending(execution.identity,
-                        after_delivery=record.posted_message_id is not None, **values)
+                        after_delivery=isinstance(record, GatchaHistory) and record.posted_message_id is not None, **values)
         return CommandWorkerOutput(job_id=job["id"])
 
     @staticmethod
     def _no_operation(execution):
         return None
 
-    def _process(self, plan, execution, failure):
+    def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure):
         job = plan.job
         now = int(self.clock())
         record = execution.read()
@@ -128,15 +136,14 @@ class CommandWorkerUseCase:
             if isinstance(error, InvalidCommand):
                 text = str(error)
             else:
-                status, code = getattr(error, "status", None), getattr(error, "code", None)
-                LOGGER.error("worker job=%s exception_type=%s discord_status=%s discord_code=%s",
-                             job["id"], type(error).__name__, status, code)
+                LOGGER.error("worker job=%s exception_type=%s rejection_reason=%s",
+                             job["id"], type(error).__name__, error.reason.value)
                 text = {
-                    401: "Botの認証に失敗しました。管理者はBot Tokenの設定を確認してください。",
-                    403: "Discordの権限・チャンネル設定を確認してください。",
-                    404: "Discordの対象チャンネル・メッセージが見つかりません。設定を確認してください。",
-                    400: "Discordが送信内容を受け付けませんでした。管理者はBotの送信形式とエラーログを確認してください。",
-                }.get(status, "Discord APIの処理に失敗しました。管理者はエラーログを確認してください。")
+                    RejectionReason.AUTHENTICATION_FAILED: "Botの認証に失敗しました。管理者はBot Tokenの設定を確認してください。",
+                    RejectionReason.ACCESS_DENIED: "Discordの権限・チャンネル設定を確認してください。",
+                    RejectionReason.NOT_FOUND: "Discordの対象チャンネル・メッセージが見つかりません。設定を確認してください。",
+                    RejectionReason.INVALID_REQUEST: "Discordが送信内容を受け付けませんでした。管理者はBotの送信形式とエラーログを確認してください。",
+                }.get(error.reason, "Discord APIの処理に失敗しました。管理者はエラーログを確認してください。")
             if plan.posting and job["action"]["sub_command"] == "auto":
                 execution.fail_automatic()
             else:
@@ -155,11 +162,13 @@ class CommandWorkerUseCase:
                 execution.retry()
             raise
 
-    def _finish_delivery(self, job, execution):
+    def _finish_delivery(self, job, execution: CommandExecution):
         if job["action"]["sub_command"] == "auto":
             execution.complete_delivery()
             return
         record = execution.read()
+        if not isinstance(record, GatchaHistory) or record.posted_message_id is None:
+            raise ValueError("Incomplete delivery state")
         result_url = f"https://discord.com/channels/{job['guild_id']}/{job['channel_id']}/{record.posted_message_id}"
         execution.begin_notification(f"ガチャ結果を投稿しました。\n{result_url}", Status.SUCCESS, result="completed")
         self.notifier.send(job, execution)

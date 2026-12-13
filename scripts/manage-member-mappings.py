@@ -14,7 +14,8 @@ import sys
 from botocore.exceptions import MissingDependencyException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lambda"))
-from domain.value_objects.member_mapping import MemberMapping, validate_discord_id
+from domain.value_objects.member_mapping import MemberMapping
+from adapters.inbound.discord.snowflake import SnowflakeValidator, validate_discord_id
 
 
 def read_mappings(path):
@@ -41,7 +42,8 @@ def read_mappings(path):
                 if not discord_id:
                     continue
                 try:
-                    mapping = MemberMapping(discord_id=discord_id, member_id=member_id)
+                    mapping = MemberMapping(discord_id=discord_id, member_id=member_id,
+                                            identifiers=SnowflakeValidator())
                 except ValueError as error:
                     raise ValueError(f"CSV row {number}: {error}") from None
                 if discord_id in seen:

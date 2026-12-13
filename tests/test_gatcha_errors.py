@@ -24,17 +24,17 @@ class DiscordFailureTests(unittest.TestCase):
         return fixture
 
     def test_rejection_logs_job_and_codes_and_displays_specific_guidance(self):
-        cases = ((400, 50035, '送信形式'), (401, 0, 'Bot Token'),
-                 (403, 50013, '権限'), (404, 10003, '見つかりません'),
-                 (405, 0, 'Discord API'))
-        for status, code, guidance in cases:
+        cases = ((400, 50035, '送信形式', 'invalid_request'), (401, 0, 'Bot Token', 'authentication_failed'),
+                 (403, 50013, '権限', 'access_denied'), (404, 10003, '見つかりません', 'not_found'),
+                 (405, 0, 'Discord API', 'rejected'))
+        for status, code, guidance, reason in cases:
             with self.subTest(status=status):
                 fixture = self.fixture()
                 fixture.discord.post.side_effect = DiscordError(status, code)
                 with self.assertLogs(level='ERROR') as captured:
                     process(fixture.service, job())
                 log = '\n'.join(captured.output)
-                self.assertIn(f'worker job=job1 exception_type=DiscordError discord_status={status} discord_code={code}', log)
+                self.assertIn(f'worker job=job1 exception_type=ExternalOperationRejected rejection_reason={reason}', log)
                 self.assertNotIn('test-token', log)
                 self.assertIn(guidance, fixture.discord.reply.call_args.args[1]['content'])
                 self.assertEqual(fixture.state(), 'FAILED')

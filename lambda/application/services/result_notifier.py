@@ -2,6 +2,7 @@
 from domain.errors import Retryable, UnknownDelivery
 import time
 from ports.interaction_responder import InteractionResponder
+from ports.execution import NotificationExecution
 from application.dto.reply_target import reply_target
 
 
@@ -13,7 +14,7 @@ class ResultNotifier:
         self.responder = responder
         self.clock = clock
 
-    def send(self, job, execution):
+    def send(self, job, execution: NotificationExecution):
         record = execution.read()
         if record is None or record.notification_text is None or record.completion_status is None:
             raise ValueError("Incomplete notification state")
