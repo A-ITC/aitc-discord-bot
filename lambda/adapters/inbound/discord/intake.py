@@ -9,6 +9,7 @@ LOGGER = logging.getLogger("discord_bot.gatcha")
 
 
 def accept(interaction, config, receipt, dependencies):
+    """入力をSQS用に変換し、仮応答・履歴保存・キュー投入を受付処理へ委譲する。"""
     try:
         message = dependencies.prepare(interaction, config)
     except ValueError:

@@ -10,6 +10,7 @@ from adapters.inbound.http.responses import RequestError
 
 
 def raw_body(event: dict) -> bytes:
+    """HTTPイベントの本文をバイト列に変換し、必要ならBase64を復号する。"""
     body = event.get("body")
     encoded = event.get("isBase64Encoded", False)
     if not isinstance(body, str) or type(encoded) is not bool:
@@ -21,6 +22,7 @@ def raw_body(event: dict) -> bytes:
 
 
 def verify_request(event: dict, body: bytes, key: Ed25519PublicKey, now: float | None = None) -> None:
+    """Discordの署名とタイムスタンプを検証し、時刻差が300秒を超えたら拒否する。"""
     supplied = event.get("headers")
     if not isinstance(supplied, dict):
         raise RequestError(401, "invalid_signature")

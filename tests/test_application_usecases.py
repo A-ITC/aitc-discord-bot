@@ -33,11 +33,11 @@ CHANNEL = "333333333333333333"
 
 
 def message(name="ping", options=None):
-    return {"version": 1, "kind": "command", "id": "777777777777777777",
+    return {"kind": "command", "id": "777777777777777777",
             "timestamp": NOW * 1000, "guild_id": GUILD, "channel_id": CHANNEL,
             "application_id": "111111111111111111", "token": "private-token",
             "roles": [], "created_at": NOW, "deadline": NOW + 300,
-            "data": {"type": 1, "name": name, "options": options or []}}
+            "data": {"type": 1, "name": name, "options": options or {}}}
 
 
 class MemoryExecution:
@@ -280,15 +280,14 @@ class CommandWorkerUseCaseTests(unittest.TestCase):
         self.assertTrue(self.history.update_pending.call_args.kwargs["after_delivery"])
 
     def test_group_command_uses_only_the_current_message_and_flat_command(self):
-        self.message['data'] = {'type': 1, 'name': 'gatcha', 'options': [
-            {'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}]}
+        self.message['data'] = {'type': 1, 'name': 'gatcha channel add', 'options': {}}
         self.execute()
         context = self.dispatcher.execute.call_args.args[0]
         self.assertFalse(hasattr(context, 'legacy_job'))
         self.assertEqual(context.command, Command("gatcha channel add", {}))
 
     def test_scheduled_job_uses_delivery_without_dispatch_or_private_notification(self):
-        job = {"version": 1, "kind": "scheduled", "id": "scheduled", "timestamp": NOW * 1000,
+        job = {"kind": "scheduled", "id": "scheduled", "timestamp": NOW * 1000,
                "created_at": NOW, "deadline": NOW + 300, "guild_id": GUILD,
                "channel_id": CHANNEL, "source_guild_id": GUILD,
                "action": {"command": "gatcha", "sub_command": "auto"}, "timer_version": "v1"}
@@ -324,7 +323,8 @@ class GatchaSchedulerUseCaseTests(unittest.TestCase):
         output = self.execute()
         self.assertEqual(output.queued, 1)
         job = self.queue.enqueue.call_args.args[0]
-        self.assertEqual((job["version"], job["kind"], job["timer_version"]), (1, "scheduled", "v1"))
+        self.assertEqual((job["kind"], job["timer_version"]), ("scheduled", "v1"))
+        self.assertNotIn("version", job)
         self.assertEqual(job["timestamp"], int(self.now) * 1000)
         self.assertEqual(job["deadline"], int(self.now) + 300)
         self.assertNotIn("token", job)

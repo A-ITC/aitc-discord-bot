@@ -61,7 +61,7 @@ DynamoDBでは登録元を `SOURCES|<source-guild>` / `<channel-id>`、作品1�
 
 保存先とのやりとりは、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・ロックの各Repositoryを通じて行います。コマンド実行処理やhandlerはキー・DynamoDB条件式を組み立てず、Repositoryの `save`、`find_by_id`、`claim` などを呼び出します。
 
-管理操作は `domain/strategies/` の各コマンド Strategy が担当します。ワーカーの入力変換で作った空白区切りの名前を完全一致で選択し、各 Strategy が必須引数・型・範囲・権限を検証します。実行権の取得後に対象を確認して Repository へ保存し、返信文を返します。操作反映後に NOTIFYING と結果を保存し、ResultNotifier が返信します。通知の一時障害では操作を再適用せず、保存した結果だけを再通知します。詳しい責務は [コード構成](code-structure.md) を参照してください。
+管理操作は `domain/strategies/` の各コマンド Strategy が担当します。受付で平坦化した空白区切りの名前を完全一致で選択し、各 Strategy が必須引数・型・範囲・権限を検証します。実行権の取得後に対象を確認して Repository へ保存し、返信文を返します。操作反映後に NOTIFYING と結果を保存し、ResultNotifier が返信します。通知の一時障害では操作を再適用せず、保存した結果だけを再通知します。詳しい責務は [コード構成](code-structure.md) を参照してください。
 
 `SLASH_COMMANDS_HISTORY` は `ping` と `gatcha draw` を含む全コマンドの受付・実行結果を保存します。`action` は `{"command":"gatcha","sub_command":"channel add"}` のようなmapとし、pingの `sub_command` は空文字列です。手動抽選はこのコマンド履歴に加え、選ばれた作品と投稿結果を `GATCHA_HISTORY` に記録します。自動投稿は `GATCHA_HISTORY` のみです。
 

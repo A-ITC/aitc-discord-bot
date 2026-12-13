@@ -115,6 +115,35 @@ class CallbackIntakeTests(unittest.TestCase):
         self.assertEqual(self.record().result, 'invalid_command')
         self.queue.send_message.assert_called_once()
 
+    def test_discord_option_types_are_checked_before_callback_storage_and_queue(self):
+        cases = [(3, 9), (4, '9'), (4, True), (5, 0), (6, 123), (7, 123),
+                 (8, False), (9, 123), (10, True), (11, 123)]
+        for option_type, value in cases:
+            incoming = {**self.request, 'data': {'type': 1, 'name': 'future',
+                        'options': [{'type': option_type, 'name': 'argument', 'value': value}]}}
+            with self.subTest(option_type=option_type, value=value):
+                self.assertEqual(self.invoke(incoming)['statusCode'], 400)
+        self.network.assert_not_called()
+        self.aws.assert_not_called()
+        self.queue.send_message.assert_not_called()
+        self.assertEqual(self.table.items, {})
+
+    def test_ambiguous_hierarchy_and_duplicate_arguments_are_rejected_before_callback(self):
+        cases = [
+            [{'type': 1, 'name': 'draw'}, {'type': 1, 'name': 'remove'}],
+            [{'type': 2, 'name': 'timer'}],
+            [{'type': 2, 'name': 'timer', 'value': 'bad', 'options': [{'type': 1, 'name': 'remove'}]}],
+            [{'type': 1, 'name': 'draw', 'options': [{'type': 1, 'name': 'extra'}]}],
+            [{'type': 3, 'name': 'guild', 'value': GUILD_ID}, {'type': 3, 'name': 'guild', 'value': GUILD_ID}],
+        ]
+        for options in cases:
+            with self.subTest(options=options):
+                self.assertEqual(self.invoke({**self.request, 'data': {'type': 1, 'name': 'gatcha', 'options': options}})['statusCode'], 400)
+        self.network.assert_not_called()
+        self.aws.assert_not_called()
+        self.queue.send_message.assert_not_called()
+        self.assertEqual(self.table.items, {})
+
     def test_invalid_callback_token_is_rejected_before_any_external_io(self):
         self.aws.side_effect = None
         self.aws.return_value = (self.repositories, self.queue, None)

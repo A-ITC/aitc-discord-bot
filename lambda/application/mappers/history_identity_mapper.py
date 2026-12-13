@@ -6,15 +6,24 @@ from domain.value_objects.schedule_slot import ScheduleSlot
 
 def execution_job(message, action: CommandAction):
     """境界で変換済みの操作情報を使用する。外部コマンドの階層は解釈しない。"""
-    return {**{key: value for key, value in message.items() if key not in ("data", "roles")},
-            "action": {"command": action.command, "sub_command": action.sub_command}, "args": {}}
+    return {
+        **{key: value for key, value in message.items() if key not in ("data", "roles")},
+        "action": {
+            "command": action.command,
+            "sub_command": action.sub_command,
+        },
+        "args": {},
+    }
 
 
 def history_identity(job) -> HistoryIdentity:
     if isinstance(job, HistoryIdentity):
         return job
     action, args = job["action"], job.get("args", {})
-    if (not isinstance(action, dict) or set(action) != {"command", "sub_command"}
+    if (not isinstance(action, dict) or set(action) != {
+        "command",
+        "sub_command",
+    }
             or not isinstance(action["command"], str) or not action["command"]
             or not isinstance(action["sub_command"], str)):
         raise ValueError("Expected a command/sub_command action map")

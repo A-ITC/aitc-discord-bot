@@ -22,12 +22,19 @@ class DynamoRepository[T]:
 
     def _get(self, pk: str, sk: str) -> T | None:
         bounded_timeout(5)
-        item = self._table.get_item(Key={"PK": pk, "SK": sk}, ConsistentRead=True).get("Item")
+        item = self._table.get_item(Key={
+            "PK": pk,
+            "SK": sk,
+        }, ConsistentRead=True).get("Item")
         bounded_timeout(5)
         return self._data(item) if item is not None else None
 
     def _query(self, pk: str, *, prefix=None, latest=None, status=None) -> list[T]:
-        kwargs = {"KeyConditionExpression": "PK = :pk", "ExpressionAttributeValues": {":pk": pk}, "ConsistentRead": True}
+        kwargs = {
+            "KeyConditionExpression": "PK = :pk",
+            "ExpressionAttributeValues": {":pk": pk},
+            "ConsistentRead": True,
+        }
         if prefix is not None:
             kwargs["KeyConditionExpression"] += " AND begins_with(SK, :prefix)"
             kwargs["ExpressionAttributeValues"][":prefix"] = prefix
@@ -54,7 +61,12 @@ class DynamoRepository[T]:
     def _save_revision(self, pk, sk, revision, **values):
         revision = str(revision).zfill(20)
         try:
-            self._table.put_item(Item={"PK": pk, "SK": sk, **values, "revision": revision},
+            self._table.put_item(Item={
+                "PK": pk,
+                "SK": sk,
+                **values,
+                "revision": revision,
+            },
                                  ConditionExpression="attribute_not_exists(#revision) OR #revision <= :revision",
                                  ExpressionAttributeNames={"#revision": "revision"},
                                  ExpressionAttributeValues={":revision": revision})

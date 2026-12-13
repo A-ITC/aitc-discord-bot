@@ -30,7 +30,7 @@ sequenceDiagram
         Note right of Intake: 元の本文で署名・時刻を検証後、JSON と種別を解析
         Intake->>Intake: dispatch で Application ID・許可サーバー・実行コンテキストを確認
         Intake->>Intake: accept → prepare で CommandMessage を作成
-        Note right of Intake: version=1、kind=command<br/>data の階層をSQS用に保持<br/>操作名を変換し、HistoryIdentity とともに CommandIntakeInput に格納
+        Note right of Intake: kind=command、version属性なし<br/>階層・引数型を検証し、data.nameを平坦化<br/>末端引数のtypeを削除<br/>操作名を変換し、HistoryIdentity とともに CommandIntakeInput に格納
         Intake->>Accept: execute(CommandIntakeInput)
         Accept->>Discord: POST /api/v10/interactions/id/token/callback<br/>type=5、data.flags=64
         Discord-->>Accept: HTTP 204（仮応答を受付）
@@ -72,7 +72,7 @@ sequenceDiagram
         Mapping->>Worker: Records 配列を持つイベントで起動
         Worker->>Worker: runtime.aws → worker_service で依存を組み立て
         Worker->>Worker: eventSource 確認 → JSON 解析 → worker_input
-        Note right of Worker: version・kind・本文形式を検証<br/>同じ階層解釈で Command(name, options) と<br/>履歴用 CommandAction を生成
+        Note right of Worker: kind・平坦な本文形式・必須の引数辞書を検証<br/>平坦な名前と引数辞書から Command(name, options) と<br/>履歴用 CommandAction を生成
         Worker->>Execute: execute(CommandWorkerInput)
         Execute->>Execute: CommandPlanner.execute → CommandDispatcher.select(name)
         Execute->>Strategy: validate(options, context)

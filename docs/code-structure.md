@@ -9,9 +9,9 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | 配置（lambda/ からの相対パス） | 責務 |
 | --- | --- |
 | adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
-| adapters/inbound/discord/command_mapper.py | Discord の階層を空白区切りの name と options map へ変換 |
+| adapters/inbound/discord/command_mapper.py | 受付でDiscordの階層・引数型を検証してnameを平坦化し、必須のoptions辞書へ変換。ワーカーで検証してCommandを生成 |
 | adapters/inbound/discord/snowflake.py | Snowflake の形式検証、生成時刻の抽出、既定アバター番号の計算 |
-| adapters/inbound/sqs/worker_input.py | version=1 の command・scheduled を検証し、利用者コマンドを内部形式へ変換 |
+| adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
 | application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
 | application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
 | application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
@@ -35,11 +35,11 @@ Snowflake 固有の正規表現・エポック・ビット演算は `adapters/in
 
 ## データの境界
 
-利用者コマンドはversion=1、kind=command、自動投稿はversion=1、kind=scheduledのメッセージだけを受け付けます。利用者コマンドはdataの階層からCommand(name, options)へ変換します。バージョン・種別のない旧SQSジョブは変換せず拒否します。旧形式専用の権限検証省略も設けません。任意の引数値やTokenを履歴へ保存しません。[契約の詳細](command-execution.md#メッセージの契約)
+利用者コマンドはkind=command、自動投稿はkind=scheduledで判定し、メッセージのversion属性は持ちません。受付でDiscordの階層・型タグと値・引数名の重複を検証し、data.nameを平坦化して末端引数を名前から値への辞書にします。data.optionsは必須で、引数がなければ空辞書です。メッセージメニューのtarget_idは維持します。ワーカーでは平坦なdataと引数辞書を検証してCommand(name, options)へ変換し、optionsの省略・旧配列形式は拒否します。旧形式の識別・互換変換は設けません。旧形式専用の権限検証省略も設けません。任意の引数値やTokenを履歴へ保存しません。[契約の詳細](command-execution.md#メッセージの契約)
 
 保存処理には不変のHistoryIdentityを渡します。Interaction TokenとApplication IDは含めません。Webhookにはreply_targetで取り出した返信情報だけを渡します。Repositoryの辞書入力対応は既存呼び出し・保存契約の互換用で、実行処理はHistoryIdentityを使います。
 
-`command_mapper` が `Command(name, options)` と監査用の `CommandAction` を同じ階層解釈から生成します。不正な引数でも操作名は境界で抽出し、Application は変換済みの操作情報を使います。受付にはTokenを含まない `HistoryIdentity` を渡し、Application 内では Discord のコマンド種別や option type を解釈しません。
+`command_mapper` が受付でDiscord入力を平坦化し、受付履歴とワーカー実行の両方が平坦な名前から監査用の `CommandAction` を生成します。ワーカーでは `Command(name, options)` も生成します。業務引数が不正でも操作名は境界で抽出し、Application は変換済みの操作情報を使います。受付にはTokenを含まない `HistoryIdentity` を渡し、Application 内では Discord のコマンド種別や option type を解釈しません。
 
 取得Portは `ChannelInfo`・`SourceMessage`・`MemberInfo` を返します。元投稿のDiscord辞書から `OriginalPost` への正規化、チャンネル種別の数値解釈は取得Adapterで完了します。公開Portは `PublishedMessage` を返します。HTTPステータスとDiscordコードはAdapter内で解釈し、Applicationには認証失敗・参照不可・対象なし・入力拒否などの `RejectionReason` を渡します。取得不能の作品は `WorkUnavailable` で候補から除外し、対象メッセージの削除を確認した場合だけ `deleted=True` として登録を無効化します。
 

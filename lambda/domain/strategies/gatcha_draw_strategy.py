@@ -19,8 +19,15 @@ class GatchaDrawStrategy:
 
     def execute(self, arguments, context, execution):
         self.delivery.deliver({
-            "id": context.job_id, "guild_id": context.guild_id, "channel_id": context.channel_id,
-            "timestamp": context.timestamp, "created_at": context.created_at, "deadline": context.deadline,
+            "id": context.job_id,
+            "guild_id": context.guild_id,
+            "channel_id": context.channel_id,
+            "timestamp": context.timestamp,
+            "created_at": context.created_at,
+            "deadline": context.deadline,
             "source_guild_id": arguments.source_guild_id,
-            "action": {"command": "gatcha", "sub_command": "draw"},
+            "action": {
+                "command": "gatcha",
+                "sub_command": "draw",
+            },
         }, execution)

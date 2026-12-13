@@ -1,10 +1,10 @@
 # 全コマンドの受付・実行と移行
 
-issue #12の実行契約と、issue #19・2026-12-12の設計合意を反映した現行仕様です。`/ping`、`/gatcha`、メッセージメニューの `gatcha register/remove` と未対応コマンドを、同じ受付 → SQS → ワーカーの経路で処理します。Discordの疎通用PING（Interaction type 1）だけは受付で即時に `{"type":1}` を返します。
+issue #12の実行契約と、issue #19・2026-12-13の設計合意を反映した現行仕様です。`/ping`、`/gatcha`、メッセージメニューの `gatcha register/remove` と未対応コマンドを、同じ受付 → SQS → ワーカーの経路で処理します。Discordの疎通用PING（Interaction type 1）だけは受付で即時に `{"type":1}` を返します。
 
 ## 受付と時間制限
 
-`command-intake` は署名、Application ID、許可ギルド、サーバー実行コンテキスト、ID・Token・入力の共通形式を検証します。管理者ロールやgatchaの曜日・時刻の解釈は行いません。最初にCallback APIへ `{"type":5,"data":{"flags":64}}` を送信し、その成功後にAWS SDK初期化、SLASH_COMMANDS_HISTORYの受付保存、SQSへの1件の送信を行います。元のHTTPリクエストには空の202を返します。
+`command-intake` は署名、Application ID、許可ギルド、サーバー実行コンテキスト、ID・Token・入力の共通形式に加え、Discord の階層と引数の型タグ・値の整合性を検証し、名前の平坦化と引数の型タグ削除を行います。形式不正は仮応答・履歴保存・SQS 送信前に HTTP 400 で拒否します。管理者ロールやgatchaの曜日・時刻の解釈は行いません。最初にCallback APIへ `{"type":5,"data":{"flags":64}}` を送信し、その成功後にAWS SDK初期化、SLASH_COMMANDS_HISTORYの受付保存、SQSへの1件の送信を行います。元のHTTPリクエストには空の202を返します。
 
 pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要で、初回Callbackの通信タイムアウトは2秒です。Discordは初回応答を3秒以内に要求し、Interaction Tokenは15分有効です。[Discord公式仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)
 
@@ -30,19 +30,19 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 
 | フィールド | 形式 |
 | --- | --- |
-| version / kind | 新コマンドは `1` / `command`。新しい自動投稿は `1` / `scheduled` |
+| kind | コマンドは `command`、自動投稿は `scheduled`。メッセージの version は両方とも持たない |
 | id / timestamp | Interaction IDと、そのIDから復元したepochミリ秒の生成時刻 |
 | guild_id / channel_id | 実行先のID |
 | application_id / token | 本人向け応答の編集先。履歴・ログには保存しない |
 | roles | 実行時のロールID一覧。履歴・ログには保存しない |
 | created_at / deadline | 秒単位の受付時刻と実行期限 |
-| data | コマンド種別・名前・optionsの階層・必要時のtarget_id |
+| data | コマンド種別・平坦化した名前・必須の末端引数辞書options・必要時のtarget_id |
 
-`data.type` はApplicationCommandType、`options[].type` はCommandOptionTypeとして別々に検証します。通常引数のname・type・valueを維持し、`resolved`、ユーザープロフィール、投稿本文などは抽出しません。gatcha固有の登録元・slots・業務引数を共通メッセージの必須項目にしません。
+`data.type` はApplicationCommandTypeとして残します。受付でDiscordの `options[].type` をCommandOptionTypeとして検証してから削除し、SQSには末端引数のnameをキー、valueを値にした辞書を格納します。`data.options` は必須で、引数がない場合やメッセージメニューでも `{}` を送ります。ワーカーは省略・旧配列形式を受け付けません。メッセージメニューの `target_id` は維持します。`resolved`、ユーザープロフィール、投稿本文などは抽出しません。gatcha固有の登録元・slots・業務引数を共通メッセージの必須項目にしません。
 
-例えばchannel addは `data.name=gatcha → options[type=2,name=channel] → options[type=1,name=add]` です。timer configもその配下にguild/channel/day/hour/serverの元のname・type・valueを保持します。曜日から数値のslotsへの変換はGatchaTimerConfigStrategy側で行います。
+例えばchannel addの `data.name` は `gatcha channel add`、timer configは `gatcha timer config` です。timer configの `data.options` はguild/channel/day/hour/serverのname・valueだけを保持します。曜日から数値のslotsへの変換はGatchaTimerConfigStrategy側で行います。
 
-ワーカーは version=1 の kind=command と kind=scheduled のみ受け付けます。version・kindのない旧gatchaジョブや未知のバージョンは受信境界で拒否し、SQSの部分失敗応答へ返します。旧action・argsを読み替える互換変換はありません。利用者コマンドの振り分けにはdataから変換したnameを使用し、自動投稿はtimer_versionと予定時刻を持つ独立した契約として検証します。
+ワーカーはkind=commandとkind=scheduledを受け付け、それぞれの本文形式を検証します。旧形式の識別・互換変換は設けません。利用者コマンドの振り分けには平坦なdata.nameを使用し、自動投稿はtimer_versionと予定時刻を持つ独立した契約として検証します。timer_versionは設定世代の照合に必要なため残します。形式不正はSQSの部分失敗応答へ返します。
 
 ## Strategyと共通実行管理
 
@@ -59,7 +59,7 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 | gatcha register | GatchaRegisterStrategy |
 | gatcha remove | GatchaRemoveStrategy |
 
-ワーカーの受信境界で、コマンド名・グループ名・サブコマンド名を空白で結合した `name` と、引数名から値への `options` map を持つ Domain の `Command` に変換します。SQS 上では元の階層を保持し、受付ではフラット化しません。変換時は選択数・階層・重複引数名・Discordの型タグと値の整合性を確認します。重複引数を辞書で上書きしたり、空白・大文字小文字を補正して別名を受理したりしません。
+受付でコマンド名・グループ名・サブコマンド名を空白で結合し、末端引数の型タグを削除して引数辞書とともにSQSへ送ります。受付は選択数・階層・重複引数名・Discordの型タグと値の整合性を確認します。ワーカーの受信境界では平坦な `name` と必須の引数辞書 `options` を検証し、Domain の `Command` を作ります。重複引数を辞書で上書きしたり、空白・大文字小文字を補正して別名を受理したりしません。SQSの重複JSONキーも拒否します。
 
 値の意味は各 Strategy が検証します。例えば曜日が文字列であっても未対応値なら拒否し、hourは整数の0〜23のみを許可します。boolや文字列から整数への暗黙変換は行いません。メッセージメニューは `target_id` を `options["message_id"]` へ変換し、メニュー由来という情報を安全な実行コンテキストへ渡します。Slash Command からの register/remove は引き続き拒否します。
 
@@ -69,10 +69,10 @@ pingは管理権限・gatcha設定・SSM・MasterTableを必要とせず、SLASH
 
 ## 既存環境への段階的な導入
 
-通常の `deploy-stateful.ps1` → `deploy.ps1` の手順で導入します。アプリ更新では、受付・Scheduler・ワーカーを現行のメッセージ契約に対応した版で揃えます。旧形式SQSジョブの変換や、旧受付と互換ワーカーを併用する移行経路は提供しません。
+通常の `deploy-stateful.ps1` → `deploy.ps1` の手順で導入します。アプリ更新では、受付・Scheduler・ワーカーを現行のメッセージ契約に対応した版で揃えます。受付更新前の配列形式やoptions省略のメッセージは新ワーカーで処理できないため、更新前に旧形式の送信を止め、通常キューの処理を完了させます。DLQの旧形式メッセージも新ワーカーへ再投入しません。旧形式SQSジョブの変換や、旧受付と互換ワーカーを併用する移行経路は提供しません。
 
 関数の論理IDと永続リソースは維持し、物理名は `-command-intake` / `-command-worker` を使用します。HandlerのパスとCodeのZIPは対応させて更新します。FunctionName変更を伴う場合は関数の置換となるため、変更セットでAPI Integration・InvokePermission・GatchaQueueConsumer・IAM・Outputsの参照先を確認します。
 
 ## 切り戻し
 
-切り戻し先も version=1 の command・scheduled に対応している必要があります。旧形式だけを送信する受付への単独切り戻しや、旧SQS形式を受理するワーカーへの依存はサポートしません。実行履歴・通知待ちの状態や永続リソースは、この形式整理のために初期化・削除しません。
+切り戻し先も、version属性のないcommand・scheduledと、必須のoptions辞書を持つ平坦なコマンドdataに対応している必要があります。旧形式だけを送信する受付への単独切り戻しや、旧SQS形式を受理するワーカーへの依存はサポートしません。実行履歴・通知待ちの状態や永続リソースは、この形式整理のために初期化・削除しません。

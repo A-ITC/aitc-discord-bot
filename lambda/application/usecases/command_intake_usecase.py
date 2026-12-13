@@ -22,7 +22,10 @@ class CommandIntakeUseCase:
         identity = request.identity
         target: ReplyTarget = {name: job[name] for name in ("id", "application_id", "token")}
         # 履歴ファクトリーを解決する前に初回応答を完了する。
-        newly_acknowledged = self.responder.acknowledge(target, {"type": 5, "data": {"flags": 64}})
+        newly_acknowledged = self.responder.acknowledge(target, {
+            "type": 5,
+            "data": {"flags": 64},
+        })
         history = None
         enqueue_attempted = False
         try:
@@ -44,7 +47,10 @@ class CommandIntakeUseCase:
                 text = ("受付結果を確認できません。処理が続く可能性があります。しばらくお待ちください。"
                         if enqueue_attempted else "受付処理に失敗しました。時間をおいて再実行してください。")
                 try:
-                    self.responder.reply(target, {"content": text, "allowed_mentions": {"parse": []}}, timeout=2)
+                    self.responder.reply(target, {
+                        "content": text,
+                        "allowed_mentions": {"parse": []},
+                    }, timeout=2)
                 except Exception as reply_error:
                     self._log_failure(job["id"], "error_reply", reply_error)
             return CommandIntakeOutput(job["id"], "enqueue_unknown" if enqueue_attempted else "receipt_failed",

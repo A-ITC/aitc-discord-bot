@@ -40,7 +40,6 @@ class ExecutionJob(TypedDict, total=False):
 
 
 class ScheduledMessage(TypedDict):
-    version: Literal[1]
     kind: Literal["scheduled"]
     id: str
     timestamp: int

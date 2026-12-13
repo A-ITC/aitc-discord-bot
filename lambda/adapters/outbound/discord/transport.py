@@ -17,9 +17,22 @@ MAX_UPLOAD = 24 * 1024 * 1024
 LOGGER = logging.getLogger("discord_bot.gatcha")
 
 # Log only known request field names, never Discord's error messages or values.
-ERROR_FIELDS = frozenset(("content", "embeds", "components", "flags", "message_reference",
-                          "allowed_mentions", "nonce", "enforce_nonce", "attachments", "files",
-                          "sticker_ids", "poll", "type", "data"))
+ERROR_FIELDS = frozenset((
+    "content",
+    "embeds",
+    "components",
+    "flags",
+    "message_reference",
+    "allowed_mentions",
+    "nonce",
+    "enforce_nonce",
+    "attachments",
+    "files",
+    "sticker_ids",
+    "poll",
+    "type",
+    "data",
+))
 
 
 def _json_default(value):
@@ -77,7 +90,10 @@ class Discord:
         if payload is not None:
             data = dict(payload)
             if files:
-                data["attachments"] = [{"id": i, "filename": f["filename"]} for i, f in enumerate(files)]
+                data["attachments"] = [{
+                    "id": i,
+                    "filename": f["filename"],
+                } for i, f in enumerate(files)]
                 boundary = uuid.uuid4().hex
                 parts = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode(),
                          json.dumps(data, ensure_ascii=False, default=_json_default).encode(), b"\r\n"]
@@ -140,13 +156,22 @@ class Discord:
 
     def reply(self, job, payload, files=(), *, timeout=5):
         if payload.get("flags", 0) & 32768:
-            payload = {**payload, "content": None, "embeds": [], "poll": None}
+            payload = {
+                **payload,
+                "content": None,
+                "embeds": [],
+                "poll": None,
+            }
         return self.call("PATCH", f"/webhooks/{job['application_id']}/{job['token']}/messages/@original",
                          payload, files, webhook=True, timeout=timeout)
 
     def post(self, job, payload, files=()):
         return self.call("POST", f"/channels/{snowflake(job['channel_id'])}/messages",
-                         {**payload, "nonce": job["id"][:25], "enforce_nonce": True}, files)
+                         {
+                             **payload,
+                             "nonce": job["id"][:25],
+                             "enforce_nonce": True,
+                         }, files)
 
     def attachments(self, post, per_file_limit=MAX_UPLOAD):
         """Keep image/video URLs; download only files that File components must attach."""
@@ -176,5 +201,9 @@ class Discord:
                 raise WorkUnavailable()
             total += len(data)
             filename = f"{index}-" + re.sub(r"[^A-Za-z0-9._-]", "_", attachment.filename)[:100]
-            result.append({"filename": filename, "data": data, "spoiler": attachment.spoiler})
+            result.append({
+                "filename": filename,
+                "data": data,
+                "spoiler": attachment.spoiler,
+            })
         return result

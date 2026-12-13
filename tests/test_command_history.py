@@ -209,7 +209,7 @@ class CommandHistoryTests(unittest.TestCase):
                      'timer_version': 'v1'}
         for name in ('data', 'roles', 'args'):
             automatic.pop(name, None)
-        automatic.update(version=1, kind='scheduled', deadline=automatic['created_at'] + 300)
+        automatic.update(kind='scheduled', deadline=automatic['created_at'] + 300)
         automatic.pop('token')
         automatic.pop('application_id')
         self.repositories.timers.save(GUILD, channel_id=CHANNEL, source_guild_id=GUILD,

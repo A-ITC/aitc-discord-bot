@@ -1,14 +1,24 @@
-"""Validate the current Scheduler message, without accepting unversioned jobs."""
+"""Validate the Scheduler message selected by kind."""
 from application.dto.command_worker_dto import ScheduledMessage
 from adapters.inbound.discord.snowflake import snowflake
 
 
 def decode_scheduled_message(value: object) -> ScheduledMessage:
-    if (not isinstance(value, dict) or type(value.get("version")) is not int
-            or value["version"] != 1 or value.get("kind") != "scheduled"):
+    """自動投稿メッセージの属性・ID・時刻・操作名と設定世代を検証する。"""
+    if not isinstance(value, dict) or value.get("kind") != "scheduled":
         raise ValueError("Unsupported scheduled message")
-    fields = {"version", "kind", "id", "timestamp", "guild_id", "channel_id",
-              "source_guild_id", "created_at", "deadline", "action", "timer_version"}
+    fields = {
+        "kind",
+        "id",
+        "timestamp",
+        "guild_id",
+        "channel_id",
+        "source_guild_id",
+        "created_at",
+        "deadline",
+        "action",
+        "timer_version",
+    }
     if set(value) != fields:
         raise ValueError("Unexpected scheduled message fields")
     for name in ("id", "timer_version"):
@@ -21,6 +31,9 @@ def decode_scheduled_message(value: object) -> ScheduledMessage:
             raise ValueError(f"Invalid scheduled {name}")
     if not value["created_at"] <= value["deadline"] <= value["created_at"] + 300:
         raise ValueError("Invalid scheduled deadline")
-    if value["action"] != {"command": "gatcha", "sub_command": "auto"}:
+    if value["action"] != {
+        "command": "gatcha",
+        "sub_command": "auto",
+    }:
         raise ValueError("Invalid scheduled action")
     return dict(value)

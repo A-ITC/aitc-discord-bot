@@ -4,22 +4,14 @@ from typing import Literal, Required, TypedDict
 from domain.value_objects.history_identity import HistoryIdentity
 
 
-class CommandOption(TypedDict, total=False):
-    name: Required[str]
-    type: Required[int]
-    options: list["CommandOption"]
-    value: str | int | float | bool
-
-
 class CommandData(TypedDict, total=False):
     name: Required[str]
     type: Required[int]
-    options: list[CommandOption]
+    options: Required[dict[str, str | int | float | bool]]
     target_id: str
 
 
 class CommandMessage(TypedDict):
-    version: Literal[1]
     kind: Literal["command"]
     id: str
     timestamp: int

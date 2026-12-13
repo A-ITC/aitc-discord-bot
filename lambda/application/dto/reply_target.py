@@ -9,4 +9,8 @@ class ReplyTarget(TypedDict):
 
 
 def reply_target(job) -> ReplyTarget:
-    return {"id": job["id"], "application_id": job["application_id"], "token": job["token"]}
+    return {
+        "id": job["id"],
+        "application_id": job["application_id"],
+        "token": job["token"],
+    }
