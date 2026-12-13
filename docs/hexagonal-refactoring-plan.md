@@ -1,3 +1,5 @@
+> **2026-12-13 メッセージ契約の更新:** command・scheduledのメッセージversionを削除し、kindで判定する。受付でDiscordの階層・引数型を検証し、コマンド名を平坦化して引数のtypeを削除する。data.typeは残す。旧形式の識別・互換変換は設けない。以下の2026-12-12時点の記録にあるversion・階層保持の記述は、この決定で置き換える。現行のJSON契約は [SQSメッセージ仕様](message.md) を参照。
+
 > **2026-12-12 確定・実装済みの変更:** 旧形式SQSジョブへの対応は不要とし、version=1のcommand・scheduledだけを受理する。legacy_job・trusted_legacyと旧ジョブ変換は廃止した。 Strategy は `domain/strategies/` にフラットに配置する。ワーカーの入力境界で `Command(name, options)` に変換し、名前の完全一致で選択する。親子 Strategy・汎用 Leaf/Branch は廃止する。現行仕様は [コード構成](code-structure.md) と [コマンド実行仕様](command-execution.md) を参照。以下は合意前の検討記録であり、配置・親子構造・未確定事項の記載はこの決定で置き換えられている。
 
 # ヘキサゴナルアーキテクチャへのファイル再配置プラン

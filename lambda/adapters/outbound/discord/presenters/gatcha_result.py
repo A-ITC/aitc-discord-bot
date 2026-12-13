@@ -26,26 +26,72 @@ def build_gatcha_result_payload(
     profile_label = "投稿者のプロフィール"
     if len(title) + len(body) + len(posted) + (len(profile_label) if member_id is not None else 0) > 4000:
         raise TooLarge("text_limit")
-    components = [{"type": ComponentType.SECTION,
-                   "components": [{"type": ComponentType.TEXT_DISPLAY, "content": title}],
-                   "accessory": {"type": ComponentType.THUMBNAIL, "media": {"url": icon}}}]
-    components.append({"type": ComponentType.SEPARATOR, "divider": True})
+    components = [{
+        "type": ComponentType.SECTION,
+        "components": [{
+            "type": ComponentType.TEXT_DISPLAY,
+            "content": title,
+        }],
+        "accessory": {
+            "type": ComponentType.THUMBNAIL,
+            "media": {"url": icon},
+        },
+    }]
+    components.append({
+        "type": ComponentType.SEPARATOR,
+        "divider": True,
+    })
     if body:
-        components.append({"type": ComponentType.TEXT_DISPLAY, "content": body})
-    gallery = [{"media": {"url": attachment.url}, "spoiler": attachment.spoiler}
-               for attachment in post.attachments if attachment.is_gallery]
+        components.append({
+            "type": ComponentType.TEXT_DISPLAY,
+            "content": body,
+        })
+    gallery = [
+        {
+            "media": {"url": attachment.url},
+            "spoiler": attachment.spoiler,
+        }
+        for attachment in post.attachments if attachment.is_gallery
+    ]
     if gallery:
-        components.append({"type": ComponentType.MEDIA_GALLERY, "items": gallery})
-    components.extend({"type": ComponentType.FILE, "file": {"url": "attachment://" + file["filename"]},
-                       "spoiler": file["spoiler"]} for file in files)
-    components.append({"type": ComponentType.TEXT_DISPLAY, "content": posted})
+        components.append({
+            "type": ComponentType.MEDIA_GALLERY,
+            "items": gallery,
+        })
+    components.extend({
+        "type": ComponentType.FILE,
+        "file": {"url": "attachment://" + file["filename"]},
+        "spoiler": file["spoiler"],
+    } for file in files)
+    components.append({
+        "type": ComponentType.TEXT_DISPLAY,
+        "content": posted,
+    })
     if member_id is not None:
         components.extend([
-            {"type": ComponentType.SEPARATOR, "divider": True},
-            {"type": ComponentType.SECTION,
-             "components": [{"type": ComponentType.TEXT_DISPLAY, "content": profile_label}],
-             "accessory": {"type": ComponentType.BUTTON, "style": 5, "label": "プロフィールWebページへ",
-                           "url": profile_base.rstrip("/") + "/members-only/members/profile?id=" + quote(member_id, safe="")}},
+            {
+                "type": ComponentType.SEPARATOR,
+                "divider": True,
+            },
+            {
+                "type": ComponentType.SECTION,
+                "components": [{
+                    "type": ComponentType.TEXT_DISPLAY,
+                    "content": profile_label,
+                }],
+                "accessory": {
+                    "type": ComponentType.BUTTON,
+                    "style": 5,
+                    "label": "プロフィールWebページへ",
+                    "url": profile_base.rstrip("/") + "/members-only/members/profile?id=" + quote(member_id, safe=""),
+                },
+            },
         ])
-    return {"flags": 32768, "allowed_mentions": {"parse": []},
-            "components": [{"type": ComponentType.CONTAINER, "components": components}]}
+    return {
+        "flags": 32768,
+        "allowed_mentions": {"parse": []},
+        "components": [{
+            "type": ComponentType.CONTAINER,
+            "components": components,
+        }],
+    }

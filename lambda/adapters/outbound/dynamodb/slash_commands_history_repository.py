@@ -28,7 +28,10 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
             if (value := getattr(identity, name)) is not None:
                 metadata[name] = value
         if identity.target_slots:
-            metadata["target_slots"] = [{"day": slot.day, "hour": slot.hour} for slot in identity.target_slots]
+            metadata["target_slots"] = [{
+                "day": slot.day,
+                "hour": slot.hour,
+            } for slot in identity.target_slots]
         return metadata
 
     def record_intake_failure(self, identity: HistoryIdentity, *, retry: bool, result: str) -> bool:
@@ -40,8 +43,11 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
     def receive(self, job):
         """Persist receipt once without resetting a retried interaction's state."""
         try:
-            self._table.put_item(Item={**self._key(job), **self._metadata(job),
-                                       "status": HistoryStatus.QUEUED.value},
+            self._table.put_item(Item={
+                **self._key(job),
+                **self._metadata(job),
+                "status": HistoryStatus.QUEUED.value,
+            },
                                  ConditionExpression="attribute_not_exists(PK)")
         except ClientError as error:
             if not conditional(error):

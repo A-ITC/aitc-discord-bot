@@ -1,4 +1,4 @@
-"""SQS entry point for versioned command and scheduled messages."""
+"""SQS entry point for command and scheduled messages."""
 import json
 import logging
 import os
@@ -11,6 +11,7 @@ LOGGER.setLevel(logging.INFO)
 
 
 def lambda_handler(event, context):
+    """SQSレコードを検証してワーカーへ渡し、再試行が必要なメッセージIDを返す。"""
     from composition import worker_service
 
     # 1. 再利用可能な AWS クライアント・Repository 群・セッションを取得する。

@@ -14,6 +14,7 @@ import adapters.inbound.gatcha_scheduler_handler as scheduler
 import adapters.inbound.command_worker_handler as worker
 from adapters.config import Config
 from adapters.inbound.discord.interactions import parse_interaction
+from adapters.inbound.http.responses import RequestError
 from adapters.shared.discord.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
 from adapters.shared.discord.component_type import ComponentType
@@ -57,8 +58,8 @@ def command(request, source_guild, allowed_guilds, now):
         prepared = CommandPlanner(command_dispatcher(None, None, None, source_guild, allowed_guilds)).execute(
             CommandContext(message, to_command(message['data']), command_action(message['data']),
                            message_menu=message['data']['type'] == 3)).job
-        return ExecutionFixture({key: value for key, value in prepared.items() if key not in ('kind', 'version', 'data', 'roles')})
-    except (ValueError, RecursionError):
+        return ExecutionFixture({key: value for key, value in prepared.items() if key not in ('kind', 'data', 'roles')})
+    except (ValueError, RecursionError, RequestError):
         raise InvalidCommand('コマンド引数が不正です。') from None
 
 
@@ -95,7 +96,7 @@ def job(action='draw', job_id='job1', guild=DEST, **extra):
         value.pop('token', None)
         value.pop('application_id', None)
         value.pop('args', None)
-        value.update(version=1, kind='scheduled')
+        value.update(kind='scheduled')
     if value['deadline'] < value['created_at']:
         value['created_at'] = value['deadline']
     return value if action == 'auto' else ExecutionFixture(value)

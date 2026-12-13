@@ -22,7 +22,10 @@ class ResultNotifier:
             execution.abandon_notification()
             return
         try:
-            self.responder.reply(reply_target(job), {"content": record.notification_text, "allowed_mentions": {"parse": []}})
+            self.responder.reply(reply_target(job), {
+                "content": record.notification_text,
+                "allowed_mentions": {"parse": []},
+            })
         except UnknownDelivery:
             # Editing the same original message with the same text is idempotent.
             raise Retryable("notification_result_unknown") from None

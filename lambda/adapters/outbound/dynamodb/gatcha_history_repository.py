@@ -13,8 +13,12 @@ class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
     _data = staticmethod(gatcha_history)
 
     _UPDATE_FIELDS = JobHistoryRepository._UPDATE_FIELDS | {
-        "source_channel_id", "message_id", "source_url", "posted_message_id",
-        "posted_timestamp_ms", "posted_at",
+        "source_channel_id",
+        "message_id",
+        "source_url",
+        "posted_message_id",
+        "posted_timestamp_ms",
+        "posted_at",
     }
 
     @staticmethod
@@ -30,7 +34,10 @@ class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
     def _metadata(self, job):
         metadata = super()._metadata(job)
         metadata.pop("action")
-        return {**metadata, "mode": history_identity(job).mode}
+        return {
+            **metadata,
+            "mode": history_identity(job).mode,
+        }
 
     def list_recent_successes(self, guild_id: str, source_guild_id: str, mode: str, *, limit: int = 10) -> list[GatchaHistory]:
         return self._query(self._history_partition(guild_id, source_guild_id, mode),
@@ -41,5 +48,7 @@ class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
         self._table.update_item(Key=self._key(job), UpdateExpression="SET #s = :done",
                                 ConditionExpression="#s = :delivered OR #s = :done",
                                 ExpressionAttributeNames={"#s": "status"},
-                                ExpressionAttributeValues={":done": HistoryStatus.SUCCESS.value,
-                                                           ":delivered": HistoryStatus.DELIVERED.value})
+                                ExpressionAttributeValues={
+                                    ":done": HistoryStatus.SUCCESS.value,
+                                    ":delivered": HistoryStatus.DELIVERED.value,
+                                })

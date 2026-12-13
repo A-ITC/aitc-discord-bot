@@ -23,10 +23,14 @@ _cold_start = True
 
 
 def lambda_handler(event, context):
+    """HTTP入力とDiscord署名を検証し、Interactionを振り分けてHTTP応答を返す。"""
     global _cold_start
     # 1. 処理時間とリクエスト情報を記録し、次回呼び出し用にコールドスタート状態を更新する。
     started = time.perf_counter()
-    record = {"request_id": getattr(context, "aws_request_id", None), "cold_start": _cold_start}
+    record = {
+        "request_id": getattr(context, "aws_request_id", None),
+        "cold_start": _cold_start,
+    }
     _cold_start = False
     status, reason = 500, "internal_error"
     try:
@@ -56,7 +60,11 @@ def lambda_handler(event, context):
         # 8. Callback 済みなら空の 202、同期応答なら結果を JSON の 200 として返す。
         if result is None:
             status, reason = 202, "acknowledged"
-            response = {"statusCode": 202, "body": "", "isBase64Encoded": False}
+            response = {
+                "statusCode": 202,
+                "body": "",
+                "isBase64Encoded": False,
+            }
         else:
             response = http_response(200, result)
             status, reason = 200, "ok"
@@ -67,8 +75,11 @@ def lambda_handler(event, context):
     except Exception as error:
         # 想定外の障害は 500 とし、秘密情報を含み得る例外本文・変数値をログへ載せない。
         record["exception_type"] = type(error).__name__
-        record["stack"] = [{"file": PurePath(frame.filename).name, "line": frame.lineno,
-                            "function": frame.name} for frame in traceback.extract_tb(error.__traceback__)]
+        record["stack"] = [{
+            "file": PurePath(frame.filename).name,
+            "line": frame.lineno,
+            "function": frame.name,
+        } for frame in traceback.extract_tb(error.__traceback__)]
         response = http_response(500, {"error": "internal_error"})
     # 9. 最終結果と処理時間を安全な構造化ログへ出力し、HTTP レスポンスを返す。
     record.update(status=status, result=reason, duration_ms=round((time.perf_counter() - started) * 1000, 3))

@@ -10,6 +10,7 @@ from adapters.inbound.http.responses import RequestError
 
 
 def _unique_object(pairs):
+    """JSONのキー重複を拒否し、キーと値の組から辞書を作る。"""
     result = {}
     for key, value in pairs:
         if key in result:
@@ -19,10 +20,12 @@ def _unique_object(pairs):
 
 
 def _reject_constant(_):
+    """JSON内のNaNやInfinityなどの非有限値を拒否する。"""
     raise ValueError("invalid_json_constant")
 
 
 def parse_interaction(body: bytes) -> dict:
+    """本文をJSONとして解析し、種別を変換したInteractionを返す。"""
     try:
         interaction = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object,
                                  parse_constant=_reject_constant)
@@ -32,6 +35,7 @@ def parse_interaction(body: bytes) -> dict:
 
 
 def _typed_interaction(interaction):
+    """種別を変換し、形式不正や過剰な入れ子をHTTP 400のエラーへ変換する。"""
     try:
         return interaction_types(interaction)
     except ValueError as error:
@@ -41,6 +45,7 @@ def _typed_interaction(interaction):
 
 
 def dispatch(interaction: dict, config: Config, dependencies: InteractionDependencies) -> dict | None:
+    """接続確認PINGに応答し、コマンドは実行元を検証して受付処理へ渡す。"""
     if not isinstance(interaction.get("type"), InteractionType):
         interaction = _typed_interaction(interaction)
     kind = interaction["type"]

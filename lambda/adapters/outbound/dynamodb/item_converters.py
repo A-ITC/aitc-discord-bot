@@ -105,13 +105,18 @@ class HistoryFields(TypedDict):
 
 
 def history_fields(item: Mapping[str, object]) -> HistoryFields:
-    return dict(job_id=string(item, "job_id"), timestamp=integer(item, "timestamp"),
-                guild_id=string(item, "guild_id"), channel_id=string(item, "channel_id"),
-                status=HistoryStatus(item.get("status")),
-                source_guild_id=string(item, "source_guild_id", optional=True),
-                lease_until=integer(item, "leaseUntil", optional=True), result=string(item, "result", optional=True),
-                notification_text=string(item, "notification_text", optional=True),
-                completion_status=HistoryStatus(item["completion_status"]) if "completion_status" in item else None)
+    return dict(
+        job_id=string(item, "job_id"),
+        timestamp=integer(item, "timestamp"),
+        guild_id=string(item, "guild_id"),
+        channel_id=string(item, "channel_id"),
+        status=HistoryStatus(item.get("status")),
+        source_guild_id=string(item, "source_guild_id", optional=True),
+        lease_until=integer(item, "leaseUntil", optional=True),
+        result=string(item, "result", optional=True),
+        notification_text=string(item, "notification_text", optional=True),
+        completion_status=HistoryStatus(item["completion_status"]) if "completion_status" in item else None,
+    )
 
 
 def gatcha_history(item: Mapping[str, object]) -> GatchaHistory:
@@ -134,7 +139,10 @@ def gatcha_history(item: Mapping[str, object]) -> GatchaHistory:
 
 def slash_commands_history(item: Mapping[str, object]) -> SlashCommandsHistory:
     action = item.get("action")
-    if (not isinstance(action, Mapping) or set(action) != {"command", "sub_command"}
+    if (not isinstance(action, Mapping) or set(action) != {
+        "command",
+        "sub_command",
+    }
             or not isinstance(action["sub_command"], str)):
         raise ValueError("Invalid stored action")
     return SlashCommandsHistory(**history_fields(item),

@@ -16,7 +16,12 @@ class GatchaTimerConfigStrategy:
     posting = False
 
     def validate(self, options, context):
-        option_names(options, {"guild", "channel", "day", "hour"}, {"server"})
+        option_names(options, {
+            "guild",
+            "channel",
+            "day",
+            "hour",
+        }, {"server"})
         source = source_guild(self.source, self.identifiers)
         management(context, source)
         selected_source(options)

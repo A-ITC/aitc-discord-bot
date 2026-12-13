@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 BASE = Path(__file__).resolve().parents[1] / 'lambda'
 sys.path.insert(0, str(BASE))
-from adapters.inbound.discord.command_mapper import to_command
+from adapters.inbound.discord.command_mapper import to_command, flatten_command_data, flat_command_data
 from adapters.inbound.sqs.worker_input import worker_input
 from domain.errors import InvalidCommand
 from domain.strategies.gatcha_timer_config_strategy import GatchaTimerConfigStrategy
@@ -32,7 +32,7 @@ class FlatCommandTests(unittest.TestCase):
         data = self.timer([{'type': 3, 'name': 'day', 'value': 'not-a-weekday'},
                            {'type': 4, 'name': 'hour', 'value': 99}])
         before = copy.deepcopy(data)
-        self.assertEqual(to_command(data), Command('gatcha timer config', {'day': 'not-a-weekday', 'hour': 99}))
+        self.assertEqual(to_command(flatten_command_data(data)), Command('gatcha timer config', {'day': 'not-a-weekday', 'hour': 99}))
         self.assertEqual(data, before)
 
     def test_zero_false_and_empty_values_are_retained(self):
@@ -40,12 +40,56 @@ class FlatCommandTests(unittest.TestCase):
             {'type': 4, 'name': 'count', 'value': 0},
             {'type': 5, 'name': 'enabled', 'value': False},
             {'type': 3, 'name': 'text', 'value': ''}]}
-        self.assertEqual(to_command(data).options, {'count': 0, 'enabled': False, 'text': ''})
+        self.assertEqual(to_command(flatten_command_data(data)).options, {'count': 0, 'enabled': False, 'text': ''})
+
+    def test_all_leaf_option_types_are_validated_then_removed_without_changing_values(self):
+        cases = [(3, ''), (4, 0), (5, False), (6, SOURCE), (7, CHANNEL), (8, SOURCE),
+                 (9, SOURCE), (10, 0), (10, 1.25), (11, CHANNEL)]
+        for option_type, value in cases:
+            raw = {'type': 1, 'name': 'future', 'options': [{'type': option_type, 'name': 'argument', 'value': value}]}
+            before = copy.deepcopy(raw)
+            with self.subTest(option_type=option_type, value=value):
+                flattened = flatten_command_data(raw)
+                self.assertEqual(flattened, {'type': 1, 'name': 'future', 'options': [{'name': 'argument', 'value': value}]})
+                self.assertIs(type(flattened['options'][0]['value']), type(value))
+                self.assertEqual(flat_command_data(flattened), flattened)
+                self.assertEqual(raw, before)
+
+    def test_combined_name_can_exceed_discord_single_segment_limit(self):
+        names = ('a' * 32, 'b' * 32, 'c' * 32)
+        raw = {'type': 1, 'name': names[0], 'options': [{'type': 2, 'name': names[1],
+               'options': [{'type': 1, 'name': names[2]}]}]}
+        flattened = flatten_command_data(raw)
+        self.assertEqual(len(flattened['name']), 98)
+        self.assertEqual(to_command(flattened), Command(' '.join(names), {}))
+
+    def test_flat_wire_contract_rejects_nested_typed_duplicate_and_non_scalar_options(self):
+        options = [
+            [{'name': 'guild', 'type': 3, 'value': SOURCE}],
+            [{'name': 'timer', 'options': [{'name': 'remove'}]}],
+            [{'name': 'guild', 'value': SOURCE}, {'name': 'guild', 'value': CHANNEL}],
+            [{'name': 'guild'}], [{'name': 'guild', 'value': None}],
+            [{'name': 'guild', 'value': {}}], [{'name': 'guild', 'value': []}],
+            [{'name': 'number', 'value': float('nan')}],
+            [{'name': 'number', 'value': float('inf')}],
+        ]
+        for arguments in options:
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                flat_command_data({'type': 1, 'name': 'gatcha timer remove', 'options': arguments})
+
+    def test_application_command_type_still_distinguishes_slash_and_message_menu(self):
+        from adapters.inbound.discord.command_mapper import map_command
+        slash = map_command({'type': 1, 'name': 'gatcha remove',
+                             'options': [{'name': 'message_id', 'value': CHANNEL}]})
+        menu = map_command({'type': 3, 'name': 'gatcha remove', 'target_id': CHANNEL})
+        self.assertEqual(slash.command, menu.command)
+        self.assertFalse(slash.message_menu)
+        self.assertTrue(menu.message_menu)
 
     def test_duplicate_options_are_rejected_before_dictionary_conversion(self):
         option = {'type': 3, 'name': 'day', 'value': 'MON'}
         with self.assertRaises(InvalidCommand):
-            to_command(self.timer([option, {**option, 'value': 'SUN'}]))
+            flatten_command_data(self.timer([option, {**option, 'value': 'SUN'}]))
 
     def test_ambiguous_and_extra_hierarchies_are_rejected(self):
         malformed = [
@@ -58,7 +102,7 @@ class FlatCommandTests(unittest.TestCase):
         ]
         for data in malformed:
             with self.subTest(data=data), self.assertRaises(InvalidCommand):
-                to_command(data)
+                flatten_command_data(data)
 
     def test_message_menu_maps_target_to_message_id(self):
         self.assertEqual(to_command({'type': 3, 'name': 'gatcha register', 'target_id': CHANNEL}),
@@ -81,7 +125,7 @@ class FlatCommandTests(unittest.TestCase):
         self.assertEqual(reader.mock_calls, [])
         self.assertEqual(timers.mock_calls, [])
 
-    def test_unversioned_jobs_are_rejected_instead_of_converted(self):
+    def test_messages_without_kind_are_rejected(self):
         job = {'id': 'legacy', 'guild_id': SOURCE, 'channel_id': CHANNEL, 'source_guild_id': SOURCE,
                'timestamp': 0, 'created_at': 0, 'deadline': 300, 'token': 'private-token',
                'application_id': '111111111111111111',
@@ -109,13 +153,13 @@ class FlatCommandTests(unittest.TestCase):
         self.assertEqual(reader.mock_calls + sources.mock_calls + works.mock_calls, [])
 
     def test_scheduled_messages_require_the_current_envelope_and_no_reply_fields(self):
-        scheduled = {'version': 1, 'kind': 'scheduled', 'id': 'hourly',
+        scheduled = {'kind': 'scheduled', 'id': 'hourly',
                      'guild_id': SOURCE, 'channel_id': CHANNEL, 'source_guild_id': SOURCE,
                      'timestamp': 0, 'created_at': 0, 'deadline': 300, 'timer_version': 'v1',
                      'action': {'command': 'gatcha', 'sub_command': 'auto'}}
         self.assertEqual(worker_input(scheduled).job, scheduled)
         invalid = [{key: value for key, value in scheduled.items() if key != name}
-                   for name in ('version', 'kind', 'timer_version')]
+                   for name in ('kind', 'timer_version')]
         invalid += [{**scheduled, **change} for change in (
             {'version': True}, {'version': 2}, {'kind': 'other'}, {'deadline': True},
             {'deadline': 301}, {'created_at': -1}, {'token': 'private'},

@@ -230,7 +230,7 @@ class CommandBoundaryTests(unittest.TestCase):
             self.assertEqual(caught.exception.status, 400)
 
     def test_execution_and_audit_use_the_same_path_even_for_invalid_arguments(self):
-        leaf = {"type": 1, "name": "config", "options": [{"type": 4, "name": "hour", "value": "private-value"}]}
+        leaf = {"type": 1, "name": "config", "options": [{"type": 3, "name": "day", "value": "private-value"}]}
         cases = [
             {"type": 1, "name": "ping"},
             {"type": 1, "name": "gatcha", "options": [{"type": 1, "name": "draw"}]},
@@ -238,7 +238,6 @@ class CommandBoundaryTests(unittest.TestCase):
             {"type": 3, "name": "gatcha register", "target_id": CHANNEL},
             {"type": 3, "name": "gatcha remove"},
             {"type": 2, "name": "future"},
-            {"type": 1, "name": "gatcha", "options": [{"type": 2, "name": "timer"}]},
         ]
         for data in cases:
             with self.subTest(data=data):
@@ -251,7 +250,6 @@ class CommandBoundaryTests(unittest.TestCase):
                 if request.command is not None:
                     self.assertEqual(request.command.name, " ".join(filter(None, (request.action.command, request.action.sub_command))))
                 self.assertNotIn("private-value", repr(request) + str(receipt))
-        self.assertIsNotNone(map_command(cases[2]).failure)
 
     def test_planner_uses_normalized_command_and_action_without_reading_raw_data(self):
         wire = {**job(), "data": object(), "roles": []}

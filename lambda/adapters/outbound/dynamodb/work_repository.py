@@ -24,7 +24,10 @@ class WorkRepository(DynamoRepository[Work]):
     def disable(self, guild_id, channel_id, message_id):
         """Retain deleted Discord works without changing the management revision."""
         try:
-            self._table.update_item(Key={"PK": f"WORKS|{guild_id}", "SK": f"{channel_id}|{message_id}"},
+            self._table.update_item(Key={
+                "PK": f"WORKS|{guild_id}",
+                "SK": f"{channel_id}|{message_id}",
+            },
                                     UpdateExpression="SET #active = :inactive", ConditionExpression="attribute_exists(PK)",
                                     ExpressionAttributeNames={"#active": "active"},
                                     ExpressionAttributeValues={":inactive": False})

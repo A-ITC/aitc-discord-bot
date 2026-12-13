@@ -8,6 +8,7 @@ from composition import scheduler_usecase
 
 
 def lambda_handler(event, context):
+    """Schedulerの予定時刻を解析し、自動投稿ジョブの投入処理を呼び出す。"""
     # 1. 登録元サーバー ID と Web プロフィール URL の設定を検証する。
     runtime.settings()
     # 2. タイマー取得用の Repository 群と、ジョブ送信用の SQS クライアントを取得する。

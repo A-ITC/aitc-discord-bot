@@ -1,4 +1,4 @@
-"""End-to-end command envelopes, hierarchical dispatch and execution recovery."""
+"""End-to-end flat command envelopes, dispatch and execution recovery."""
 import json
 import os
 from pathlib import Path
@@ -37,11 +37,17 @@ class CommandStrategyTests(unittest.TestCase):
     def history(self, request):
         return self.repositories.slash_commands_history.find_by_job(history_job(request))
 
-    def test_one_queue_message_preserves_each_command_shape_through_execution(self):
+    def test_one_flat_json_message_per_command_runs_through_execution(self):
         requests = [interaction(name='ping'), interaction(options=[{'type': 1, 'name': 'draw'}]),
             interaction(options=[{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}], roles=[ADMIN_ROLE_ID]),
             fixtures.CommandTests().timer_request(),
-            {**interaction(roles=[ADMIN_ROLE_ID]), 'data': {'type': 3, 'name': 'gatcha register', 'target_id': '444444444444444440'}}]
+            {**interaction(roles=[ADMIN_ROLE_ID]), 'data': {'type': 3, 'name': 'gatcha register', 'target_id': '444444444444444440'}},
+            interaction(roles=[ADMIN_ROLE_ID], options=[{'type': 2, 'name': 'timer', 'options': [
+                {'type': 1, 'name': 'remove', 'options': [{'type': 3, 'name': 'guild', 'value': SOURCE}]}]}]),
+            {**interaction(roles=[ADMIN_ROLE_ID]), 'data': {'type': 3, 'name': 'gatcha remove', 'target_id': '444444444444444440'}},
+            interaction(roles=[ADMIN_ROLE_ID], options=[{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'remove'}]}])]
+        expected_names = ['ping', 'gatcha draw', 'gatcha channel add', 'gatcha timer config',
+                          'gatcha register', 'gatcha timer remove', 'gatcha remove', 'gatcha channel remove']
         add_work(self.fixture.store)
         requests[3]['data']['options'][0]['options'][0]['options'][0]['value'] = SOURCE
         for index, request in enumerate(requests):
@@ -55,13 +61,23 @@ class CommandStrategyTests(unittest.TestCase):
             queue.send_message.assert_called_once()
             self.assertEqual(ack.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
             message = json.loads(queue.send_message.call_args.kwargs['MessageBody'])
-            self.assertEqual(message['data'], request['data'])
-            self.assertEqual(message['version'], 1)
+            self.assertEqual(message['data']['name'], expected_names[index])
+            self.assertEqual(message['data']['type'], request['data']['type'])
+            for option in message['data'].get('options', []):
+                self.assertEqual(set(option), {'name', 'value'})
+            if index == 5:
+                self.assertEqual(message['data'], {'type': 1, 'name': 'gatcha timer remove',
+                                                  'options': [{'name': 'guild', 'value': SOURCE}]})
+            self.assertNotIn('version', message)
             self.assertEqual(message['kind'], 'command')
             self.assertNotIn('source_guild_id', message)
             self.assertNotIn('slots', str(message))
             process(self.service, message)
             self.assertIs(self.history(request).status, Status.SUCCESS)
+            if index == 5:
+                timer = self.repositories.timers.find_by_guild(SOURCE)
+                self.assertFalse(timer.active)
+                self.assertEqual(timer.version, request['id'])
             queue.send_message.assert_called_once()  # No additional send during delegation.
         self.assertEqual(self.discord.post.call_count, 1)
 
@@ -85,17 +101,11 @@ class CommandStrategyTests(unittest.TestCase):
                 tree.select(name)
         no_io.assert_not_called()
 
-    def test_malformed_hierarchy_and_permission_fail_only_in_command_history(self):
+    def test_unsupported_commands_fail_only_in_command_history(self):
         data = [
             {'type': 1, 'name': 'gatcha'},
             {'type': 1, 'name': 'gatcha', 'options': [{'type': 1, 'name': 'auto'}]},
-            {'type': 1, 'name': 'gatcha', 'options': [{'type': 1, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}]},
-            {'type': 1, 'name': 'gatcha', 'options': [{'type': 2, 'name': 'channel', 'options': [{'type': 2, 'name': 'add'}]}]},
-            {'type': 1, 'name': 'gatcha', 'options': [{'type': 2, 'name': 'channel'}]},
             {'type': 1, 'name': 'gatcha', 'options': [{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'unknown'}]}]},
-            {'type': 1, 'name': 'gatcha', 'options': [{'type': 1, 'name': 'draw', 'options': [{'type': 1, 'name': 'extra'}]}]},
-            {'type': 1, 'name': 'gatcha', 'options': [{'type': 1, 'name': 'draw'}, {'type': 1, 'name': 'draw'}]},
-            {'type': 1, 'name': 'gatcha', 'options': [{'type': 2, 'name': 'timer', 'value': 'bad', 'options': [{'type': 1, 'name': 'remove'}]}]},
             {'type': 1, 'name': 'ping', 'options': [{'type': 1, 'name': 'draw'}]},
             {'type': 3, 'name': 'ping'},
             {'type': 1, 'name': 'gatcha', 'options': [{'type': 1, 'name': 'register'}]},
@@ -120,7 +130,7 @@ class CommandStrategyTests(unittest.TestCase):
         self.assertNotIn('test-token', str(self.fixture.store.items))
         self.discord.channel.assert_not_called()
 
-    def test_envelope_extracts_minimal_fields_and_rejects_invalid_versions_types_and_times(self):
+    def test_envelope_extracts_minimal_fields_and_rejects_invalid_fields_types_and_times(self):
         request = interaction(name='ping')
         request['member']['user'] = {'username': 'private-user'}
         request['data']['resolved'] = {'messages': {'id': {'content': 'private-content'}}}
@@ -176,14 +186,13 @@ class CommandStrategyTests(unittest.TestCase):
         self.assertIs(self.history(request).status, Status.EXPIRED)
         self.assertEqual(self.history(request).result, 'notification_expired')
 
-    def test_current_messages_run_and_unversioned_records_are_isolated(self):
+    def test_current_messages_run_and_malformed_records_are_isolated(self):
         add_work(self.fixture.store)
         old = job()
         automatic = job('auto', timer_version='v1', job_id='automatic')
-        automatic.update(version=1, kind='scheduled')
         self.fixture.timer()
         draw = self.message(interaction(options=[{'type': 1, 'name': 'draw'}]))
-        messages = [old, self.message(interaction(name='ping')), automatic, {'version': 99}, draw]
+        messages = [old, self.message(interaction(name='ping')), automatic, {'kind': 'other'}, draw]
         records = [{'messageId': str(index), 'eventSource': 'aws:sqs', 'body': json.dumps(value)} for index, value in enumerate(messages)]
         with patch.object(runtime, 'aws', return_value=(self.repositories, None, None)), \
              patch('composition.worker_service', return_value=self.service), \

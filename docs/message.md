@@ -2,7 +2,7 @@
 
 利用者のコマンドと自動投稿は、同じ `GatchaQueue` を経由してコマンド処理 Lambda に渡します。この文書は、リポジトリのコードと CloudFormation 定義に基づく送受信の契約です。
 
-受け付ける本文は、`version: 1` の `kind: "command"` または `kind: "scheduled"` の JSON オブジェクトです。`version`・`kind` のない旧形式や、未対応のバージョン・種別は拒否します。
+受け付ける本文は、`kind: "command"` または `kind: "scheduled"` の JSON オブジェクトです。両方ともメッセージの `version` は持ちません。`kind` で種別を判定し、それぞれの本文形式を検証します。旧形式の識別・互換変換は設けません。
 
 ## 1. 送受信の経路
 
@@ -29,7 +29,7 @@ SQS から見た送信元・受信先は次のとおりです。`<StackName>` �
 
 ### コマンドの送信タイミング
 
-受付 Lambda は、署名・Application ID・許可サーバー・共通形式を検証します。Discord に本人向けの仮応答を返し、受付履歴を保存した後、1 回の Interaction につき 1 件を SQS に送ります。管理権限や曜日・時刻などの意味の検証はワーカー側で行います。
+受付 Lambda は、署名・Application ID・許可サーバー・共通形式に加え、Discord のコマンド階層、引数名の重複、引数の型タグと値の整合性を検証します。コマンド名を平坦化し、引数の型タグを取り除きます。これらの形式が不正なら、仮応答・履歴保存・SQS 送信前に HTTP 400 で拒否します。Discord に本人向けの仮応答を返し、受付履歴を保存した後、1 回の Interaction につき 1 件を SQS に送ります。管理権限や曜日・時刻などの意味の検証はワーカー側で行います。
 
 `/ping` も同じ経路を通ります。Discord の接続確認用 PING（Interaction の `type: 1`）は受付で同期応答するため、SQS には送りません。
 
@@ -67,7 +67,7 @@ EventBridge Scheduler は JST の毎正時に定時起動 Lambda を呼びます
 | `DelaySeconds` | `command` は `3`。`scheduled` は指定しない |
 | `MessageAttributes` | アプリ独自の SQS メッセージ属性は設定しない |
 
-以下の `version`・`kind`・`id` などはすべて **`MessageBody` 内の JSON 属性**です。SQS 独自のメッセージ属性やメタデータとは区別します。遅延を指定しない場合も、Lambda の実行開始時刻を保証するものではありません。
+以下の `kind`・`id` などはすべて **`MessageBody` 内の JSON 属性**です。SQS 独自のメッセージ属性やメタデータとは区別します。遅延を指定しない場合も、Lambda の実行開始時刻を保証するものではありません。
 
 ## 3. 本文に共通する属性
 
@@ -75,7 +75,6 @@ EventBridge Scheduler は JST の毎正時に定時起動 Lambda を呼びます
 
 | 属性 | 型 | `command` | `scheduled` |
 | --- | --- | --- | --- |
-| `version` | integer | `1` | `1` |
 | `kind` | string | `"command"` | `"scheduled"` |
 | `id` | string | Discord の Interaction ID | 投稿先サーバーと予定時刻から生成するジョブ ID |
 | `guild_id` | string | コマンドを実行したサーバー ID | 投稿先サーバー ID |
@@ -99,7 +98,7 @@ EventBridge Scheduler は JST の毎正時に定時起動 Lambda を呼びます
 | `application_id` | string | 本人向け応答の編集に使う Discord Application ID |
 | `token` | string | Interaction Token。Bot Token ではない |
 | `roles` | array of string | 実行時のメンバーロール ID 一覧。管理権限の判定に使用 |
-| `data` | object | Discord のコマンド種別・名前・オプション階層・対象投稿 ID |
+| `data` | object | Discord のコマンド種別・平坦化した名前・末端引数の配列・対象投稿 ID |
 
 `source_guild_id`・`action`・`args` は、コマンドの SQS 本文には含めません。登録元はワーカーの設定から取得し、内部実行用の `action`・`args` は引数検証の過程で作成します。元の Interaction 全体や `resolved`、投稿本文、ユーザープロフィールもコピーしません。
 
@@ -118,7 +117,6 @@ deadline = min(created_at + 840, timestamp // 1000 + 840)
 
 ```json
 {
-  "version": 1,
   "kind": "command",
   "id": "1581098257612800001",
   "timestamp": 1797033600000,
@@ -140,61 +138,64 @@ deadline = min(created_at + 840, timestamp // 1000 + 840)
 
 | 属性 | 必須 | 内容 |
 | --- | --- | --- |
-| `data.type` | 必須 | Application Command の種別。`1` は Slash Command、`3` はメッセージメニュー |
-| `data.name` | 必須 | トップレベルのコマンド名。メッセージメニューでは登録名全体 |
-| `data.options` | 任意 | グループ・サブコマンド・通常引数の配列。引数がなければ省略または空配列 |
+| `data.type` | 必須 | ApplicationCommandType。`1` は Slash Command、`3` はメッセージメニュー |
+| `data.name` | 必須 | Slash Command はコマンド・グループ・サブコマンド名を空白で連結。メッセージメニューは登録名全体 |
+| `data.options` | 任意 | 末端引数だけを格納する配列。引数がなければ省略または空配列 |
 | `data.target_id` | メッセージメニューで使用 | 選択された投稿の ID |
-| `options[].name` | 必須 | グループ名・サブコマンド名・引数名 |
-| `options[].type` | 必須 | Command Option の種別 |
-| `options[].options` | グループ・サブコマンドで使用 | 下位の選択や引数の配列 |
-| `options[].value` | 通常引数で使用 | 引数値 |
+| `options[].name` | 必須 | 引数名 |
+| `options[].value` | 必須 | 入力値。string、integer、有限の number、boolean のいずれか |
 
-`data.type` と `options[].type` は別の種別です。同じ `1` でも、前者は Slash Command、後者はサブコマンドを表します。Application Command の `type: 2`（ユーザーメニュー）は共通形式では受理しますが、現在のワーカーでは未対応コマンドとして失敗結果を通知します。
+`data.type` は残し、引数の `type` と子の `options` は SQS 本文に含めません。Application Command の `type: 2`（ユーザーメニュー）は共通形式では受理しますが、現在のワーカーでは未対応コマンドとして失敗結果を通知します。
 
-| `options[].type` | 意味 | `value` の型 |
-| --- | --- | --- |
-| `1` | サブコマンド | 使用しない。配下は `options` |
-| `2` | サブコマンドグループ | 使用しない。配下は `options` |
-| `3` | 文字列 | string |
-| `4` | 整数 | integer |
-| `5` | 真偽値 | boolean |
-| `6` / `7` / `8` / `9` | ユーザー / チャンネル / ロール / メンション対象 | ID を表す string |
-| `10` | 数値 | integer または有限の number |
-| `11` | 添付ファイル | ID を表す string |
+受付は Discord 入力の `options[].type` を CommandOptionType として検証します。`1` はサブコマンド、`2` はグループで、同じ階層では一つの経路だけを選べます。有効な経路はコマンド単体、コマンド → サブコマンド、コマンド → グループ → サブコマンドです。Slash Command の各名前は空白を含まない1〜32文字、連結後は最大98文字です。
 
-型タグと値の整合性・階層構造・引数名の重複はワーカーの入力変換で確認します。必須引数、未対応の引数名、値の業務上の型・範囲、権限は各 Strategy が検証します。文字列や真偽値を整数へ暗黙変換しません。
+末端引数では、文字列・ユーザーID・チャンネルID・ロールID・メンション対象ID・添付IDは文字列、整数は integer、真偽値は boolean、数値は integer または有限の number であることを受付で確認してから型タグを削除します。文字列や真偽値を整数へ暗黙変換しません。`0`・`false`・空文字列もそのまま保持します。重複する引数名、値の欠落、不正な階層は受付で拒否します。
+
+ワーカーは平坦な JSON の形式を検証し、必須引数、未対応の引数名、値の業務上の型・範囲、権限は各 Strategy が検証します。型タグのある引数、入れ子の引数、未定義の属性は受理しません。
+
+### `/gatcha timer remove` の本文例
+
+次は `/gatcha timer remove guild:222222222222222223` の例です。ID・Token・ロールは説明用の値で、実際の管理操作では実行サーバーと `roles` が管理権限の条件を満たす必要があります。トップレベルの `guild_id` は実行サーバー、引数の `guild` は停止対象サーバーです。
+
+```json
+{
+  "kind": "command",
+  "id": "1581098257612800001",
+  "timestamp": 1797033600000,
+  "guild_id": "222222222222222222",
+  "channel_id": "333333333333333333",
+  "application_id": "111111111111111111",
+  "token": "example-interaction-token",
+  "roles": ["555555555555555555"],
+  "created_at": 1797033600,
+  "deadline": 1797034440,
+  "data": {
+    "type": 1,
+    "name": "gatcha timer remove",
+    "options": [
+      {"name": "guild", "value": "222222222222222223"}
+    ]
+  }
+}
+```
 
 ### `/gatcha timer config` の `data` 例
-
-コマンド本文の `data` を次の内容にした例です。この管理操作では、実行サーバーと `roles` が管理権限の条件を満たす必要があります。
 
 ```json
 {
   "type": 1,
-  "name": "gatcha",
+  "name": "gatcha timer config",
   "options": [
-    {
-      "type": 2,
-      "name": "timer",
-      "options": [
-        {
-          "type": 1,
-          "name": "config",
-          "options": [
-            {"type": 3, "name": "guild", "value": "222222222222222223"},
-            {"type": 3, "name": "channel", "value": "333333333333333333"},
-            {"type": 3, "name": "day", "value": "MON"},
-            {"type": 4, "name": "hour", "value": 9},
-            {"type": 3, "name": "server", "value": "aitc"}
-          ]
-        }
-      ]
-    }
+    {"name": "guild", "value": "222222222222222223"},
+    {"name": "channel", "value": "333333333333333333"},
+    {"name": "day", "value": "MON"},
+    {"name": "hour", "value": 9},
+    {"name": "server", "value": "aitc"}
   ]
 }
 ```
 
-SQS 本文ではこの階層を保持します。ワーカーの入力変換後、Domain の `Command` は次の形になります。このオブジェクトはワーカー内部の入力です。
+SQS では末端引数の配列を保持します。ワーカーの入力変換後、Domain の `Command` は次の形になります。このオブジェクトはワーカー内部の入力です。
 
 ```json
 {
@@ -250,7 +251,6 @@ deadline = scheduled_at + 300
 
 ```json
 {
-  "version": 1,
   "kind": "scheduled",
   "id": "00b331c10729108b9a236b2e",
   "timestamp": 1797033600000,
@@ -287,7 +287,7 @@ SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS �
 | 状況 | ワーカーの扱い |
 | --- | --- |
 | JSON 不正、重複 JSON キー、非有限値、本文の種別・必須属性・共通形式の不正 | 当該 SQS レコードを部分失敗として返す |
-| 未対応コマンド、階層・引数・権限の不正 | コマンドの失敗履歴と本人向け通知を処理。通知まで完了すれば SQS 上は処理済み |
+| 未対応コマンド、業務引数・権限の不正 | コマンドの失敗履歴と本人向け通知を処理。通知まで完了すれば SQS 上は処理済み |
 | 一時的な外部障害、実行権の競合など | 例外を呼び出し元へ伝え、当該 SQS レコードを部分失敗として返す |
 | 結果通知だけの一時障害 | 保存済み結果の通知を再試行し、業務操作を繰り返さない |
 | 処理期限切れ | 実処理を行わず期限切れを記録。利用者コマンドは可能なら本人へ通知 |
@@ -327,9 +327,9 @@ SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS �
 | [gatcha_scheduler_usecase.py](../lambda/application/usecases/gatcha_scheduler_usecase.py) | 自動投稿の生成条件と ID・時刻の生成 |
 | [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | JSON 化と SendMessage のパラメーター |
 | [composition.py](../lambda/composition.py) | 送信元ごとの依存生成と送信遅延の指定 |
-| [messages.py](../lambda/adapters/inbound/sqs/messages.py) | コマンド本文の抽出・形式検証 |
+| [messages.py](../lambda/adapters/inbound/sqs/messages.py) | コマンド本文の組み立て・平坦な受信形式の検証 |
 | [snowflake.py](../lambda/adapters/inbound/discord/snowflake.py) | ID の形式検証と Interaction ID からの生成時刻の抽出 |
 | [scheduled_message.py](../lambda/adapters/inbound/sqs/scheduled_message.py) | 自動投稿本文の形式検証 |
 | [worker_input.py](../lambda/adapters/inbound/sqs/worker_input.py) | メッセージ種別の選択とワーカー入力への変換 |
-| [command_mapper.py](../lambda/adapters/inbound/discord/command_mapper.py) | コマンド階層から Domain の name・options への変換 |
+| [command_mapper.py](../lambda/adapters/inbound/discord/command_mapper.py) | 受付での階層・型検証と平坦化、ワーカーでの Domain の name・options への変換 |
 | [command_worker_handler.py](../lambda/adapters/inbound/command_worker_handler.py) | SQS イベントの受信と部分失敗応答 |

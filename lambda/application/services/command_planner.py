@@ -17,7 +17,10 @@ class CommandPlanner:
         )
         strategy = self.dispatcher.select(request.command.name)
         arguments = strategy.validate(request.command.options, context)
-        job = {**job, "args": dict(arguments.values)}
+        job = {
+            **job,
+            "args": dict(arguments.values),
+        }
         if arguments.source_guild_id is not None:
             job["source_guild_id"] = arguments.source_guild_id
         return ExecutionPlan(job, lambda execution: strategy.execute(arguments, context, execution),

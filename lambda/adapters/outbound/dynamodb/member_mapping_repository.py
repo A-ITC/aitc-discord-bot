@@ -17,7 +17,10 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
 
     @staticmethod
     def _key(discord_id):
-        return {"PK": f"DISCORD#{validate_discord_id(discord_id)}", "SK": "-"}
+        return {
+            "PK": f"DISCORD#{validate_discord_id(discord_id)}",
+            "SK": "-",
+        }
 
     def find_by_discord_id(self, discord_id: str) -> MemberMapping | None:
         key = self._key(discord_id)
@@ -33,8 +36,11 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
         return mapping.member_id if mapping is not None else None
 
     def save(self, mapping: MemberMapping):
-        self._table.put_item(Item={**self._key(mapping.discord_id),
-                                   "discordId": mapping.discord_id, "memberId": mapping.member_id})
+        self._table.put_item(Item={
+            **self._key(mapping.discord_id),
+            "discordId": mapping.discord_id,
+            "memberId": mapping.member_id,
+        })
 
     def delete(self, discord_id):
         self._table.delete_item(Key=self._key(discord_id))

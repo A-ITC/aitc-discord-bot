@@ -21,7 +21,13 @@ class HistoryStatus(Enum):
 
     @property
     def is_terminal(self) -> bool:
-        return self in {self.SUCCESS, self.FAILED, self.UNKNOWN, self.EXPIRED, self.SKIPPED}
+        return self in {
+            self.SUCCESS,
+            self.FAILED,
+            self.UNKNOWN,
+            self.EXPIRED,
+            self.SKIPPED,
+        }
 
     def __str__(self) -> str:
         return self.value

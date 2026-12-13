@@ -14,7 +14,10 @@ def schedule(day, hour):
     weekday = Weekday(day)
     if type(hour) is not int or not 0 <= hour <= 23:
         raise InvalidCommand("時刻は00:00〜23:00の選択肢から指定してください。")
-    return [{"day": weekday.index, "hour": hour}]
+    return [{
+        "day": weekday.index,
+        "hour": hour,
+    }]
 
 
 def candidates(works: list[Work], channels: set[str], recent: list[str], skipped=()) -> list[Work]:
