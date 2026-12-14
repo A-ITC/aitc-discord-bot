@@ -10,6 +10,22 @@ from domain.errors import Retryable
 LOGGER = logging.getLogger(__name__)
 
 
+def _redacted_body(job):
+    """Snapshot the validated body, masking the token wherever it is repeated."""
+    token = job.get("token")
+
+    def redact(value):
+        if isinstance(value, str):
+            return value.replace(token, "[REDACTED]") if token else value
+        if isinstance(value, dict):
+            return {redact(key): redact(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [redact(item) for item in value]
+        return value
+
+    return redact(job)
+
+
 def lambda_handler(event, context):
     """SQSレコードを処理し、再試行が必要なレコードだけを部分失敗として返す。"""
     # 1. SQS イベント全体とレコード一覧の構造、部分失敗の返却に必要なメッセージ ID を確認する。
@@ -38,8 +54,12 @@ def lambda_handler(event, context):
             from adapters.inbound.discord.interactions import _unique_object, _reject_constant
             # 6. 本文の JSON を復元し、重複キーや NaN・Infinity の指定を拒否する。
             job = json.loads(record["body"], object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-            # 7. 現行メッセージの形式を検証して入力 DTO へ変換し、共通の実行管理へ渡す。
-            service.execute(worker_input(job))
+            # 7. 形式を検証し、Tokenを伏せた本文を実行直前に記録して共通の実行管理へ渡す。
+            request = worker_input(job)
+            LOGGER.info("SQS message execution started", extra={
+                "sqs_message_id": record["messageId"], "sqs_body": _redacted_body(request.job),
+            })
+            service.execute(request)
         except Retryable:
             # 再試行可能な障害は WARNING と例外トレースを記録し、このレコードを部分失敗にする。
             LOGGER.warning("Command processing will be retried", exc_info=True)

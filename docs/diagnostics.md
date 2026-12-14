@@ -1,6 +1,6 @@
 # 障害ログと調査手順
 
-各モジュールで `logging.getLogger(__name__)` を取得し、標準の `info`・`warning`・`error`・`exception`・`log` を直接呼び出します。追加情報は出力箇所で `extra` に指定します。独自の出力ラッパー、ログ用コンテキスト、ジョブIDの付与は行いません。
+各モジュールで `logging.getLogger(__name__)` を取得し、標準の `info`・`warning`・`error`・`exception`・`log` を直接呼び出します。追加情報は出力箇所で `extra` に指定します。独自の出力ラッパーやログ用コンテキスト、全ログへのジョブIDの自動付与は行いません。ワーカーの実行直前には、Tokenを伏せた検証済みSQS本文を記録します。
 
 ```python
 LOGGER = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ CloudWatchでは `message` が短い説明、`errorType`・`errorMessage`・`sta
 
 | レベル | 主な用途 |
 | --- | --- |
-| INFO | 受付・HTTP・SQSバッチ・結果通知・定時投入の完了、自動投稿の確定した業務結果、想定内のコマンド拒否 |
+| INFO | SQS本文の確認、受付・HTTP・SQSバッチ・結果通知・定時投入の完了、自動投稿の確定した業務結果、想定内のコマンド拒否 |
 | WARNING | 再試行可能な障害、Discord API拒否、HTTP入力拒否、通知期限切れ |
 | ERROR | 初期化失敗、予期しない例外、公開投稿の成否不明、定時投入失敗 |
 
@@ -51,8 +51,24 @@ fields @timestamp, @log, requestId, level, message, errorType, errorMessage, sta
 
 `requestId` はLambdaが付与する1回の呼び出しのIDです。必要に応じてその値で絞り込み、同じ呼び出しの完了ログやランタイムログを確認します。別Lambdaへのジョブ追跡には使用しません。
 
+### 実行するSQS本文を確認する
+
+ワーカーロググループ `/aws/lambda/<StackName>-command-worker` で次を検索します。
+
+```text
+fields @timestamp, requestId, sqs_message_id, sqs_body
+| filter message = "SQS message execution started"
+| sort @timestamp desc
+| limit 200
+```
+
+`sqs_body` はJSONオブジェクトで、コマンドの `kind`・`id`・各ID・ロール・時刻・`data.name`・`data.options`・`target_id` など、検証済みの本文を確認できます。`token` は `[REDACTED]` に置き換え、同じTokenが他の文字列に含まれる場合も伏せます。実際の実行には元のTokenと引数を渡します。`kind=scheduled` の自動投稿も本文を記録します。
+
+ジョブを絞る場合は `filter sqs_body.id = "<ジョブID>"`、SQSメッセージを絞る場合は `filter sqs_message_id = "<SQSメッセージID>"` を追加します。再試行・重複受信でも実行直前に記録するため、このログの件数は業務操作の実行回数や成功件数を表しません。不正な本文は出力せず、既存の例外ログと部分失敗応答で扱います。ワーカー初期化前の失敗・強制終了では本文ログが残らない場合があります。この変更以前のログから本文を復元することはできません。
+
 | 説明・追加情報 | 確認する内容 |
 | --- | --- |
+| SQS message execution started | 検証済み本文のsqs_bodyと、SQSのsqs_message_idを確認。業務結果は後続ログ・履歴で確認 |
 | Command receipt could not be saved / intake_status=receipt_failed | Callback後の履歴保存失敗。キュー投入は未実行。履歴自体がない場合もある |
 | Command enqueue failed / intake_status=enqueue_unknown | SQS投入結果が不明。投入に成功していた可能性も含めて保存履歴を確認 |
 | Command worker initialization failed | AWSクライアント・依存生成・設定の失敗。例外本文のAWSコードやトレースを確認 |

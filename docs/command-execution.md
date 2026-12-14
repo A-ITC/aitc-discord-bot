@@ -20,7 +20,7 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 | 未対応コマンド | ワーカーでFAILED / unsupported_command、本人に利用不可を通知 |
 | 通知結果不明 | NOTIFYINGの同じ通知だけを再試行。業務操作を再実行しない |
 
-受付エラーの保存はRUNNING・SENDING・NOTIFYING・DELIVERED・終端状態を上書きしません。Callbackと永続化を一括確定することはできないため、その間の強制停止では処理中表示だけが残り得ます。受付のHTTP結果、投入失敗のstage、および履歴を照合します。ログには例外型・数値ステータスなどだけを記録します。
+受付エラーの保存はRUNNING・SENDING・NOTIFYING・DELIVERED・終端状態を上書きしません。Callbackと永続化を一括確定することはできないため、その間の強制停止では処理中表示だけが残り得ます。受付のHTTP結果、投入失敗の理由、および履歴を照合します。ワーカーの実行直前には、Tokenを伏せた検証済みSQS本文をINFOで記録します。[検索方法](diagnostics.md#実行するsqs本文を確認する)
 
 ## メッセージの契約
 
@@ -33,8 +33,8 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 | kind | コマンドは `command`、自動投稿は `scheduled`。メッセージの version は両方とも持たない |
 | id / timestamp | Interaction IDと、そのIDから復元したepochミリ秒の生成時刻 |
 | guild_id / channel_id | 実行先のID |
-| application_id / token | 本人向け応答の編集先。履歴・ログには保存しない |
-| roles | 実行時のロールID一覧。履歴・ログには保存しない |
+| application_id / token | 本人向け応答の編集先。履歴には保存せず、SQS本文ログのtokenは伏せる |
+| roles | 実行時のロールID一覧。履歴には保存せず、SQS本文ログで確認できる |
 | created_at / deadline | 秒単位の受付時刻と実行期限 |
 | data | コマンド種別・平坦化した名前・必須の末端引数辞書options・必要時のtarget_id |
 
