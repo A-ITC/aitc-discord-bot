@@ -57,9 +57,13 @@ class CommandWorkerUseCase:
             plan = ExecutionPlan(job, lambda execution: self.delivery.deliver(job, execution), posting=True)
         job = plan.job
         execution = self.execution_for(history_identity(job))
+        retry_required = True
         try:
             self._process(plan, execution, failure)
+            retry_required = False
         finally:
+            if request.job["kind"] == "scheduled":
+                self._log_scheduled_outcome(execution, retry_required=retry_required)
             if plan.posting and job["action"]["sub_command"] == "draw":
                 record = execution.read()
                 if record is not None:
@@ -73,6 +77,27 @@ class CommandWorkerUseCase:
         return CommandWorkerOutput(job_id=job["id"])
 
     @staticmethod
+    def _log_scheduled_outcome(execution, *, retry_required):
+        # Observing the saved result must not change acknowledgement or recovery.
+        try:
+            record = execution.read()
+        except Exception:
+            LOGGER.exception("Scheduled command outcome could not be read")
+            return
+        if record is None:
+            LOGGER.warning("Scheduled command outcome is unavailable")
+            return
+        reason = record.result
+        if reason is None:
+            reason = "completed" if record.status == Status.SUCCESS else (
+                "retry_requested" if retry_required else None)
+        level = (logging.ERROR if record.status == Status.UNKNOWN else
+                 logging.INFO if record.status.is_terminal else logging.WARNING)
+        LOGGER.log(level, "Scheduled command processing ended", extra={
+            "business_status": record.status.value, "reason": reason, "retry_required": retry_required,
+        })
+
+    @staticmethod
     def _no_operation(execution):
         return None
 
@@ -82,6 +107,9 @@ class CommandWorkerUseCase:
         record = execution.read()
         if record is not None:
             if record.status.is_terminal:
+                if record.status == Status.UNKNOWN:
+                    LOGGER.error("Delivery result remains unknown; manual review is required",
+                                 extra={"business_status": "UNKNOWN", "reason": record.result})
                 return
             if record.status == Status.NOTIFYING:
                 self.notifier.send(job, execution)
@@ -94,8 +122,11 @@ class CommandWorkerUseCase:
                     raise ValueError("Sending history must have a lease")
                 if now <= record.lease_until:
                     raise Retryable("delivery_in_progress")
-                execution.unknown("worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
-                                  else "worker_interrupted_during_send")
+                reason = ("worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
+                          else "worker_interrupted_during_send")
+                execution.unknown(reason)
+                LOGGER.error("Send lease expired; delivery result is unknown and requires manual review",
+                             extra={"business_status": "UNKNOWN", "reason": reason})
                 return
         if execution.claim(now) is None:
             current = execution.read()
@@ -123,7 +154,8 @@ class CommandWorkerUseCase:
                 self.notifier.send(job, execution)
         except UnknownDelivery:
             execution.unknown("discord_delivery_unknown")
-            LOGGER.error("worker job=%s result=UNKNOWN", job["id"])
+            LOGGER.exception("Discord delivery result is unknown; manual review is required",
+                             extra={"business_status": "UNKNOWN"})
         except Retryable:
             current = execution.read()
             if current is not None and current.status in (Status.RUNNING, Status.SENDING):
@@ -134,10 +166,11 @@ class CommandWorkerUseCase:
             if current is not None and current.status == Status.NOTIFYING:
                 raise
             if isinstance(error, InvalidCommand):
+                LOGGER.info("Command was rejected", exc_info=True, extra={"business_status": "FAILED"})
                 text = str(error)
             else:
-                LOGGER.error("worker job=%s exception_type=%s rejection_reason=%s",
-                             job["id"], type(error).__name__, error.reason.value)
+                LOGGER.exception("External operation was rejected",
+                                 extra={"business_status": "FAILED", "reason": error.reason.value})
                 text = {
                     RejectionReason.AUTHENTICATION_FAILED: "Botの認証に失敗しました。管理者はBot Tokenの設定を確認してください。",
                     RejectionReason.ACCESS_DENIED: "Discordの権限・チャンネル設定を確認してください。",
@@ -156,7 +189,8 @@ class CommandWorkerUseCase:
             current = execution.read()
             if current is not None and current.status == Status.SENDING:
                 execution.unknown("storage_or_worker_failure_after_send_started")
-                LOGGER.error("worker job=%s result=UNKNOWN", job["id"])
+                LOGGER.exception("Failure after send started; delivery result is unknown and requires manual review",
+                                 extra={"business_status": "UNKNOWN"})
                 return
             if current is not None and current.status == Status.RUNNING:
                 execution.retry()

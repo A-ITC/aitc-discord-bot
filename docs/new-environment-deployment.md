@@ -327,7 +327,7 @@ aws logs tail "/aws/lambda/$($config.StackName)-command-worker" --since 10m --fo
 
 受付Lambdaは `/aws/lambda/<StackName>-command-intake`、定時起動Lambdaは `/aws/lambda/<StackName>-gatcha-scheduler` にログを出力します。初回起動を含め、Discordの初回応答期限内に応答することを実環境で確認します。
 
-gatchaはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に履歴保存・SQS投入を行います。受付ログの `stage=acknowledged` が先、`stage=queued` が後にあることと、ワーカーが仮応答を実行結果へ編集することを確認してください。仮応答後のAWS処理のため受付Lambdaは25秒、API Gatewayの統合は30秒のタイムアウトです。Discordの初回応答期限は3秒のままです。
+全コマンドはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に履歴保存・SQS投入を行います。3つのLambdaがLoggingConfigのJSON・INFO設定になっていること、`Command intake completed`・`Interaction request completed` とワーカーの `Result notification completed` の完了ログ、保存履歴とDiscordの実応答を確認してください。細かな段階ログやログへのジョブID付与は行いません。[CloudWatch検索例と障害調査手順](diagnostics.md)に、説明・例外本文・トレースバックを使う調査と、UNKNOWN・通知期限切れ・定時投入の途中失敗・DLQの確認方法をまとめています。仮応答後のAWS処理のため受付Lambdaは25秒、API Gatewayの統合は30秒のタイムアウトです。Discordの初回応答期限は3秒のままです。
 
 ## 12. 導入時に止まった場合
 
@@ -340,8 +340,8 @@ gatchaはAWS SDK初期化前にCallback APIへ仮応答を送り、その後に�
 | Endpoint URLの検証に失敗する | `/interactions` を含むURL、Application IDとPublic Key、受付Lambdaのログ |
 | コマンド同期が失敗する | TokenとApplication IDの組み合わせ、Botの各サーバーへの導入、AWS CLI履歴設定、SSM／KMS権限 |
 | 管理コマンドが拒否される | 実行サーバーが登録元か、実行者のロールIDが `ADMIN_ROLE_ID` と一致するか |
-| データは登録されたがDiscordが応答しない | 受付Lambdaが先行Callback対応版に更新済みか、`stage=acknowledged` の所要時間、Callbackやワーカー返信のエラー |
-| 「処理中」のまま結果が出ない | `stage=queued` の有無、受付Lambdaのタイムアウト、コマンド履歴、SQS・ワーカーログ。SQS投入前の強制終了では仮応答だけが残る場合あり |
+| データは登録されたがDiscordが応答しない | 受付Lambdaが先行Callback対応版に更新済みか、Callbackやワーカー返信の例外ログ・トレースバック |
+| 「処理中」のまま結果が出ない | 受付の完了ログ・例外ログ、Lambdaのタイムアウト、コマンド履歴、SQS・ワーカーログ。SQS投入前の強制終了では仮応答だけが残る場合あり |
 | 配信可能な作品がない | 有効な登録元チャンネルと登録作品、チャンネル権限、MESSAGE CONTENT INTENT、本文・添付・容量 |
 | 抽選受付後に投稿されない | ワーカーログ、SQS・DLQ、SSM Token、MasterTableのGetItem権限・対応データ、Botの投稿権限 |
 | 履歴が `UNKNOWN` | 実際のDiscord投稿と照合する。重複投稿を防ぐため機械的に再実行可能状態へ戻さない |

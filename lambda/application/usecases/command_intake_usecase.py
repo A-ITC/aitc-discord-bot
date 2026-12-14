@@ -33,16 +33,18 @@ class CommandIntakeUseCase:
             history.receive(identity)
             enqueue_attempted = True
             self.queue.enqueue(job)
-        except Exception as error:
-            self._log_failure(job["id"], "enqueue" if enqueue_attempted else "receipt", error)
+        except Exception:
+            status = "enqueue_unknown" if enqueue_attempted else "receipt_failed"
+            LOGGER.exception("Command enqueue failed" if enqueue_attempted else "Command receipt could not be saved",
+                             extra={"intake_status": status})
             notify = newly_acknowledged
             if history is not None:
                 try:
                     applied = history.record_intake_failure(identity, retry=enqueue_attempted,
                                                             result="intake_failure")
                     notify = notify and applied
-                except Exception as history_error:
-                    self._log_failure(job["id"], "record_failure", history_error)
+                except Exception:
+                    LOGGER.exception("Command intake failure could not be saved")
             if notify:
                 text = ("受付結果を確認できません。処理が続く可能性があります。しばらくお待ちください。"
                         if enqueue_attempted else "受付処理に失敗しました。時間をおいて再実行してください。")
@@ -51,13 +53,8 @@ class CommandIntakeUseCase:
                         "content": text,
                         "allowed_mentions": {"parse": []},
                     }, timeout=2)
-                except Exception as reply_error:
-                    self._log_failure(job["id"], "error_reply", reply_error)
-            return CommandIntakeOutput(job["id"], "enqueue_unknown" if enqueue_attempted else "receipt_failed",
-                                      newly_acknowledged)
+                except Exception:
+                    LOGGER.exception("Command intake error notification failed")
+            return CommandIntakeOutput(job["id"], status, newly_acknowledged)
+        LOGGER.info("Command intake completed", extra={"intake_status": "queued"})
         return CommandIntakeOutput(job["id"], "queued", newly_acknowledged)
-
-    @staticmethod
-    def _log_failure(job_id, stage, error):
-        # 例外本文・ジョブ本文・返信資格情報をログに含めない。
-        LOGGER.error("intake job=%s stage=%s exception_type=%s", job_id, stage, type(error).__name__)

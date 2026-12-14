@@ -33,6 +33,8 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 Snowflake 固有の正規表現・エポック・ビット演算は `adapters/inbound/discord/snowflake.py` に集約します。Domain と Application は `ports/identifier_validator.py` の契約に依存し、`composition.py` が `SnowflakeValidator` を注入します。`MemberMapping` の検証にもこの契約を使い、検証オブジェクト自体は値オブジェクトの保存項目・比較対象には含めません。
 
+ログは各モジュールで標準の `logging.getLogger(__name__)` を取得し、`info`・`warning`・`error`・`exception` と `extra` を使って直接記録します。JSON整形とレベル制御はLambdaのLoggingConfigが担当します。[ログと調査手順](diagnostics.md)
+
 ## データの境界
 
 利用者コマンドはkind=command、自動投稿はkind=scheduledで判定し、メッセージのversion属性は持ちません。受付でDiscordの階層・型タグと値・引数名の重複を検証し、data.nameを平坦化して末端引数を名前から値への辞書にします。data.optionsは必須で、引数がなければ空辞書です。メッセージメニューのtarget_idは維持します。ワーカーでは平坦なdataと引数辞書を検証してCommand(name, options)へ変換し、optionsの省略・旧配列形式は拒否します。旧形式の識別・互換変換は設けません。旧形式専用の権限検証省略も設けません。任意の引数値やTokenを履歴へ保存しません。[契約の詳細](command-execution.md#メッセージの契約)

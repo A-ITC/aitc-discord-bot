@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from datetime import timedelta, timezone
 import hashlib
+import logging
 import time
 
 from application.dto.command_worker_dto import ScheduledMessage
@@ -11,6 +12,7 @@ from ports.gatcha_scheduler import ActiveTimers
 from ports.job_queue import JobQueue
 
 JST = timezone(timedelta(hours=9))
+LOGGER = logging.getLogger(__name__)
 
 
 class GatchaSchedulerUseCase:
@@ -26,6 +28,8 @@ class GatchaSchedulerUseCase:
         scheduled_at = int(stamp.timestamp())
         now = int(self.clock())
         if now < scheduled_at or now > scheduled_at + 300:
+            LOGGER.info("Scheduled posting completed outside the execution window",
+                        extra={"scheduled_at": scheduled_at, "queued_count": 0, "result": "outside_window"})
             return GatchaSchedulerOutput(queued=0, result="outside_window")
         local = stamp.astimezone(JST)
         slot = ScheduleSlot(day=local.weekday(), hour=local.hour)
@@ -39,10 +43,7 @@ class GatchaSchedulerUseCase:
             job: ScheduledMessage = {
                 "kind": "scheduled",
                 "id": job_id,
-                "action": {
-                    "command": "gatcha",
-                    "sub_command": "auto",
-                },
+                "action": {"command": "gatcha", "sub_command": "auto"},
                 "guild_id": timer.guild_id,
                 "channel_id": timer.channel_id,
                 "source_guild_id": timer.source_guild_id,
@@ -51,6 +52,15 @@ class GatchaSchedulerUseCase:
                 "deadline": scheduled_at + 300,
                 "timer_version": timer.version,
             }
-            self.queue.enqueue(job)
+            try:
+                self.queue.enqueue(job)
+            except Exception:
+                LOGGER.exception("Scheduled command enqueue failed", extra={
+                    "scheduled_at": scheduled_at, "queued_count": queued, "channel_id": timer.channel_id,
+                })
+                raise
             queued += 1
+        LOGGER.info("Scheduled posting completed", extra={
+            "scheduled_at": scheduled_at, "queued_count": queued, "result": "queued" if queued else "no_targets",
+        })
         return GatchaSchedulerOutput(queued=queued)

@@ -26,6 +26,7 @@ def check(path):
             assert required in names, f"Missing ZIP entry: {required}"
         assert not any(name.startswith("discord_bot/") for name in names)
         assert "adapters/inbound/sqs/jobs.py" not in names
+        assert "application/support/diagnostics.py" not in names
         native = []
         versions = {}
         for name in names:

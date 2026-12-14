@@ -284,7 +284,7 @@ Discord 側の変更は CloudFormation では戻らない。初回移行の切�
 
 ## ログと運用監視
 
-Lambda は構造化ログで request ID、Interaction ID、コマンド名、結果コード、処理時間、コールドスタートの有無を記録する。例外は内部のトレースを残すが、受信ボディやローカル変数の一括出力は行わない。
+LambdaのLoggingConfigをJSON・INFOに設定し、各出力箇所で標準Loggerとextraを使う。正常系は完了ログ、異常系は短い説明・例外本文・トレースバックを記録する。Discord通信の例外は、上位へ送出する前に秘密情報を含まない固定理由と安全な原因チェーンへ変換する。自動投稿は各処理の終了時に保存済みの業務状態・理由・再試行の要否を記録する。ジョブIDや独自の相関情報は付与せず、Lambda標準のrequestIdを利用する。受信イベントやローカル変数の一括出力は行わない。[調査手順](diagnostics.md)
 
 API アクセスログは request ID、ルート、HTTP ステータス、レスポンス時間、統合エラーの識別に必要な値に限定する。Bot Token、Interaction Token、Authorization ヘッダー、署名ヘッダー、本文、利用者プロフィールを記録しない。
 

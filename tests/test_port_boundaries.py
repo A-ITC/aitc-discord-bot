@@ -216,7 +216,8 @@ class ConsumerContractTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertLogs("application.usecases.command_worker_usecase", "ERROR") as logs:
                 fixture.execute()
             self.assertIs(fixture.execution.record.status, Status.FAILED)
-            self.assertIn(f"rejection_reason={reason.value}", "\n".join(logs.output))
+            self.assertEqual(logs.records[0].reason, reason.value)
+            self.assertIsNotNone(logs.records[0].exc_info)
             self.assertNotIn("discord_status", "\n".join(logs.output))
 
 

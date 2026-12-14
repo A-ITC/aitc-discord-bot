@@ -148,7 +148,7 @@ class HandlerTests(unittest.TestCase):
         event = event_for({"type": 1}); event["requestContext"]["http"]["method"] = "GET"
         self.invoke(event, 404)
 
-    def test_logs_never_include_tokens_or_raw_data(self):
+    def test_logs_do_not_dump_requests_but_include_exception_details(self):
         secret = "sensitive-token-and-profile"
         event = event_for(COMMAND | {"token": secret, "user": {"username": secret}})
         with self.assertLogs(interactions.LOGGER, "INFO") as logs:
@@ -157,16 +157,18 @@ class HandlerTests(unittest.TestCase):
         with patch.object(interactions, "dispatch", side_effect=RuntimeError(secret)):
             with self.assertLogs(interactions.LOGGER, "INFO") as logs:
                 self.invoke(event, 500)
-        self.assertNotIn(secret, "".join(logs.output))
+        self.assertIn(secret, "".join(logs.output))
         self.assertIn("RuntimeError", "".join(logs.output))
+        self.assertIn("Traceback", "".join(logs.output))
+        self.assertIsNotNone(logs.records[0].exc_info)
 
     def test_cold_start_flag(self):
         interactions._cold_start = True
         with self.assertLogs(interactions.LOGGER, "INFO") as logs:
             self.invoke(event_for({"type": 1}), 200)
             self.invoke(event_for({"type": 1}), 200)
-        self.assertTrue(json.loads(logs.records[0].getMessage())["cold_start"])
-        self.assertFalse(json.loads(logs.records[1].getMessage())["cold_start"])
+        self.assertTrue(logs.records[0].cold_start)
+        self.assertFalse(logs.records[1].cold_start)
 
 
 class ConfigurationTests(unittest.TestCase):
