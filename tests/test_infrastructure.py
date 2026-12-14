@@ -22,6 +22,14 @@ class InfrastructureTests(unittest.TestCase):
         if errors:
             raise AssertionError(errors)
 
+    def test_all_lambdas_use_native_json_logging_at_info_level(self):
+        for name, resource in self.application['Resources'].items():
+            if resource['Type'] == 'AWS::Lambda::Function':
+                with self.subTest(function=name):
+                    config = resource['Properties']['LoggingConfig']
+                    self.assertEqual(config['LogFormat'], 'JSON')
+                    self.assertEqual(config['ApplicationLogLevel'], 'INFO')
+
     def test_lambda_handlers_have_separate_source_modules(self):
         functions = {name: resource['Properties']['Handler']
                      for name, resource in self.application['Resources'].items()

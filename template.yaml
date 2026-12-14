@@ -142,6 +142,10 @@ Resources:
       MemorySize: 512
       Timeout: 25
       Role: !GetAtt FunctionRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref FunctionLogGroup
+        LogFormat: JSON
+        ApplicationLogLevel: INFO
       Code:
         S3Bucket: !Ref ArtifactBucket
         S3Key: !Ref ArtifactKey
@@ -292,6 +296,8 @@ Resources:
       Role: !GetAtt WorkerRole.Arn
       LoggingConfig:
         LogGroup: !Ref WorkerLogGroup
+        LogFormat: JSON
+        ApplicationLogLevel: INFO
       Code:
         S3Bucket: !Ref ArtifactBucket
         S3Key: !Ref ArtifactKey
@@ -326,6 +332,8 @@ Resources:
       Role: !GetAtt SchedulerFunctionRole.Arn
       LoggingConfig:
         LogGroup: !Ref SchedulerLogGroup
+        LogFormat: JSON
+        ApplicationLogLevel: INFO
       Code:
         S3Bucket: !Ref ArtifactBucket
         S3Key: !Ref ArtifactKey

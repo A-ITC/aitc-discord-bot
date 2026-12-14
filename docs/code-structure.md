@@ -14,7 +14,6 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
 | application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
 | application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
-| application/support/diagnostics.py | 標準ライブラリだけを使うJSONログ、呼び出し・ジョブ単位の相関情報、安全な理由コード・例外位置・診断情報の抽出 |
 | application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
 | application/services/execution.py・result_notifier.py | リース、状態遷移、操作結果の通知と通知だけの再試行 |
 | application/services/delivery_service.py・work_preparer.py | 抽選・作品準備・公開送信の調整 |
@@ -33,6 +32,8 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 `Command` のフィールドは `name: str` と `options: Mapping[str, Any]` です。例えば `/gatcha timer config` は `name="gatcha timer config"` になります。親・グループ・Leaf・Branch Strategy はありません。各 Strategy は `validate(options, context)` と `execute(arguments, context, execution)` を持ちます。前者は外部 I/O を行わず、必須・未対応引数、値の型・範囲、権限を検証します。後者は実行権の取得後に呼び出します。
 
 Snowflake 固有の正規表現・エポック・ビット演算は `adapters/inbound/discord/snowflake.py` に集約します。Domain と Application は `ports/identifier_validator.py` の契約に依存し、`composition.py` が `SnowflakeValidator` を注入します。`MemberMapping` の検証にもこの契約を使い、検証オブジェクト自体は値オブジェクトの保存項目・比較対象には含めません。
+
+ログは各モジュールで標準の `logging.getLogger(__name__)` を取得し、`info`・`warning`・`error`・`exception` と `extra` を使って直接記録します。JSON整形とレベル制御はLambdaのLoggingConfigが担当します。[ログと調査手順](diagnostics.md)
 
 ## データの境界
 

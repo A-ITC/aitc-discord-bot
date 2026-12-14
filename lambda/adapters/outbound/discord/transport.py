@@ -1,12 +1,10 @@
-"""Bounded HTTPS requests without redirects or secret-bearing error messages."""
+"""Bounded HTTPS requests without redirects."""
 import json
 import logging
 import re
 from urllib.parse import urlsplit
 from http.client import HTTPSConnection, HTTPException
 import uuid
-import time
-from application.support.diagnostics import emit, elapsed_ms, log_context, logger, reason_code
 
 from adapters.inbound.discord.snowflake import SNOWFLAKE_DIGITS, snowflake
 from application.support.time_budget import bounded_timeout
@@ -16,27 +14,7 @@ from adapters.shared.discord.component_type import ComponentType
 
 MAX_UPLOAD = 24 * 1024 * 1024
 
-LOGGER = logger("discord_bot.gatcha")
-OPERATIONS = frozenset(("discord_request", "channel_fetch", "source_message_fetch", "member_fetch",
-                        "initial_callback", "result_notification", "public_post"))
-
-# Log only known request field names, never Discord's error messages or values.
-ERROR_FIELDS = frozenset((
-    "content",
-    "embeds",
-    "components",
-    "flags",
-    "message_reference",
-    "allowed_mentions",
-    "nonce",
-    "enforce_nonce",
-    "attachments",
-    "files",
-    "sticker_ids",
-    "poll",
-    "type",
-    "data",
-))
+LOGGER = logging.getLogger(__name__)
 
 
 def _json_default(value):
@@ -68,12 +46,12 @@ def request(host, method, path, headers, body=None, *, limit=1024 * 1024, writin
             if size > limit:
                 raise UnknownDelivery("response_too_large") if writing else TooLarge("response_too_large")
         return response.status, b"".join(chunks)
-    except Retryable:
+    except Retryable as error:
         if writing and sent:
-            raise UnknownDelivery("write_budget_exceeded") from None
+            raise UnknownDelivery("write_budget_exceeded") from error
         raise
-    except (OSError, HTTPException):
-        raise (UnknownDelivery("discord_transport") if writing else Retryable("read_transport")) from None
+    except (OSError, HTTPException) as error:
+        raise (UnknownDelivery("discord_transport") if writing else Retryable("read_transport")) from error
     finally:
         connection.close()
 
@@ -86,27 +64,21 @@ class Discord:
         self.token = token
 
     def call(self, method, path, payload=None, files=(), *, webhook=False, timeout=5, operation="discord_request"):
-        started = time.perf_counter()
-        diagnostic = {}
-        with log_context(operation=operation if operation in OPERATIONS else "discord_request",
-                         method=method if method in ("GET", "POST", "PATCH") else "OTHER"):
-            try:
-                result = self._call(method, path, payload, files, webhook=webhook, timeout=timeout, diagnostic=diagnostic)
-            except Exception as error:
-                fallback = {400: "invalid_request", 401: "authentication_failed", 403: "access_denied",
-                            404: "not_found"}.get(diagnostic.get("http_status"), "internal_error")
-                if isinstance(error, (OSError, HTTPException)):
-                    fallback = "discord_transport" if method in ("POST", "PATCH") else "read_transport"
-                if isinstance(error, UnknownDelivery):
-                    level = logging.WARNING if operation == "result_notification" else logging.ERROR
-                else:
-                    level = logging.WARNING if isinstance(error, (Retryable, DiscordError, TooLarge, WorkUnavailable, OSError, HTTPException)) else logging.ERROR
-                emit(LOGGER, level, "discord_failed", error=error, stage="discord_request",
-                     reason_code=reason_code(error, fallback), duration_ms=elapsed_ms(started), **diagnostic)
-                raise
-            emit(LOGGER, logging.DEBUG, "discord_completed", stage="discord_request",
-                 duration_ms=elapsed_ms(started), **diagnostic)
-            return result
+        diagnostic = {"operation": operation, "method": method}
+        try:
+            return self._call(method, path, payload, files, webhook=webhook, timeout=timeout, diagnostic=diagnostic)
+        except UnknownDelivery:
+            if operation == "result_notification":
+                LOGGER.warning("Discord notification result is unknown", exc_info=True, extra=diagnostic)
+            else:
+                LOGGER.exception("Discord write result is unknown", extra=diagnostic)
+            raise
+        except (Retryable, DiscordError, TooLarge, WorkUnavailable, OSError, HTTPException):
+            LOGGER.warning("Discord request failed", exc_info=True, extra=diagnostic)
+            raise
+        except Exception:
+            LOGGER.exception("Discord request failed unexpectedly", extra=diagnostic)
+            raise
 
     def _call(self, method, path, payload, files, *, webhook, timeout, diagnostic):
         writing = method in ("POST", "PATCH")
@@ -138,12 +110,10 @@ class Discord:
         diagnostic["http_status"] = status
         try:
             result = json.loads(raw) if raw else {}
-        except (ValueError, UnicodeError):
-            raise (UnknownDelivery("invalid_write_response") if writing else Retryable("invalid_read_response")) from None
+        except (ValueError, UnicodeError) as error:
+            raise (UnknownDelivery("invalid_write_response") if writing else Retryable("invalid_read_response")) from error
         if isinstance(result, dict):
             diagnostic["discord_code"] = result.get("code")
-            errors = result.get("errors")
-            diagnostic["invalid_fields"] = sorted(ERROR_FIELDS.intersection(errors)) if isinstance(errors, dict) else []
         if status == 429:
             if isinstance(result, dict):
                 diagnostic["retry_after_seconds"] = result.get("retry_after")
@@ -223,24 +193,18 @@ class Discord:
             limit = min(per_file_limit, MAX_UPLOAD - total)
             if type(size) is not int or size < 0 or size > limit:
                 raise TooLarge("attachment_limit")
-            started = time.perf_counter()
             status = None
-            with log_context(operation="attachment_download", method="GET"):
-                try:
-                    status, data = request(location.hostname, "GET", location.path + ("?" + location.query if location.query else ""),
-                                           {}, limit=limit)
-                    if status == 429 or status >= 500:
-                        raise Retryable("attachment_unavailable")
-                    if status != 200:
-                        raise WorkUnavailable()
-                except Exception as error:
-                    reason = ("discord_rate_limit" if status == 429 else "discord_read_5xx" if status is not None and status >= 500
-                              else reason_code(error, "attachment_unavailable"))
-                    emit(LOGGER, logging.WARNING, "discord_failed", error=error, stage="discord_request",
-                         http_status=status, reason_code=reason, duration_ms=elapsed_ms(started))
-                    raise
-                emit(LOGGER, logging.DEBUG, "discord_completed", stage="discord_request",
-                     http_status=status, duration_ms=elapsed_ms(started))
+            try:
+                status, data = request(location.hostname, "GET", location.path + ("?" + location.query if location.query else ""),
+                                       {}, limit=limit)
+                if status == 429 or status >= 500:
+                    raise Retryable("attachment_unavailable")
+                if status != 200:
+                    raise WorkUnavailable()
+            except Exception:
+                LOGGER.warning("Discord attachment download failed", exc_info=True,
+                               extra={"operation": "attachment_download", "http_status": status})
+                raise
             total += len(data)
             filename = f"{index}-" + re.sub(r"[^A-Za-z0-9._-]", "_", attachment.filename)[:100]
             result.append({

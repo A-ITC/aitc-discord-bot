@@ -146,12 +146,14 @@ class CommandIntakeUseCaseTests(unittest.TestCase):
         self.assertFalse(output.newly_acknowledged)
         self.responder.reply.assert_not_called()
 
-    def test_dto_repr_and_failure_logs_do_not_expose_input_credentials(self):
+    def test_dto_repr_omits_credentials_while_logs_include_exception_details(self):
         self.queue.enqueue.side_effect = RuntimeError("private-token")
         self.history.record_intake_failure.return_value = True
         with self.assertLogs("application.usecases.command_intake_usecase", "ERROR") as logs:
             output = self.usecase.execute(self.request)
-        self.assertNotIn("private-token", repr(self.request) + repr(output) + str(logs.output))
+        self.assertNotIn("private-token", repr(self.request) + repr(output))
+        self.assertIn("RuntimeError: private-token", str(logs.output))
+        self.assertIsNotNone(logs.records[0].exc_info)
         with self.assertRaises(FrozenInstanceError):
             output.status = "queued"
 

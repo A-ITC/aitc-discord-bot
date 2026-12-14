@@ -18,7 +18,6 @@ def check(path):
                          "adapters/outbound/discord/gateway.py",
                          "adapters/inbound/sqs/scheduled_message.py",
                          "application/usecases/command_worker_usecase.py", "domain/value_objects/command.py",
-                         "application/support/diagnostics.py",
                          "domain/strategies/command_dispatcher.py", "domain/strategies/strategy.py",
                          "domain/strategies/ping_strategy.py",
                          *(f"domain/strategies/{name}_strategy.py" for name in (
@@ -27,6 +26,7 @@ def check(path):
             assert required in names, f"Missing ZIP entry: {required}"
         assert not any(name.startswith("discord_bot/") for name in names)
         assert "adapters/inbound/sqs/jobs.py" not in names
+        assert "application/support/diagnostics.py" not in names
         native = []
         versions = {}
         for name in names:

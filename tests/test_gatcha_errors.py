@@ -23,7 +23,7 @@ class DiscordFailureTests(unittest.TestCase):
         add_work(fixture.store)
         return fixture
 
-    def test_rejection_logs_job_and_codes_and_displays_specific_guidance(self):
+    def test_rejection_logs_exception_and_displays_specific_guidance(self):
         cases = ((400, 50035, '送信形式', 'invalid_request'), (401, 0, 'Bot Token', 'authentication_failed'),
                  (403, 50013, '権限', 'access_denied'), (404, 10003, '見つかりません', 'not_found'),
                  (405, 0, 'Discord API', 'rejected'))
@@ -34,11 +34,11 @@ class DiscordFailureTests(unittest.TestCase):
                 with self.assertLogs(level='ERROR') as captured:
                     process(fixture.service, job())
                 log = '\n'.join(captured.output)
-                record = next(json.loads(r.getMessage()) for r in captured.records
-                              if json.loads(r.getMessage()).get('event') == 'business_result')
-                self.assertEqual(record['exception_type'], 'ExternalOperationRejected')
-                self.assertEqual(record['reason_code'], reason)
-                self.assertEqual(record['business_status'], 'FAILED')
+                record = captured.records[0]
+                self.assertEqual(record.exc_info[0].__name__, 'ExternalOperationRejected')
+                self.assertEqual(record.reason, reason)
+                self.assertEqual(record.business_status, 'FAILED')
+                self.assertNotIn('job_id', vars(record))
                 self.assertNotIn('test-token', log)
                 self.assertIn(guidance, fixture.discord.reply.call_args.args[1]['content'])
                 self.assertEqual(fixture.state(), 'FAILED')
@@ -62,7 +62,7 @@ class DiscordFailureTests(unittest.TestCase):
         self.assertEqual(fixture.discord.reply.call_args.args[1], notification)
         self.assertEqual(fixture.state(), 'FAILED')
 
-    def test_transport_logs_only_known_field_names_and_error_codes(self):
+    def test_transport_logs_response_codes_and_trace_without_dumping_request(self):
         secret = 'sensitive-token-and-content'
         response = {'code': 50035, 'message': secret, 'errors': {
             'components': {'0': {'_errors': [{'code': 'INVALID', 'message': secret}]}},
@@ -72,9 +72,9 @@ class DiscordFailureTests(unittest.TestCase):
             with self.assertRaises(DiscordError):
                 Discord(secret).reply(job(token=secret), {'content': secret})
         log = '\n'.join(captured.output)
-        record = json.loads(captured.records[0].getMessage())
-        self.assertEqual((record['method'], record['http_status'], record['discord_code']), ('PATCH', 400, 50035))
-        self.assertEqual(record['invalid_fields'], ['components', 'flags'])
+        record = captured.records[0]
+        self.assertEqual((record.method, record.http_status, record.discord_code), ('PATCH', 400, 50035))
+        self.assertIsNotNone(record.exc_info)
         for value in (secret, '/webhooks/', 'Authorization', 'INVALID'):
             self.assertNotIn(value, log)
 
@@ -83,6 +83,6 @@ class DiscordFailureTests(unittest.TestCase):
                 self.assertLogs(level='WARNING') as captured:
             with self.assertRaises(DiscordError):
                 Discord('test-token').post(job(), {'content': 'work'})
-        record = json.loads(captured.records[0].getMessage())
-        self.assertEqual((record['method'], record['http_status'], record['discord_code']), ('POST', 403, 50013))
-        self.assertEqual(record['invalid_fields'], [])
+        record = captured.records[0]
+        self.assertEqual((record.method, record.http_status, record.discord_code), ('POST', 403, 50013))
+        self.assertIsNotNone(record.exc_info)

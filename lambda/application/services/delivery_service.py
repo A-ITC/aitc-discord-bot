@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 import time
 
 from application.support.time_budget import TimeBudget
-from application.support.diagnostics import set_context
 from domain.services.gatcha_rules import candidates, choose
 from domain.errors import InvalidCommand, TooLarge, WorkUnavailable
 from ports.gatcha import SourceStore, WorkStore, TimerStore, WorkPublisher
@@ -43,11 +42,9 @@ class DeliveryService:
             return
         # Includes catalogue/history queries and every candidate, not only downloads.
         budget = self.budget_factory()
-        set_context(stage="delivery_lock")
         self.locks.acquire(guild, source, mode, job_id, int(self.clock()))
         try:
             with budget.activate():
-                set_context(stage="catalogue")
                 channels = {c.channel_id for c in self.sources.list_active(source)}
                 works = [work for channel in sorted(channels) for work in self.works.list_by_channel(source, channel)]
                 recent = [item.message_id for item in self.history.list_recent_successes(guild, source, mode)
@@ -60,7 +57,6 @@ class DeliveryService:
                         raise InvalidCommand("現在配信できる登録作品がありません。")
                     work = self.choose_work(choices)
                     try:
-                        set_context(stage="work_preparation")
                         prepared = self.preparer.prepare(work, source, budget)
                     except WorkUnavailable as error:
                         if error.deleted:
@@ -89,7 +85,6 @@ class DeliveryService:
                     execution.sending(source_channel_id=prepared.source_channel_id, message_id=prepared.message_id,
                                       source_url=prepared.original_url)
                     try:
-                        set_context(stage="public_post")
                         sent = self.publisher.post(job, prepared.payload, prepared.files)
                     except WorkUnavailable as error:
                         execution.prepare_again()
@@ -103,7 +98,6 @@ class DeliveryService:
                         skipped.add(work.message_id)
                         continue
                     posted_at = self.clock()
-                    set_context(stage="delivery_history")
                     execution.delivered(posted_message_id=sent.id, posted_timestamp_ms=int(posted_at * 1000),
                         posted_at=datetime.fromtimestamp(posted_at, timezone.utc).isoformat())
                     return

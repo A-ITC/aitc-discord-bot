@@ -51,7 +51,7 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 ロールやコマンド固有の引数はワーカーの各Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、本人向け仮応答を編集します。業務操作には進みません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
 
-仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付ログの `stage=acknowledged` と `stage=queued`、コマンド履歴を照合してください。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
+仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付の例外ログ・完了ログ、コマンド履歴を照合してください。細かな段階ログは出力しません。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
 
 共通のEventBridge Schedulerが1時間ごと（JSTの毎正時の枠、柔軟な時間枠OFF）に起動します。設定テーブルから該当するサーバーを選び、配信先ごとのジョブをSQSへ投入します。タイマー設定の世代をジョブに含め、待機中に変更・削除された設定による投稿を止めます。
 
@@ -76,11 +76,11 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 - 配信準備は作品一覧・成功履歴の取得を含む35秒の共通予算で制限し、Lambdaの残り時間から状態保存用の10秒を予約します。HTTPの各読み取りでも残り時間を確認します。
 - キュー可視性90秒、ワーカー上限60秒、ジョブとロックのリース80秒です。最大受信回数5回でDLQへ移します。DLQを再投入する場合も、期限と送信状態を確認してください。`UNKNOWN` を機械的にリセットしないでください。
 
-キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBやログには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログは共通のJSON形式で、ジョブID・段階・業務結果・固定の理由コード・安全な例外位置と、AWS・Discordの診断情報を記録します。本文・添付・Token・署名付きURL・APIパス・Discordのエラー説明文・例外本文は出しません。[ログ項目と障害調査手順](diagnostics.md)
+キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログは標準Loggerで短い説明と例外本文・トレースバックを記録し、JSON整形はLambdaに任せます。例外内容のマスキングや項目の破棄は行いません。受信イベント・Token・投稿本文・添付・APIパスを追加情報へ一括で渡す処理は設けません。[ログと障害調査手順](diagnostics.md)
 
 ### Discord APIの失敗を調べる
 
-受付ログの `stage=acknowledged` と `stage=queued` は受付・SQS投入の成功を示し、公開投稿の成功は示しません。3つのLambdaロググループを選び、同じInteraction IDを `job_id` で検索します。拒否された操作は `event=business_result` の `exception_type` と `reason_code`、業務結果は `business_status` と保存履歴を確認します。ワーカーの `event=record_completed processing_status=processed` は受信処理の完了です。同じjob_idの `event=discord_failed` から `operation`・`http_status`・`discord_code`・`invalid_fields` を確認してください。Applicationは `authentication_failed`・`access_denied`・`not_found`・`invalid_request`・`rejected` という意味別の理由を扱います。`invalid_fields` は `components`、`flags`、`message_reference` など既知のトップレベル項目だけです。[CloudWatchの検索例、UNKNOWN・通知期限切れ・DLQの調査](diagnostics.md)
+3つのLambdaロググループから対象時間帯のWARNING／ERRORを検索し、説明と例外トレースを確認します。Discord通信は `operation`・`http_status`・`discord_code` を追加情報として記録します。業務結果はコマンド履歴・配信履歴を確認してください。ログへのジョブID付与や相関情報の自動管理は行いません。Applicationは `authentication_failed`・`access_denied`・`not_found`・`invalid_request`・`rejected` という意味別の理由を扱います。[CloudWatchの検索例、UNKNOWN・通知期限切れ・DLQの調査](diagnostics.md)
 
 `403`（コード `50001` / `50013` など）はBotのアクセス権・権限、`401` はBot認証、`404` はチャンネル・メッセージの存在、`400`（コード `50035` など）は送信形式を確認します。利用者への案内もHTTPステータスに応じて分けます。変更前の「Discordの権限・チャンネル設定を確認してください。」はすべてのDiscord API拒否で表示されていたため、旧ログの `FAILED` とこの案内文だけでは権限不足と断定できません。エラーコードの意味は [Discord公式一覧](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) を参照してください。
 
