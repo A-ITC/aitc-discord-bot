@@ -231,7 +231,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 ### 状態と再試行
 
-公開配信は `RUNNING → SENDING → DELIVERED` と進み、自動投稿は `SUCCESS`、手動抽選は `NOTIFYING → SUCCESS` で確定します。
+作品の公開は手動・自動とも `RUNNING → SENDING → DELIVERED → SUCCESS` で確定し、`result=completed` を保存します。手動はコマンドへの公開返信を編集し、結果リンクの追加通知は行いません。
 
 | `status` | 意味・再受信時の扱い |
 | --- | --- |

@@ -22,10 +22,10 @@ class CommandIntakeUseCase:
         identity = request.identity
         target: ReplyTarget = {name: job[name] for name in ("id", "application_id", "token")}
         # 履歴ファクトリーを解決する前に初回応答を完了する。
-        newly_acknowledged = self.responder.acknowledge(target, {
-            "type": 5,
-            "data": {"flags": 64},
-        })
+        acknowledgement = {"type": 5}
+        if not request.public_reply:
+            acknowledgement["data"] = {"flags": 64}
+        newly_acknowledged = self.responder.acknowledge(target, acknowledgement)
         history = None
         enqueue_attempted = False
         try:

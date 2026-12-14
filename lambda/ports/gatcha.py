@@ -55,6 +55,7 @@ class MemberLookup(Protocol):
 
 class WorkPublisher(Protocol):
     """準備済みの作品をDiscordへ公開するための依存契約。
-    手動抽選と自動投稿のComponents V2を1回の送信で公開する。
+    手動抽選は元の返信を編集し、自動投稿は新規投稿で公開する。
     再添付するファイルを受け取り、配信処理から通信実装を切り離す。"""
     def post(self, job, payload: dict, files=()) -> PublishedMessage: ...
+    def reply(self, target, payload: dict, files=()) -> PublishedMessage: ...

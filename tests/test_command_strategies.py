@@ -59,7 +59,8 @@ class CommandStrategyTests(unittest.TestCase):
                  patch('adapters.inbound.sqs.messages.time.time', return_value=NOW):
                 self.assertIsNone(dispatch(request, self.config, interaction_dependencies()))
             queue.send_message.assert_called_once()
-            self.assertEqual(ack.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
+            expected_ack = {'type': 5, 'data': {'flags': 64}} if request['data']['type'] == 3 else {'type': 5}
+            self.assertEqual(ack.call_args.args[1], expected_ack)
             message = json.loads(queue.send_message.call_args.kwargs['MessageBody'])
             self.assertEqual(message['data']['name'], expected_names[index])
             self.assertEqual(message['data']['type'], request['data']['type'])
@@ -82,7 +83,8 @@ class CommandStrategyTests(unittest.TestCase):
                 self.assertFalse(timer.active)
                 self.assertEqual(timer.version, request['id'])
             queue.send_message.assert_called_once()  # No additional send during delegation.
-        self.assertEqual(self.discord.post.call_count, 1)
+        self.discord.post.assert_not_called()
+        self.assertEqual(self.discord.reply.call_count, len(requests))
 
     def test_strategy_selection_is_pure_and_uses_exact_flat_names(self):
         no_io = Mock(side_effect=AssertionError('I/O during selection'))
@@ -202,7 +204,7 @@ class CommandStrategyTests(unittest.TestCase):
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE):
             self.assertEqual(worker.lambda_handler({'Records': records}, None),
                              {'batchItemFailures': [{'itemIdentifier': '0'}, {'itemIdentifier': '3'}]})
-        self.assertEqual(self.discord.post.call_count, 2)
+        self.assertEqual(self.discord.post.call_count, 1)
 
     def test_worker_rejects_missing_array_and_duplicate_dictionary_options_before_execution(self):
         message = self.message(interaction(name='ping'))

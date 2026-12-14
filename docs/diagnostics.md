@@ -79,7 +79,7 @@ fields @timestamp, requestId, sqs_message_id, sqs_body
 | Scheduled command processing ended | 自動投稿1件の保存済みbusiness_status・reasonと、今回の処理に再試行が必要かを示すretry_requiredを確認 |
 | Scheduled command outcome could not be read / outcome is unavailable | 状態の読み取りに失敗、または履歴が存在しない。成功を推測せず保存履歴を別途確認。観測の失敗は元の処理結果・再試行判断を変更しない |
 
-Discordのoperationは `initial_callback`、`source_message_fetch`、`channel_fetch`、`member_fetch`、`attachment_download`、`public_post`、`result_notification` です。HTTPの202やSQSのバッチ完了ログは、業務操作の成功を保証しません。業務結果はコマンド履歴・配信履歴と、自動投稿では次のログも確認します。
+Discordのoperationは `initial_callback`、`source_message_fetch`、`channel_fetch`、`member_fetch`、`attachment_download`、`public_post`、`result_notification` です。手動抽選の作品返信は `result_notification`、自動投稿の新規送信は `public_post` です。HTTPの202やSQSのバッチ完了ログは、業務操作の成功を保証しません。業務結果はコマンド履歴・配信履歴と、自動投稿では次のログも確認します。
 
 ```text
 fields @timestamp, requestId, business_status, reason, retry_required

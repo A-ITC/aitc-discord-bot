@@ -55,7 +55,7 @@ def command(request, source_guild, allowed_guilds, now):
     from adapters.inbound.discord.command_mapper import to_command, command_action
     try:
         message = prepare(request, Config(request['application_id'], b'', frozenset(allowed_guilds)), now=now)
-        prepared = CommandPlanner(command_dispatcher(None, None, None, source_guild, allowed_guilds)).execute(
+        prepared = CommandPlanner(lambda _: command_dispatcher(None, None, None, source_guild, allowed_guilds)).execute(
             CommandContext(message, to_command(message['data']), command_action(message['data']),
                            message_menu=message['data']['type'] == 3)).job
         return ExecutionFixture({key: value for key, value in prepared.items() if key not in ('kind', 'data', 'roles')})
@@ -260,7 +260,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([w.message_id for w in candidates(works, {CHANNEL}, recent)], ['10'])
         self.assertEqual(candidates(works, set(), recent), [])
 
-    def test_intake_defers_private_draw_and_delays_worker_until_ack(self):
+    def test_intake_defers_public_draw_and_delays_worker_until_ack(self):
         from composition import interaction_dependencies
         from adapters.inbound.discord.interactions import dispatch
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
@@ -271,7 +271,7 @@ class CommandTests(unittest.TestCase):
              patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
             result = dispatch(request, Config(APP, b'0' * 32, frozenset({SOURCE})), interaction_dependencies())
         self.assertIsNone(result)
-        self.assertEqual(callback.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
+        self.assertEqual(callback.call_args.args[1], {'type': 5})
         self.assertEqual(queue.send_message.call_args.kwargs['DelaySeconds'], 3)
 
     def test_signed_http_gatcha_call_reaches_queue(self):
@@ -356,13 +356,14 @@ class DeliveryTests(unittest.TestCase):
         identifier = add_work(self.store, 1, source=other_source)
         add_work(self.store)
         self.discord.channel.side_effect = lambda channel: {'id': channel, 'guild_id': other_source, 'type': 0}
-        self.service.dispatcher.dispatcher.select('gatcha draw').source = other_source
+        self.service = Service(self.repositories, self.discord, self.lookup, other_source,
+            {SOURCE, DEST}, 'https://a-i-t-c.com', clock=lambda: NOW, choose_work=lambda values: values[0])
         process(self.service, job(source_guild_id=other_source))
         history = self.history(source=other_source)[0]
         self.assertEqual(history['message_id'], identifier)
         self.assertEqual(history['source_url'], source_url(other_source, CHANNEL, identifier, SnowflakeValidator()))
         self.discord.guild_member.assert_called_once_with(other_source, AUTHOR)
-        heading = self.discord.post.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
+        heading = self.discord.reply.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
         self.assertEqual(heading, f'# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\naliceさん (<@{AUTHOR}>) からの投稿\n'
                                  f'https://discord.com/channels/{other_source}/{CHANNEL}/{identifier}')
         self.assertEqual(self.history(), [])
@@ -372,7 +373,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.guild_member.return_value = {'nick': 'AITCの名前'}
         process(self.service, job())
         self.discord.guild_member.assert_called_once_with(SOURCE, AUTHOR)
-        heading = self.discord.post.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
+        heading = self.discord.reply.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
         self.assertIn(f'\n🎲ガチャ結果\nAITCの名前さん (<@{AUTHOR}>) からの投稿\n', heading)
         self.assertEqual(self.state(), 'SUCCESS')
 
@@ -506,12 +507,12 @@ class DeliveryTests(unittest.TestCase):
              'content_type': 'video/mp4', 'url': f'https://cdn.discordapp.com/attachments/{CHANNEL}/{identifier}/large.mp4'}]}
         process(self.service, job())
         self.discord.attachments.assert_called_once()
-        self.discord.post.assert_called_once()
-        self.assertEqual(len(self.discord.post.call_args.args), 3)
-        outgoing = self.discord.post.call_args.args[1]
+        self.discord.reply.assert_called_once()
+        self.assertEqual(len(self.discord.reply.call_args.args), 3)
+        outgoing = self.discord.reply.call_args.args[1]
         self.assertNotIn('message_reference', outgoing)
         self.assertEqual(outgoing['flags'], 32768)
-        self.assertEqual(self.discord.post.call_args.args[2], [])
+        self.assertEqual(self.discord.reply.call_args.args[2], [])
         self.assertNotIn('attachments', outgoing)
         self.assertEqual(self.state(), 'SUCCESS')
 
@@ -535,19 +536,19 @@ class DeliveryTests(unittest.TestCase):
 
     def test_send_rejection_for_size_redraws_without_persistent_disabling(self):
         first, second = add_work(self.store), add_work(self.store, 1)
-        self.discord.post.side_effect = [TooLarge(), {'id': SENT}]
+        self.discord.reply.side_effect = [TooLarge(), {'id': SENT}]
         process(self.service, job())
         self.assertEqual(self.history()[0]['message_id'], second)
         self.assertTrue(self.store.get(f'WORKS|{SOURCE}', f'{CHANNEL}|{first}')['active'])
 
     def test_unknown_delivery_is_never_resent_or_added_to_success_history(self):
         add_work(self.store)
-        self.discord.post.side_effect = UnknownDelivery()
+        self.discord.reply.side_effect = UnknownDelivery()
         process(self.service, job())
         process(self.service, job())
-        self.assertEqual(self.discord.post.call_count, 1)
+        self.assertEqual(self.discord.reply.call_count, 1)
         self.assertEqual(self.state(), 'UNKNOWN')
-        self.discord.reply.assert_not_called()
+        self.discord.post.assert_not_called()
         self.assertEqual(self.history(), [])
         record = self.store.get_job(job())
         self.assertEqual(record['PK'], history_partition(DEST, SOURCE, 'MANUAL'))
@@ -563,18 +564,13 @@ class DeliveryTests(unittest.TestCase):
     def test_completed_send_recovers_history_after_storage_failure_without_resend(self):
         add_work(self.store)
         history = self.repositories.gatcha_history
-        transition = history.transition
-        def fail_notification_state(*args, **kwargs):
-            if kwargs['status'] is HistoryStatus.NOTIFYING:
-                raise Retryable()
-            return transition(*args, **kwargs)
-        with patch.object(history, 'transition', side_effect=fail_notification_state):
+        with patch.object(history, 'complete_delivery', side_effect=Retryable()):
             with self.assertRaises(Retryable):
                 process(self.service, job())
         self.assertEqual(self.state(), 'DELIVERED')
-        self.discord.reply.assert_not_called()
+        self.discord.reply.assert_called_once()
         process(self.service, job())
-        self.discord.post.assert_called_once()
+        self.discord.post.assert_not_called()
         self.discord.reply.assert_called_once()
         self.assertEqual(len(self.history()), 1)
 
@@ -615,7 +611,7 @@ class DeliveryTests(unittest.TestCase):
         add_work(self.store)
         self.lookup.resolve.return_value = None
         process(self.service, job())
-        outgoing = self.discord.post.call_args.args[1]
+        outgoing = self.discord.reply.call_args.args[1]
         self.assertEqual(len(outgoing['components'][0]['components']), 4)
         self.assertEqual(self.state(), 'SUCCESS')
 
@@ -632,7 +628,7 @@ class DeliveryTests(unittest.TestCase):
         self.discord.reply.assert_not_called()
         process(self.service, job())
         self.assertEqual(self.state(), 'SUCCESS')
-        outgoing = self.discord.post.call_args.args[1]
+        outgoing = self.discord.reply.call_args.args[1]
         self.assertTrue(outgoing['components'][0]['components'][-1]['accessory']['url'].endswith('profile?id=alice'))
 
     def test_timer_config_replaces_all_slots_and_timer_remove_stops_it(self):

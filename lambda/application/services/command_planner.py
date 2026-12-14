@@ -1,12 +1,13 @@
 """Connect a selected domain strategy to execution, keeping tokens in application."""
 from application.dto.command_worker_dto import ExecutionPlan
 from application.mappers.history_identity_mapper import execution_job
+from application.dto.reply_target import reply_target
 from domain.value_objects.command import CommandContext
 
 
 class CommandPlanner:
-    def __init__(self, dispatcher):
-        self.dispatcher = dispatcher
+    def __init__(self, dispatcher_for):
+        self.dispatcher_for = dispatcher_for
 
     def execute(self, request):
         job = execution_job(request.message, request.action)
@@ -15,7 +16,7 @@ class CommandPlanner:
             timestamp=job["timestamp"], created_at=job["created_at"], deadline=job["deadline"],
             roles=tuple(request.message.get("roles", ())), message_menu=request.message_menu,
         )
-        strategy = self.dispatcher.select(request.command.name)
+        strategy = self.dispatcher_for(reply_target(job)).select(request.command.name)
         arguments = strategy.validate(request.command.options, context)
         job = {
             **job,

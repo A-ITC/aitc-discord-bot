@@ -75,7 +75,7 @@ class MemoryExecution:
         self.record = replace(self.record, status=Status.EXPIRED)
 
     def complete_delivery(self):
-        self.record = replace(self.record, status=Status.SUCCESS)
+        self.record = replace(self.record, status=Status.SUCCESS, result="completed")
 
     def fail_automatic(self, result="not_delivered"):
         self.record = replace(self.record, status=Status.FAILED, result=result)
@@ -90,7 +90,7 @@ class CommandIntakeUseCaseTests(unittest.TestCase):
         self.queue.enqueue.side_effect = lambda *_: self.events.append("enqueue")
         self.factory = Mock(side_effect=lambda: self.events.append("history") or self.history)
         self.usecase = CommandIntakeUseCase(history=self.factory, queue=self.queue, responder=self.responder)
-        self.request = CommandIntakeInput(message(), message_identity(message()))
+        self.request = CommandIntakeInput(message(), message_identity(message()), public_reply=True)
 
     def execute_with_failure(self):
         with self.assertLogs("application.usecases.command_intake_usecase", "ERROR"):
@@ -102,7 +102,7 @@ class CommandIntakeUseCaseTests(unittest.TestCase):
         self.assertEqual(output.status, "queued")
         self.assertTrue(output.newly_acknowledged)
         self.queue.enqueue.assert_called_once_with(self.request.message)
-        self.assertEqual(self.responder.acknowledge.call_args.args[1], {"type": 5, "data": {"flags": 64}})
+        self.assertEqual(self.responder.acknowledge.call_args.args[1], {"type": 5})
         identity = self.history.receive.call_args.args[0]
         self.assertFalse(hasattr(identity, "token"))
         self.assertNotIn("private-token", repr(identity))
@@ -113,6 +113,11 @@ class CommandIntakeUseCaseTests(unittest.TestCase):
             self.usecase.execute(self.request)
         self.factory.assert_not_called()
         self.queue.enqueue.assert_not_called()
+
+    def test_non_public_receipt_keeps_the_original_response_private(self):
+        self.usecase.execute(replace(self.request, public_reply=False))
+        self.assertEqual(self.responder.acknowledge.call_args.args[1],
+                         {"type": 5, "data": {"flags": 64}})
 
     def test_history_failure_is_reported_after_acknowledgement(self):
         self.factory.side_effect = RuntimeError("storage")
@@ -266,7 +271,7 @@ class CommandWorkerUseCaseTests(unittest.TestCase):
         self.assertIs(self.execution.record.status, Status.UNKNOWN)
         self.operation.assert_not_called()
 
-    def test_manual_delivery_notifies_result_link_and_updates_command_history(self):
+    def test_manual_delivery_completes_without_link_notification_and_updates_command_history(self):
         self.job.update(action={"command": "gatcha", "sub_command": "draw"}, source_guild_id=GUILD)
         self.execution = MemoryExecution(self.job)
         self.execution_for.return_value = self.execution
@@ -277,7 +282,8 @@ class CommandWorkerUseCaseTests(unittest.TestCase):
         self.dispatcher.execute.return_value = ExecutionPlan(self.job, self.operation, posting=True)
         self.execute()
         self.assertIs(self.execution.record.status, Status.SUCCESS)
-        self.assertIn(f"/channels/{GUILD}/{CHANNEL}/666666666666666666", self.execution.record.notification_text)
+        self.assertIsNone(self.execution.record.notification_text)
+        self.notifier.send.assert_not_called()
         self.history.update_pending.assert_called_once()
         self.assertTrue(self.history.update_pending.call_args.kwargs["after_delivery"])
 

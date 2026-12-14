@@ -203,6 +203,4 @@ class CommandWorkerUseCase:
         record = execution.read()
         if not isinstance(record, GatchaHistory) or record.posted_message_id is None:
             raise ValueError("Incomplete delivery state")
-        result_url = f"https://discord.com/channels/{job['guild_id']}/{job['channel_id']}/{record.posted_message_id}"
-        execution.begin_notification(f"ガチャ結果を投稿しました。\n{result_url}", Status.SUCCESS, result="completed")
-        self.notifier.send(job, execution)
+        execution.complete_delivery()

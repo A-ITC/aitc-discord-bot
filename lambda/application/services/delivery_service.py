@@ -85,7 +85,8 @@ class DeliveryService:
                     execution.sending(source_channel_id=prepared.source_channel_id, message_id=prepared.message_id,
                                       source_url=prepared.original_url)
                     try:
-                        sent = self.publisher.post(job, prepared.payload, prepared.files)
+                        publish = self.publisher.post if automatic else self.publisher.reply
+                        sent = publish(job, prepared.payload, prepared.files)
                     except WorkUnavailable as error:
                         execution.prepare_again()
                         if error.deleted:

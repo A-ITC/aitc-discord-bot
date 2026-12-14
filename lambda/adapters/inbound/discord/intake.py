@@ -3,6 +3,7 @@ from application.dto.command_intake_dto import CommandIntakeInput
 from application.usecases.command_intake_usecase import CommandIntakeUseCase
 from application.mappers.history_identity_mapper import history_identity
 from adapters.inbound.http.responses import RequestError
+from adapters.shared.discord.application_command_type import ApplicationCommandType
 
 
 def accept(interaction, config, receipt, dependencies):
@@ -13,5 +14,6 @@ def accept(interaction, config, receipt, dependencies):
         raise RequestError(400, "invalid_command_context") from None
     usecase = CommandIntakeUseCase(history=dependencies.history, queue=dependencies.queue,
                                   responder=dependencies.responder)
-    usecase.execute(CommandIntakeInput(message, history_identity(receipt)))
+    usecase.execute(CommandIntakeInput(message, history_identity(receipt),
+        public_reply=message["data"]["type"] == ApplicationCommandType.CHAT_INPUT.value))
     return None

@@ -406,7 +406,7 @@ class RecoveryLoggingTests(unittest.TestCase):
                     fixture.repositories.gatcha_history.update(value,
                         status=Status.DETAILS_SENDING if cause == "expired_details" else Status.SENDING, leaseUntil=NOW - 1)
                 else:
-                    fixture.discord.post.side_effect = (UnknownDelivery if cause == "send_unknown" else RuntimeError)("example send failure")
+                    fixture.discord.reply.side_effect = (UnknownDelivery if cause == "send_unknown" else RuntimeError)("example send failure")
                 with self.assertLogs(level="ERROR") as captured:
                     process(fixture.service, value)
                     process(fixture.service, value)
@@ -414,7 +414,8 @@ class RecoveryLoggingTests(unittest.TestCase):
                 if not cause.startswith("expired"):
                     self.assertIn("example send failure", captured.output[0])
                     self.assertIsNotNone(captured.records[0].exc_info)
-                self.assertEqual(fixture.discord.post.call_count, 0 if cause.startswith("expired") else 1)
+                self.assertEqual(fixture.discord.reply.call_count, 0 if cause.startswith("expired") else 1)
+                fixture.discord.post.assert_not_called()
                 self.assertEqual(fixture.state(JOB), "UNKNOWN")
 
     def test_notification_retries_and_expiration_do_not_reapply_business_operation(self):
