@@ -2,9 +2,11 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import sys
+import traceback
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -15,6 +17,7 @@ from adapters.config import Config
 from adapters.inbound import command_worker_handler as worker, gatcha_scheduler_handler as scheduler
 from adapters.inbound.sqs.messages import prepare
 from adapters.outbound.discord import transport
+from adapters.outbound.ssm.bot_token_provider import bot_token
 from adapters.outbound.dynamodb import GatchaRepositories
 from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput
 from application.services.result_notifier import ResultNotifier
@@ -124,23 +127,118 @@ class DiscordLoggingTests(unittest.TestCase):
             if status == 429:
                 self.assertEqual(record.retry_after_seconds, 2.5)
 
-    def test_metadata_is_passed_to_standard_extra_without_allowlist_filtering(self):
+    def test_response_metadata_cannot_copy_provider_text_into_logs(self):
         with patch.object(transport, "request", return_value=(429, b'{"code":"custom-code","retry_after":"custom-wait"}')), \
              self.assertLogs(level="WARNING") as captured, self.assertRaises(Retryable):
             transport.Discord("test-token").call("GET", "/example", operation="custom/operation")
         record = captured.records[0]
         self.assertEqual(record.operation, "custom/operation")
-        self.assertEqual(record.discord_code, "custom-code")
-        self.assertEqual(record.retry_after_seconds, "custom-wait")
+        self.assertIsNone(record.discord_code)
+        self.assertFalse(hasattr(record, "retry_after_seconds"))
 
-    def test_network_failure_keeps_underlying_exception_in_logged_trace(self):
+    def test_network_failure_keeps_underlying_type_and_location_without_provider_text(self):
         connection = Mock()
         connection.request.side_effect = OSError("example connection failure")
         with patch.object(transport, "HTTPSConnection", return_value=connection), \
              self.assertLogs(level="WARNING") as captured, self.assertRaises(Retryable):
             transport.Discord("test-token").message(CHANNEL, JOB)
-        self.assertIn("OSError: example connection failure", captured.output[0])
+        self.assertNotIn("example connection failure", captured.output[0])
+        self.assertIn("discord_request_failed (OSError)", captured.output[0])
+        self.assertIn("connection.request", captured.output[0])
         self.assertIn("Retryable: read_transport", captured.output[0])
+
+    def test_invalid_bot_tokens_are_rejected_before_http_and_by_the_ssm_provider(self):
+        secret = "synthetic-bot-token"
+        for token in (secret + "\n", secret + "\r", secret + " ", secret + "日本語", "", None, 123):
+            with self.subTest(token=repr(token)), patch.object(transport, "request") as network, \
+                 self.assertLogs(level="ERROR") as captured, self.assertRaisesRegex(ValueError, "invalid_bot_token"):
+                transport.Discord(token).post(job(), {"content": "example"})
+            network.assert_not_called()
+            self.assertNotIn(secret, "\n".join(captured.output))
+            session = Mock()
+            session.client.return_value.get_parameter.return_value = {
+                "Parameter": {"Type": "SecureString", "Value": token},
+            }
+            with patch.dict(os.environ, BOT_TOKEN_PARAMETER_NAME="/test/bot-token"), self.assertRaises(ValueError) as caught:
+                bot_token(session)
+            self.assertNotIn(secret, str(caught.exception))
+        session.client.return_value.get_parameter.return_value["Parameter"]["Value"] = secret
+        with patch.dict(os.environ, BOT_TOKEN_PARAMETER_NAME="/test/bot-token"):
+            self.assertEqual(bot_token(session), secret)
+
+    def test_credentials_in_exception_chains_and_notes_are_safe_in_worker_logs(self):
+        bot_secret, interaction_secret = "synthetic-bot-token", "synthetic-interaction-token"
+        cause = ValueError(f"Invalid header value {repr(('Bot ' + bot_secret).encode())}")
+        cause.add_note(interaction_secret)
+        failure = OSError(f"/webhooks/{APP}/{interaction_secret}/messages/@original")
+        failure.__cause__ = cause
+        failure.add_note(bot_secret)
+        connection = Mock()
+        connection.request.side_effect = failure
+        fixture = fixtures.DeliveryTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = build_service(fixture.repositories, transport.Discord(bot_secret), fixture.lookup,
+            SOURCE, {SOURCE, DEST}, "https://example.com", clock=lambda: NOW)
+        message = prepare(interaction(name="ping"), Config(APP, b"", frozenset({SOURCE})), now=NOW)
+        message["token"] = interaction_secret
+        with patch.object(transport, "HTTPSConnection", return_value=connection), \
+             patch.object(runtime, "aws", return_value=(None, None, None)), \
+             patch("composition.worker_service", return_value=service), \
+             patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="WARNING") as captured:
+            self.assertEqual(worker.lambda_handler({"Records": [sqs_record(json.dumps(message))]}, None),
+                             {"batchItemFailures": [{"itemIdentifier": "sqs-record"}]})
+        formatted = "\n".join(captured.output)
+        # Check structured exception data as well as the human-readable output.
+        structured = repr([vars(record) for record in captured.records])
+        for secret in (bot_secret, interaction_secret, f"/webhooks/{APP}/", "Invalid header value"):
+            self.assertNotIn(secret, formatted + structured)
+        self.assertIn("discord_request_failed (OSError)", formatted)
+        self.assertIn("discord_request_value_error", formatted)
+        self.assertIn("connection.request", formatted)
+        self.assertTrue(any(r.getMessage() == "Command processing will be retried" for r in captured.records))
+
+    def test_unexpected_failure_is_safe_when_a_caller_logs_the_rethrown_exception(self):
+        secret = "synthetic-bot-token"
+        failure = TypeError(secret)
+        failure.add_note(secret)
+        with patch.object(transport, "request", side_effect=failure), \
+             self.assertLogs(level="ERROR") as captured:
+            try:
+                transport.Discord(secret).post(job(), {"content": "example"})
+            except TypeError as error:
+                logging.getLogger(__name__).exception("Caller logged the failure")
+                self.assertNotIn(secret, "".join(traceback.format_exception(error)))
+            else:
+                self.fail("Expected the transport failure to propagate")
+        self.assertEqual(len(captured.records), 2)
+        self.assertNotIn(secret, "\n".join(captured.output))
+
+    def test_attachment_failure_does_not_expose_signed_url_or_nested_credentials(self):
+        secret = "synthetic-signed-query"
+        url = f"https://cdn.discordapp.com/attachments/{CHANNEL}/{JOB}/example.mp3?token={secret}"
+        post = SimpleNamespace(attachments=[SimpleNamespace(url=url, is_gallery=False, size=1)])
+        failure = OSError(url)
+        failure.__context__ = ValueError(secret)
+        with patch.object(transport, "request", side_effect=failure), self.assertLogs(level="WARNING") as captured:
+            try:
+                transport.Discord("test-token").attachments(post)
+            except RuntimeError:
+                logging.getLogger(__name__).exception("Caller logged the attachment failure")
+            else:
+                self.fail("Expected the attachment failure to propagate")
+        self.assertNotIn(secret, "\n".join(captured.output))
+        self.assertNotIn("cdn.discordapp.com", "\n".join(captured.output))
+
+    def test_sensitive_provider_metadata_is_omitted_from_json_log_fields(self):
+        secret = "synthetic-interaction-token"
+        for delay in (secret, {"token": secret}, True, -1, float("inf"), float("nan"), 10 ** 1000):
+            body = json.dumps({"code": {"token": secret}, "retry_after": delay}).encode()
+            with self.subTest(delay=repr(delay)), patch.object(transport, "request", return_value=(429, body)), \
+                 self.assertLogs(level="WARNING") as captured, self.assertRaises(Retryable):
+                transport.Discord("test-token").reply(job(), {"content": "example"})
+            self.assertNotIn(secret, repr([vars(record) for record in captured.records]))
+            self.assertFalse(hasattr(captured.records[0], "retry_after_seconds"))
 
 
 class RecoveryLoggingTests(unittest.TestCase):
@@ -150,6 +248,92 @@ class RecoveryLoggingTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         add_work(fixture.store)
         return fixture
+
+    def test_scheduled_outcomes_are_distinct_from_batch_acknowledgement(self):
+        cases = (("success", Status.SUCCESS, "completed"), ("timer_changed", Status.SKIPPED, "timer_changed"),
+                 ("expired", Status.EXPIRED, "deadline_exceeded"), ("rejected", Status.FAILED, "not_delivered"),
+                 ("unknown", Status.UNKNOWN, "discord_delivery_unknown"), ("retry", Status.RETRY, "retry_requested"))
+        for cause, status, reason in cases:
+            with self.subTest(cause=cause):
+                fixture = self.fixture()
+                fixture.timer()
+                value = job("auto", job_id=JOB, timer_version="old" if cause == "timer_changed" else "v1")
+                if cause == "expired":
+                    value["deadline"] = NOW - 1
+                    value["created_at"] = NOW - 300
+                elif cause == "rejected":
+                    fixture.discord.post.side_effect = transport.DiscordError(403, 50013)
+                elif cause == "unknown":
+                    fixture.discord.post.side_effect = UnknownDelivery("example send failure")
+                elif cause == "retry":
+                    fixture.discord.message.side_effect = Retryable("read_transport")
+                with patch.object(runtime, "aws", return_value=(None, None, None)), \
+                     patch("composition.worker_service", return_value=fixture.service), \
+                     patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="INFO") as captured:
+                    response = worker.lambda_handler({"Records": [sqs_record(json.dumps(value))]}, None)
+                expected = [{"itemIdentifier": "sqs-record"}] if cause == "retry" else []
+                self.assertEqual(response, {"batchItemFailures": expected})
+                outcome, = [r for r in captured.records if r.getMessage() == "Scheduled command processing ended"]
+                self.assertEqual((outcome.business_status, outcome.reason), (status.value, reason))
+                self.assertEqual(outcome.retry_required, cause == "retry")
+                self.assertEqual(fixture.state(JOB), status.value)
+                batch = captured.records[-1]
+                self.assertEqual((batch.processed_count, batch.failed_count), (int(cause != "retry"), int(cause == "retry")))
+                fixture.discord.reply.assert_not_called()
+                if cause in ("success", "unknown"):
+                    with self.assertLogs(level="INFO") as duplicate:
+                        process(fixture.service, value)
+                    self.assertEqual(duplicate.records[-1].business_status, status.value)
+                    fixture.discord.post.assert_called_once()
+
+    def test_outcome_read_failure_does_not_change_success_or_mask_retry(self):
+        for retry in (False, True):
+            with self.subTest(retry=retry):
+                fixture = self.fixture()
+                fixture.timer()
+                value = job("auto", job_id=JOB, timer_version="v1")
+                error = Retryable("read_transport")
+                if retry:
+                    fixture.discord.message.side_effect = error
+                saved_read = fixture.repositories.gatcha_history.find_by_job
+                def read(identity):
+                    record = saved_read(identity)
+                    if record is not None and record.status in (Status.SUCCESS, Status.RETRY):
+                        raise RuntimeError("outcome read failed")
+                    return record
+                with patch.object(fixture.repositories.gatcha_history, "find_by_job", side_effect=read), \
+                     self.assertLogs(level="ERROR") as captured:
+                    if retry:
+                        with self.assertRaises(Retryable) as caught:
+                            process(fixture.service, value)
+                        self.assertIs(caught.exception, error)
+                    else:
+                        process(fixture.service, value)
+                self.assertEqual(captured.records[-1].getMessage(), "Scheduled command outcome could not be read")
+                self.assertEqual(fixture.state(JOB), "RETRY" if retry else "SUCCESS")
+
+    def test_busy_scheduled_job_preserves_the_saved_state_and_reports_retry(self):
+        fixture = self.fixture()
+        value = job("auto", job_id=JOB, timer_version="v1")
+        fixture.repositories.gatcha_history.update(value, status=Status.SENDING, leaseUntil=NOW + 60)
+        with self.assertLogs(level="WARNING") as captured, self.assertRaises(Retryable):
+            process(fixture.service, value)
+        outcome = captured.records[-1]
+        self.assertEqual((outcome.business_status, outcome.reason, outcome.retry_required),
+                         ("SENDING", "retry_requested", True))
+        self.assertEqual(fixture.state(JOB), "SENDING")
+        fixture.discord.post.assert_not_called()
+
+    def test_missing_outcome_does_not_hide_the_original_storage_failure(self):
+        fixture = self.fixture()
+        value = job("auto", job_id=JOB, timer_version="v1")
+        error = RuntimeError("claim failed")
+        with patch.object(fixture.repositories.gatcha_history, "claim", side_effect=error), \
+             self.assertLogs(level="WARNING") as captured, self.assertRaises(RuntimeError) as caught:
+            process(fixture.service, value)
+        self.assertIs(caught.exception, error)
+        self.assertEqual(captured.records[-1].getMessage(), "Scheduled command outcome is unavailable")
+        self.assertFalse(hasattr(captured.records[-1], "business_status"))
 
     def test_unknown_routes_log_error_and_preserve_no_resend_behavior(self):
         for cause in ("send_unknown", "storage_failure", "expired_sending", "expired_details"):

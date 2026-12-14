@@ -57,9 +57,13 @@ class CommandWorkerUseCase:
             plan = ExecutionPlan(job, lambda execution: self.delivery.deliver(job, execution), posting=True)
         job = plan.job
         execution = self.execution_for(history_identity(job))
+        retry_required = True
         try:
             self._process(plan, execution, failure)
+            retry_required = False
         finally:
+            if request.job["kind"] == "scheduled":
+                self._log_scheduled_outcome(execution, retry_required=retry_required)
             if plan.posting and job["action"]["sub_command"] == "draw":
                 record = execution.read()
                 if record is not None:
@@ -71,6 +75,27 @@ class CommandWorkerUseCase:
                     self.command_history.update_pending(execution.identity,
                         after_delivery=isinstance(record, GatchaHistory) and record.posted_message_id is not None, **values)
         return CommandWorkerOutput(job_id=job["id"])
+
+    @staticmethod
+    def _log_scheduled_outcome(execution, *, retry_required):
+        # Observing the saved result must not change acknowledgement or recovery.
+        try:
+            record = execution.read()
+        except Exception:
+            LOGGER.exception("Scheduled command outcome could not be read")
+            return
+        if record is None:
+            LOGGER.warning("Scheduled command outcome is unavailable")
+            return
+        reason = record.result
+        if reason is None:
+            reason = "completed" if record.status == Status.SUCCESS else (
+                "retry_requested" if retry_required else None)
+        level = (logging.ERROR if record.status == Status.UNKNOWN else
+                 logging.INFO if record.status.is_terminal else logging.WARNING)
+        LOGGER.log(level, "Scheduled command processing ended", extra={
+            "business_status": record.status.value, "reason": reason, "retry_required": retry_required,
+        })
 
     @staticmethod
     def _no_operation(execution):

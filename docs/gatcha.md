@@ -76,11 +76,11 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 - 配信準備は作品一覧・成功履歴の取得を含む35秒の共通予算で制限し、Lambdaの残り時間から状態保存用の10秒を予約します。HTTPの各読み取りでも残り時間を確認します。
 - キュー可視性90秒、ワーカー上限60秒、ジョブとロックのリース80秒です。最大受信回数5回でDLQへ移します。DLQを再投入する場合も、期限と送信状態を確認してください。`UNKNOWN` を機械的にリセットしないでください。
 
-キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログは標準Loggerで短い説明と例外本文・トレースバックを記録し、JSON整形はLambdaに任せます。例外内容のマスキングや項目の破棄は行いません。受信イベント・Token・投稿本文・添付・APIパスを追加情報へ一括で渡す処理は設けません。[ログと障害調査手順](diagnostics.md)
+キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログは標準Loggerで短い説明と例外本文・トレースバックを記録し、JSON整形はLambdaに任せます。Bot Tokenの形式をSSM取得時と通信前に検証し、Discord通信の例外本文・チェーン・注記は秘密情報を含まない固定理由へ変換します。受信イベント・Token・投稿本文・添付・APIパスを追加情報へ一括で渡す処理は設けません。[ログと障害調査手順](diagnostics.md)
 
 ### Discord APIの失敗を調べる
 
-3つのLambdaロググループから対象時間帯のWARNING／ERRORを検索し、説明と例外トレースを確認します。Discord通信は `operation`・`http_status`・`discord_code` を追加情報として記録します。業務結果はコマンド履歴・配信履歴を確認してください。ログへのジョブID付与や相関情報の自動管理は行いません。Applicationは `authentication_failed`・`access_denied`・`not_found`・`invalid_request`・`rejected` という意味別の理由を扱います。[CloudWatchの検索例、UNKNOWN・通知期限切れ・DLQの調査](diagnostics.md)
+3つのLambdaロググループから対象時間帯のWARNING／ERRORを検索し、説明と例外トレースを確認します。Discord通信は `operation`・`http_status`・`discord_code` を追加情報として記録します。業務結果はコマンド履歴・配信履歴を確認してください。自動投稿では `Scheduled command processing ended` に保存済みの `business_status`・`reason` と今回の `retry_required` が記録されます。SQSバッチの処理件数と公開投稿の成功を区別してください。ログへのジョブID付与や相関情報の自動管理は行いません。Applicationは `authentication_failed`・`access_denied`・`not_found`・`invalid_request`・`rejected` という意味別の理由を扱います。[CloudWatchの検索例、UNKNOWN・通知期限切れ・DLQの調査](diagnostics.md)
 
 `403`（コード `50001` / `50013` など）はBotのアクセス権・権限、`401` はBot認証、`404` はチャンネル・メッセージの存在、`400`（コード `50035` など）は送信形式を確認します。利用者への案内もHTTPステータスに応じて分けます。変更前の「Discordの権限・チャンネル設定を確認してください。」はすべてのDiscord API拒否で表示されていたため、旧ログの `FAILED` とこの案内文だけでは権限不足と断定できません。エラーコードの意味は [Discord公式一覧](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) を参照してください。
 

@@ -1,6 +1,7 @@
 """Bounded HTTPS requests without redirects."""
 import json
 import logging
+import math
 import re
 from urllib.parse import urlsplit
 from http.client import HTTPSConnection, HTTPException
@@ -8,7 +9,8 @@ import uuid
 
 from adapters.inbound.discord.snowflake import SNOWFLAKE_DIGITS, snowflake
 from application.support.time_budget import bounded_timeout
-from adapters.outbound.discord.errors import DiscordError
+from adapters.outbound.discord.errors import DiscordError, safe_discord_error
+from adapters.shared.discord.validation import bot_token
 from domain.errors import Retryable, UnknownDelivery, TooLarge, WorkUnavailable
 from adapters.shared.discord.component_type import ComponentType
 
@@ -67,24 +69,24 @@ class Discord:
         diagnostic = {"operation": operation, "method": method}
         try:
             return self._call(method, path, payload, files, webhook=webhook, timeout=timeout, diagnostic=diagnostic)
-        except UnknownDelivery:
-            if operation == "result_notification":
-                LOGGER.warning("Discord notification result is unknown", exc_info=True, extra=diagnostic)
+        except Exception as error:
+            safe = safe_discord_error(error)
+            diagnostic["exception_type"] = type(error).__name__
+            if isinstance(error, UnknownDelivery):
+                level, message = ((logging.WARNING, "Discord notification result is unknown")
+                    if operation == "result_notification" else (logging.ERROR, "Discord write result is unknown"))
+            elif isinstance(error, (Retryable, DiscordError, TooLarge, WorkUnavailable, OSError, HTTPException)):
+                level, message = logging.WARNING, "Discord request failed"
             else:
-                LOGGER.exception("Discord write result is unknown", extra=diagnostic)
-            raise
-        except (Retryable, DiscordError, TooLarge, WorkUnavailable, OSError, HTTPException):
-            LOGGER.warning("Discord request failed", exc_info=True, extra=diagnostic)
-            raise
-        except Exception:
-            LOGGER.exception("Discord request failed unexpectedly", extra=diagnostic)
-            raise
+                level, message = logging.ERROR, "Discord request failed unexpectedly"
+            LOGGER.log(level, message, exc_info=(type(safe), safe, safe.__traceback__), extra=diagnostic)
+            raise safe from safe.__cause__
 
     def _call(self, method, path, payload, files, *, webhook, timeout, diagnostic):
         writing = method in ("POST", "PATCH")
         headers = {"User-Agent": "DiscordBot (https://github.com/A-ITC/aitc-discord-bot, 2.0)"}
         if not webhook:
-            headers["Authorization"] = "Bot " + self.token
+            headers["Authorization"] = "Bot " + bot_token(self.token)
         body = None
         if payload is not None:
             data = dict(payload)
@@ -113,10 +115,13 @@ class Discord:
         except (ValueError, UnicodeError) as error:
             raise (UnknownDelivery("invalid_write_response") if writing else Retryable("invalid_read_response")) from error
         if isinstance(result, dict):
-            diagnostic["discord_code"] = result.get("code")
+            code = result.get("code")
+            diagnostic["discord_code"] = code if type(code) is int else None
         if status == 429:
             if isinstance(result, dict):
-                diagnostic["retry_after_seconds"] = result.get("retry_after")
+                delay = result.get("retry_after")
+                if type(delay) in (int, float) and 0 <= delay <= 86400 and math.isfinite(delay):
+                    diagnostic["retry_after_seconds"] = delay
             raise Retryable("discord_rate_limit")
         if status >= 500:
             raise (UnknownDelivery("discord_write_5xx") if writing else Retryable("discord_read_5xx"))
@@ -201,10 +206,14 @@ class Discord:
                     raise Retryable("attachment_unavailable")
                 if status != 200:
                     raise WorkUnavailable()
-            except Exception:
-                LOGGER.warning("Discord attachment download failed", exc_info=True,
-                               extra={"operation": "attachment_download", "http_status": status})
-                raise
+            except Exception as error:
+                safe = safe_discord_error(error)
+                LOGGER.warning("Discord attachment download failed",
+                               exc_info=(type(safe), safe, safe.__traceback__), extra={
+                                   "operation": "attachment_download", "http_status": status,
+                                   "exception_type": type(error).__name__,
+                               })
+                raise safe from safe.__cause__
             total += len(data)
             filename = f"{index}-" + re.sub(r"[^A-Za-z0-9._-]", "_", attachment.filename)[:100]
             result.append({

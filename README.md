@@ -153,6 +153,6 @@ statefulスタックの適用完了後、アプリ側のテスト・Linux arm64 
 
 [ログと障害調査手順](docs/diagnostics.md)に、標準Loggerの説明・例外本文・トレースバックを使う検索例と、UNKNOWN・通知期限切れ・DLQ・定時投入失敗の調査方法をまとめています。
 
-API と Lambda のログ保持期間は 30 日です。Lambdaが付与するrequestId、完了ログと例外トレースを使い、CloudWatch の Errors・Throttles・Duration・API Latency を確認します。例外本文・トレースバックはそのまま記録します。受信イベントやToken等をログへ一括で渡す処理は設けません。
+API と Lambda のログ保持期間は 30 日です。Lambdaが付与するrequestId、完了ログと例外トレースを使い、CloudWatch の Errors・Throttles・Duration・API Latency を確認します。Discord通信の例外は秘密情報を含まない固定理由へ変換し、発生位置と安全化した原因チェーンを記録します。自動投稿は各処理の終了時に保存済みの業務状態・理由・再試行の要否を記録します。受信イベントやToken等をログへ一括で渡す処理は設けません。
 
 初期版はオンデマンドで、外部への自動通知はありません。初回起動を含めて API の応答時間 2.5 秒未満を内部目標とし、Discord の 3 秒の初回応答期限を実クライアントで確認します。期限を満たさない場合は移行を完了せず、構成を見直します。Gateway に接続しないため、Bot のオンライン表示を稼働判定に使用しません。

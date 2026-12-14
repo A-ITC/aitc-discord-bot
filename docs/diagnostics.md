@@ -1,6 +1,6 @@
 # 障害ログと調査手順
 
-各モジュールで `logging.getLogger(__name__)` を取得し、標準の `info`・`warning`・`error`・`exception` を直接呼び出します。追加情報は出力箇所で `extra` に指定します。独自の出力ラッパー、項目の許可リスト・検証・破棄、ログ用コンテキスト、ジョブIDの付与は行いません。
+各モジュールで `logging.getLogger(__name__)` を取得し、標準の `info`・`warning`・`error`・`exception`・`log` を直接呼び出します。追加情報は出力箇所で `extra` に指定します。独自の出力ラッパー、ログ用コンテキスト、ジョブIDの付与は行いません。
 
 ```python
 LOGGER = logging.getLogger(__name__)
@@ -14,7 +14,9 @@ except Exception:
 
 `exception` は短い説明と例外本文・トレースバックをERRORで記録します。WARNINGなど別のレベルで例外を記録する場合は `exc_info=True` を使います。例外が存在しないUNKNOWNや通知期限切れでは、説明と必要な追加情報だけを出します。
 
-例外本文・通常のトレースバックと例外チェーンはそのまま記録します。例外内容のマスキングや切り詰めは行いません。受信イベント・Token・投稿本文・添付・APIパスをログの追加情報へ一括で渡すことはしません。
+Discord通信では、例外本文・原因チェーン・例外の注記にTokenや署名付きURLが含まれる可能性があります。通信Adapterは例外を安全なコピーへ変換し、既知の固定理由と発生位置を記録します。元の例外型は `exception_type`、原因側の型は安全な例外チェーンで確認できます。安全化した例外を上位へ送出するため、通知・ワーカー・Lambdaランタイムで再度記録しても元の本文や注記は出ません。Bot TokenはSSM取得時とBot認証の通信前に形式を検証し、改行・空白・非ASCIIなどを含む値は `invalid_bot_token` として拒否します。Webhookだけを使う受付・通知ではBot Tokenを要求しません。
+
+Discordの `discord_code` は整数だけ、`retry_after_seconds` は0〜86400の有限な数値だけを記録します。これらの項目へ応答本文の任意文字列やオブジェクトをコピーしません。その他の箇所は通常の例外本文・トレースバックを記録します。受信イベント・Token・投稿本文・添付・APIパスをログの追加情報へ一括で渡すことはしません。
 
 ## Lambdaの出力設定
 
@@ -24,7 +26,7 @@ CloudWatchでは `message` が短い説明、`errorType`・`errorMessage`・`sta
 
 | レベル | 主な用途 |
 | --- | --- |
-| INFO | 受付・HTTP・SQSバッチ・結果通知・定時投入の完了、想定内のコマンド拒否 |
+| INFO | 受付・HTTP・SQSバッチ・結果通知・定時投入の完了、自動投稿の確定した業務結果、想定内のコマンド拒否 |
 | WARNING | 再試行可能な障害、Discord API拒否、HTTP入力拒否、通知期限切れ |
 | ERROR | 初期化失敗、予期しない例外、公開投稿の成否不明、定時投入失敗 |
 
@@ -40,7 +42,8 @@ CloudWatchでは `message` が短い説明、`errorType`・`errorMessage`・`sta
 
 ```text
 fields @timestamp, @log, requestId, level, message, errorType, errorMessage, stackTrace,
-       operation, http_status, discord_code, intake_status, business_status, queued_count
+       operation, http_status, discord_code, exception_type, intake_status, business_status, reason,
+       retry_required, queued_count
 | filter level in ["WARNING", "ERROR"]
 | sort @timestamp desc
 | limit 200
@@ -57,8 +60,19 @@ fields @timestamp, @log, requestId, level, message, errorType, errorMessage, sta
 | Command record processing failed | 不正JSON・形式不正・その他の例外。トレースで発生箇所を確認。該当レコードはSQSで再試行される |
 | Discord request failed / Discord write result is unknown | operation・http_status・discord_code・例外本文を確認。429では取得できる場合にretry_after_secondsも記録 |
 | Scheduled command enqueue failed | scheduled_at・queued_count・channel_idを確認。queued_countは失敗対象を含まない投入成功確認数 |
+| Scheduled command processing ended | 自動投稿1件の保存済みbusiness_status・reasonと、今回の処理に再試行が必要かを示すretry_requiredを確認 |
+| Scheduled command outcome could not be read / outcome is unavailable | 状態の読み取りに失敗、または履歴が存在しない。成功を推測せず保存履歴を別途確認。観測の失敗は元の処理結果・再試行判断を変更しない |
 
-Discordのoperationは `initial_callback`、`source_message_fetch`、`channel_fetch`、`member_fetch`、`attachment_download`、`public_post`、`result_notification` です。HTTPの202やSQSのバッチ完了ログは、業務操作の成功を保証しません。業務結果はコマンド履歴・配信履歴を確認します。
+Discordのoperationは `initial_callback`、`source_message_fetch`、`channel_fetch`、`member_fetch`、`attachment_download`、`public_post`、`result_notification` です。HTTPの202やSQSのバッチ完了ログは、業務操作の成功を保証しません。業務結果はコマンド履歴・配信履歴と、自動投稿では次のログも確認します。
+
+```text
+fields @timestamp, requestId, business_status, reason, retry_required
+| filter message = "Scheduled command processing ended"
+| sort @timestamp desc
+| limit 200
+```
+
+自動投稿は各処理の終了時に、保存済みの `SUCCESS`・`FAILED`・`SKIPPED`・`EXPIRED`・`UNKNOWN`・`RETRY` などを記録します。`SUCCESS` で保存済み理由がない場合は `completed`、再試行時に保存済み理由がない場合は `retry_requested` を記録します。`retry_required=true` はこの受信を部分失敗として返す経路です。他の実行が処理中の場合は、その保存済みの `RUNNING`・`SENDING` などを保ち、ログのために `RETRY` へ書き換えません。重複受信では保存済み結果を再度記録し、業務操作を再実行しません。結果ログ用の読み取りに失敗しても、元の成功・失敗や再試行は変えません。
 
 定時起動の完了ログは `queued_count` と `result` を記録します。`outside_window` は実行窓外、`no_targets` は該当タイマーなしです。途中失敗は例外を再送出し、従来どおり起動全体を再試行します。
 

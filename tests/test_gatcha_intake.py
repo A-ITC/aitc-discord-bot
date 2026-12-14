@@ -257,7 +257,9 @@ class CallbackIntakeTests(unittest.TestCase):
                  patch.object(runtime, 'aws', side_effect=AssertionError('AWS before callback')) as aws, \\
                  patch('adapters.outbound.discord.transport.request', side_effect=callback):
                 try: dispatch(request, config, interaction_dependencies())
-                except CallbackReached: pass
+                except RuntimeError as error:
+                    # The transport replaces unexpected provider exceptions before propagating them.
+                    assert str(error) == 'discord_request_failed (CallbackReached)'
                 else: raise AssertionError('No callback')
                 aws.assert_not_called()
         ''')
