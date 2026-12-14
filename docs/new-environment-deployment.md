@@ -250,7 +250,7 @@ $applicationRunDirectory = '<アプリ側で表示されたdist/deploy-...のパ
 $deploymentParameters = Get-Content -LiteralPath (Join-Path $applicationRunDirectory 'parameters.json') -Raw | ConvertFrom-Json
 $artifactKey = ($deploymentParameters | Where-Object ParameterKey -EQ 'ArtifactKey').ParameterValue
 $artifactPath = Join-Path .\dist ([IO.Path]::GetFileName($artifactKey))
-uv run --no-project --python 3.13 python .\tests\check_artifact.py $artifactPath
+uv run --no-project --python 3.13 python .\tests\scripts\check_artifact.py $artifactPath
 ```
 
 ## 8. DiscordのEndpoint URLを設定する

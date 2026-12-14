@@ -12,5 +12,5 @@ __pycache__/
 !/config/*.example.csv
 /dist/
 /backups/
-/tests/tmp-*/
+/tests/**/tmp-*/
 *.state.json

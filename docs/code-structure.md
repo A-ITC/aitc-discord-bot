@@ -69,4 +69,8 @@ Strategy の対応表は `composition.command_dispatcher` が生成します。`
 
 業務処理のテストではportsの契約を満たす小さなFakeやMockを直接渡します。抽選方法・時計・時間予算も差し替えられます。compositionからのAWS生成や実HTTPを確認するテストは境界のテストとして扱います。
 
-test_architecture_regressions.pyはリースの保護、操作適用後の通知再試行、警告文からV2への編集、保存障害中のping応答、準備全体と遅いストリームの時間制限を検証します。
+`tests/` はリポジトリ直下からの対象ファイルの構造に合わせます。たとえば `lambda/domain/value_objects/weekday.py` のテストは `tests/lambda/domain/value_objects/test_weekday.py`、`scripts/build.ps1` のテストは `tests/scripts/test_build.ps1` に置きます。テンプレートは `tests/test_template.py` と `tests/test_stateful_template.py` で検証します。
+
+一つのファイルの振る舞いを検証するケースはそのファイルに対応するテストへ分割します。複数の処理が連携する一連のシナリオは維持し、主なテスト対象のファイルに対応する場所へ置きます。共通のデータ・Fake・fixture は `tests/support/` に置き、テストファイル同士を import しません。たとえば重複ジョブの投稿抑止や通知だけの再試行は `tests/lambda/application/usecases/test_command_worker_usecase.py`、リースの保護は履歴リポジトリのテストで確認します。
+
+Python は `python -m unittest discover -s tests -t . -v` で再帰的に検出します。`-t .` は `tests` をパッケージとして読み込むために必要です。個別に実行する場合も、リポジトリ直下で `python -m unittest tests.lambda.domain.value_objects.test_weekday -v` のようにモジュール名を指定します。全体の検証は `./scripts/test.ps1` を実行します。PowerShell のテストは `tests/scripts/test_*.ps1` から自動で検出します。

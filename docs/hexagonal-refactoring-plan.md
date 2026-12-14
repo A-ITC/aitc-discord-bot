@@ -366,11 +366,11 @@ issue #19 の配置を厳密に維持するなら、Strategyの役割を**外部
 | --- | --- |
 | `template.yaml` | Handlerを `adapters.inbound.command_intake_handler.lambda_handler`、`adapters.inbound.command_worker_handler.lambda_handler`、`adapters.inbound.gatcha_scheduler_handler.lambda_handler` に変更する |
 | `scripts/build.ps1` | `lambda/` の新パッケージと `composition.py` を明示的に梱包。旧ルート直下ハンドラーのコピーを撤去。依存インストール、arm64、ハッシュ付き成果物名は維持する |
-| `tests/test_build.ps1`、`tests/check_artifact.py` | ZIP内の必須パスを新構成に更新。構文確認に加えて、実行環境でHandlerが解決できることを別途確認する |
+| `tests/scripts/test_build.ps1`、`tests/scripts/check_artifact.py` | ZIP内の必須パスを新構成に更新。構文確認に加えて、実行環境でHandlerが解決できることを別途確認する |
 | `scripts/prepare-command-migration.py` | `worker-first` の旧Handler固定文字列を新ZIPと一致させる。過去ZIPへ戻す場合は、そのZIPに対応する過去Handlerを使う |
-| `tests/test_command_migration.py`、`test_infrastructure.py`、`test_deployment.ps1` | Handler・テンプレート・成果物パスの期待値を更新する |
+| `tests/scripts/test_prepare_command_migration.py`、`tests/test_template.py`、`tests/test_stateful_template.py`、`tests/scripts/test_deploy.ps1`、`tests/scripts/test_deploy-stateful.ps1` | Handler・テンプレート・成果物パスの期待値を更新する |
 | `tests/*.py` | importと `patch()` の参照先を変更する。定義元だけでなく、実際に参照されるモジュールをpatchする |
-| `tests/test_interactions.py` | 3つの新Handlerのコールドスタートimportを確認する。不要なSDK／暗号ライブラリーの読込に関する既存条件も維持する |
+| `tests/lambda/adapters/inbound/test_command_intake_handler.py` | 3つの新Handlerのコールドスタートimportを確認する。不要なSDK／暗号ライブラリーの読込に関する既存条件も維持する |
 | `scripts/manage-member-mappings.py` | `MemberMapping`、`MemberMappingRepository` のimportを更新する |
 | `README.md`、`docs/code-structure.md`、`design.md` | 新しい責務・依存方向・Strategyの所有者へ合わせる |
 | `docs/system-architecture.md`、`command-execution.md`、`new-environment-deployment.md` | Handler、ロール定数、更新・切り戻し手順の旧パスを修正する。画像にコード配置が含まれる場合は画像も更新する |
