@@ -85,10 +85,10 @@ class ArchitectureRegressionTests(unittest.TestCase):
         self.assertFalse(history.record_intake_failure(history_identity(value), retry=True, result="intake_failure"))
         self.assertIs(history.find_by_job(value).status, Status.NOTIFYING)
 
-    def test_worker_replaces_private_intake_warning_with_public_result_link(self):
+    def test_worker_replaces_public_intake_warning_with_result_in_original_reply(self):
         add_work(self.fixture.store)
         incoming = interaction(options=[{"type": 1, "name": "draw"}])
-        value = command(incoming, SOURCE, {SOURCE, DEST}, NOW)
+        value = prepare(incoming, Config(APP, b"0" * 32, frozenset({SOURCE, DEST})), now=NOW)
         client, queue = Discord("bot-token"), Mock()
         queue.enqueue.side_effect = Retryable("accepted_but_response_lost")
         dependencies = InteractionDependencies(
@@ -104,16 +104,19 @@ class ArchitectureRegressionTests(unittest.TestCase):
             with self.assertLogs(level="ERROR"):
                 self.assertIsNone(dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
             process(self.service, value)
-        self.assertEqual(requests[0][3], {"type": 5, "data": {"flags": 64}})
+        self.assertEqual(requests[0][3], {"type": 5})
         public = [r for r in requests if r[0] == 'POST' and '/channels/' in r[1]]
-        self.assertEqual(len(public), 1)
-        self.assertEqual(public[0][3]['flags'], 32768)
-        self.assertIn('components', public[0][3])
-        self.assertNotIn('message_reference', public[0][3])
-        self.assertIn('Authorization', public[0][2])
-        self.assertIn('/666666666666666666', requests[-1][3]['content'])
-        self.assertNotIn('components', requests[-1][3])
+        self.assertEqual(public, [])
+        self.assertEqual(requests[-1][0], 'PATCH')
+        self.assertTrue(requests[-1][1].endswith('/messages/@original'))
+        self.assertEqual(requests[-1][3]['flags'], 32768)
+        self.assertIn('components', requests[-1][3])
+        self.assertIsNone(requests[-1][3]['content'])
+        self.assertEqual(requests[-1][3]['embeds'], [])
+        self.assertIsNone(requests[-1][3]['poll'])
         self.assertNotIn('Authorization', requests[-1][2])
+        self.assertEqual(self.repositories.slash_commands_history.find_by_job(
+            history_identity({**value, 'action': {'command': 'gatcha', 'sub_command': 'draw'}})).result, 'completed')
         self.assertIs(self.repositories.gatcha_history.find_by_job(
             {**value, 'action': {'command': 'gatcha', 'sub_command': 'draw'}, 'source_guild_id': SOURCE}).status, Status.SUCCESS)
 
@@ -158,7 +161,7 @@ class ArchitectureRegressionTests(unittest.TestCase):
         with self.assertLogs(level="ERROR"):
             self.assertIsNone(dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
         self.assertEqual(events, ["acknowledged", "storage"])
-        self.assertEqual(responder.acknowledge.call_args.args[1], {"type": 5, "data": {"flags": 64}})
+        self.assertEqual(responder.acknowledge.call_args.args[1], {"type": 5})
 
     def test_history_identity_has_no_reply_credentials_and_is_immutable(self):
         identity = history_identity(job())

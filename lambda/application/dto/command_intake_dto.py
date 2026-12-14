@@ -37,6 +37,7 @@ class CommandIntakeInput:
 
     message: CommandMessage = field(repr=False)
     identity: HistoryIdentity
+    public_reply: bool
 
 
 @dataclass(frozen=True, slots=True)

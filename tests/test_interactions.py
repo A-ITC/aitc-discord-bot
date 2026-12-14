@@ -70,7 +70,7 @@ class HandlerTests(unittest.TestCase):
     def test_ping_command_and_no_network(self):
         with patch("socket.socket", side_effect=AssertionError("network call")):
             body = self.invoke(event_for(COMMAND), 202)
-        self.assertEqual(body, {"type": 5, "data": {"flags": 64}})
+        self.assertEqual(body, {"type": 5})
 
     def test_discord_ping_needs_no_guild(self):
         self.assertEqual(self.invoke(event_for({"type": 1}), 200), {"type": 1})
@@ -132,7 +132,7 @@ class HandlerTests(unittest.TestCase):
         for kind in (0, 3, 4, 5, 99):
             self.invoke(event_for({"type": kind}), 400)
         body = self.invoke(event_for(COMMAND | {"data": {"type": 1, "name": "old"}}), 202)
-        self.assertEqual(body["data"]["flags"], 64)
+        self.assertEqual(body, {"type": 5})
         for data in (None, {}, {"type": True, "name": "ping"}, {"type": 1, "name": "ping", "options": None},
                      {"type": 1, "name": "ping", "options": [{"name": "extra"}]}, {"type": 1, "name": 1}):
             self.invoke(event_for(COMMAND | {"data": data}), 400)

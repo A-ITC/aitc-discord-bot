@@ -87,7 +87,7 @@ class CommandHistoryTests(unittest.TestCase):
         request = interaction()
         for _ in range(2):
             self.assertIsNone(dispatch(request, self.config))
-            self.assertEqual(self.callback.call_args.args[1], {'type': 5, 'data': {'flags': 64}})
+            self.assertEqual(self.callback.call_args.args[1], {'type': 5})
             process(self.service, self.queued_job())
         self.assertEqual(self.discord.reply.call_args.args[1]['content'], 'Pong!')
         self.discord.reply.assert_called_once()

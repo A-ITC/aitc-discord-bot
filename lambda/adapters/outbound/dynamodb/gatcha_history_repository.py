@@ -45,10 +45,11 @@ class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
 
     def complete_delivery(self, job):
         # Metadata and execution state share an item; a single update is atomic.
-        self._table.update_item(Key=self._key(job), UpdateExpression="SET #s = :done",
+        self._table.update_item(Key=self._key(job), UpdateExpression="SET #s = :done, #result = :result",
                                 ConditionExpression="#s = :delivered OR #s = :done",
-                                ExpressionAttributeNames={"#s": "status"},
+                                ExpressionAttributeNames={"#s": "status", "#result": "result"},
                                 ExpressionAttributeValues={
                                     ":done": HistoryStatus.SUCCESS.value,
                                     ":delivered": HistoryStatus.DELIVERED.value,
+                                    ":result": "completed",
                                 })

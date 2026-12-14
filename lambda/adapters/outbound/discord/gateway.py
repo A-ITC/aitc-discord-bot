@@ -62,6 +62,13 @@ class DiscordWorkPublisher:
             raise rejection(error) from None
         return PublishedMessage(data["id"])
 
+    def reply(self, target, payload, files=()) -> PublishedMessage:
+        try:
+            data = self.client.reply(target, payload, files)
+        except DiscordError as error:
+            raise rejection(error) from None
+        return PublishedMessage(data["id"])
+
 
 class DiscordInteractionResponder:
     def __init__(self, client):

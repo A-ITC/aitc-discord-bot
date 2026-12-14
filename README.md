@@ -1,8 +1,8 @@
 # AITC Discord Bot
 
-指定したDiscordサーバーの `/ping` と `/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。`/ping` は本人だけへの `Pong!`、`/gatcha draw` は選択した登録元の作品の公開投稿です。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
+指定したDiscordサーバーの `/ping` と `/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。Slash Commandは成功・エラーともコマンドへの公開返信で返します。`/ping` は `Pong!`、`/gatcha draw` は選択した登録元の作品を返信に表示します。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
-[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、全コマンドに本人向け仮応答を送ってから履歴保存・SQS投入を行います。pingのPongもワーカーで生成します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
+[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、仮応答を送ってから履歴保存・SQS投入を行います。Slash Commandは公開の「処理中」表示を結果に置き換え、メッセージメニューの応答は本人向けです。pingのPongもワーカーで生成します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
 
 [gatchaの仕様・コマンド・導入手順](docs/gatcha.md) に、管理者ロール、登録元チャンネル、JSTの投稿枠、Bot所有のメンバー対応表、失敗時の扱いをまとめています。
 
@@ -15,7 +15,7 @@
 ```mermaid
 flowchart LR
     Discord --> API[API Gateway] --> Intake[受付Lambda]
-    Intake -->|全コマンドの本人向け仮応答| Discord
+    Intake -->|仮応答: Slash Commandは公開| Discord
     Intake --> Queue[SQS] --> Worker[コマンド処理Lambda]
     Intake --> Object[ObjectTable]
     Scheduler[定時起動Lambda] --> Queue
@@ -137,7 +137,7 @@ statefulスタックの適用完了後、アプリ側のテスト・Linux arm64 
    .\scripts\sync-commands.ps1
    ```
 
-5. 全許可ギルドで一般メンバーの `/ping` を確認します。別メンバーから応答が見えないこと、旧コマンドが残っていないこと、初回起動を含む応答期限を確認します。[受入条件](docs/design.md#実環境での受入条件) を満たして移行完了とします。
+5. 全許可ギルドで一般メンバーの `/ping` を確認します。別メンバーからもコマンドへの返信が見えること、旧コマンドが残っていないこと、初回起動を含む応答期限を確認します。初期版の [受入条件](docs/design.md#実環境での受入条件) の本人限定表示は、現在は公開返信に置き換えています。
 
 移行中の削除記録はバックアップ横の `.state.json` に保存されます。通信切断後は同じバックアップで `Apply` を再実行できます。バックアップ後にコマンド・権限・導入先が変わっていれば停止します。新しい `/ping` の登録は旧コマンドの削除が完了してから実行してください。
 

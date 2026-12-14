@@ -99,7 +99,8 @@ class DiscordBoundaryTests(unittest.TestCase):
         for status, reason in ((400, RejectionReason.INVALID_REQUEST), (401, RejectionReason.AUTHENTICATION_FAILED),
                                (403, RejectionReason.ACCESS_DENIED), (404, RejectionReason.NOT_FOUND),
                                (405, RejectionReason.REJECTED)):
-            for operation, invoke in (("post", publisher.post), ("reply", responder.reply), ("acknowledge", responder.acknowledge)):
+            for operation, invoke in (("post", publisher.post), ("reply", publisher.reply),
+                                      ("reply", responder.reply), ("acknowledge", responder.acknowledge)):
                 getattr(client, operation).side_effect = DiscordError(status)
                 with self.subTest(status=status, operation=operation), self.assertRaises(ExternalOperationRejected) as caught:
                     invoke(job(), {})
@@ -108,6 +109,11 @@ class DiscordBoundaryTests(unittest.TestCase):
         client.post.side_effect = None
         client.post.return_value = {"id": SENT, "content": "discarded"}
         self.assertEqual(publisher.post(job(), {}), PublishedMessage(SENT))
+        client.reply.side_effect = None
+        client.reply.return_value = {"id": SENT, "content": "discarded"}
+        files = [{"filename": "work.pdf", "data": b"work"}]
+        self.assertEqual(publisher.reply(job(), {}, files), PublishedMessage(SENT))
+        client.reply.assert_called_with(job(), {}, files)
 
     def test_uncertain_retryable_and_oversized_results_keep_their_meaning(self):
         client = Mock()
@@ -148,7 +154,7 @@ class ConsumerContractTests(unittest.TestCase):
         prepared = PreparedWork(CHANNEL, "first", "source-url", {"rendered": True}, [])
         preparer.prepare.return_value = prepared
         publisher = Mock(spec_set=WorkPublisher)
-        publisher.post.return_value = PublishedMessage(SENT)
+        publisher.reply.return_value = publisher.post.return_value = PublishedMessage(SENT)
         service = DeliveryService(sources=sources, works=works, timers=timers, history=history, locks=locks,
             preparer=preparer, publisher=publisher, guild_ids={DEST}, clock=lambda: NOW, choose_work=lambda values: values[0])
         return SimpleNamespace(service=service, works=works, locks=locks, preparer=preparer, publisher=publisher, prepared=prepared)
@@ -171,7 +177,7 @@ class ConsumerContractTests(unittest.TestCase):
                     fixture.works.list_by_channel.return_value = [first, second]
                     fixture.preparer.prepare.side_effect = lambda work, *_: PreparedWork(
                         work.channel_id, work.message_id, "source-url", {}, [])
-                    operation = fixture.preparer.prepare if stage == "prepare" else fixture.publisher.post
+                    operation = fixture.preparer.prepare if stage == "prepare" else fixture.publisher.reply
                     operation.side_effect = [WorkUnavailable(deleted=deleted),
                         PreparedWork(CHANNEL, "second", "source-url", {}, []) if stage == "prepare" else PublishedMessage(SENT)]
                     execution = Mock(spec_set=DeliveryExecution)
@@ -191,6 +197,7 @@ class ConsumerContractTests(unittest.TestCase):
             fixture.service.deliver(job(), Mock(spec_set=DeliveryExecution))
         fixture.locks.release.assert_called_once()
         fixture.publisher.post.assert_not_called()
+        fixture.publisher.reply.assert_not_called()
 
     def test_notification_needs_only_its_own_execution_contract(self):
         for expired in (False, True):
@@ -254,7 +261,7 @@ class CommandBoundaryTests(unittest.TestCase):
 
     def test_planner_uses_normalized_command_and_action_without_reading_raw_data(self):
         wire = {**job(), "data": object(), "roles": []}
-        planner = CommandPlanner(CommandDispatcher({"ping": PingStrategy()}))
+        planner = CommandPlanner(lambda _: CommandDispatcher({"ping": PingStrategy()}))
         plan = planner.execute(CommandContext(wire, Command("ping"), CommandAction("ping", "")))
         self.assertEqual(plan.run(None), "Pong!")
         self.assertEqual(plan.job["action"], {"command": "ping", "sub_command": ""})

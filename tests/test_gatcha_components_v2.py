@@ -17,7 +17,7 @@ from adapters.outbound.discord.transport import Discord, MAX_UPLOAD
 from domain.value_objects.history_status import HistoryStatus as Status
 from adapters.shared.discord.component_type import ComponentType as C
 import test_gatcha as fixtures
-from test_gatcha import add_work, job, AUTHOR, CHANNEL, SOURCE, SENT, NOW, ORIGINAL_URL
+from test_gatcha import add_work, job, APP, AUTHOR, CHANNEL, SOURCE, SENT, NOW, ORIGINAL_URL
 
 CDN = f'https://cdn.discordapp.com/attachments/{CHANNEL}/444444444444444444/'
 
@@ -175,7 +175,7 @@ class DeliveryTests(unittest.TestCase):
         self.service, self.discord = self.fixture.service, self.fixture.discord
         self.selected = add_work(self.fixture.store)
 
-    def test_one_multipart_public_post_contains_everything_and_private_link(self):
+    def test_one_multipart_original_reply_contains_entire_result(self):
         original = message(attachments=[attachment(), attachment('clip.mp4', 'video/mp4'),
                             attachment('manual.pdf', 'application/pdf'), attachment('song.mp3', 'audio/mpeg')])
         self.discord.message.side_effect = None
@@ -194,21 +194,22 @@ class DeliveryTests(unittest.TestCase):
         with patch('adapters.outbound.discord.transport.request', side_effect=network):
             process(self.service, job())
             process(self.service, job())
-        public = [r for r in requests if r[1] == 'POST']
+        public = [r for r in requests if r[1] == 'PATCH']
         downloads = [r for r in requests if r[0] != 'discord.com']
         self.assertEqual(len(public), 1)
         self.assertEqual(len(downloads), 2)
         _, _, path, headers, body = public[0]
-        self.assertEqual(path, f'/api/v10/channels/{CHANNEL}/messages')
-        self.assertEqual(headers['Authorization'], 'Bot bot-token')
+        self.assertEqual(path, f'/api/v10/webhooks/{APP}/test-token/messages/@original')
+        self.assertNotIn('Authorization', headers)
         outgoing, files = decode_request(headers, body)
         self.assertEqual(outgoing['flags'], 32768)
         self.assertEqual(outgoing['allowed_mentions'], {'parse': []})
-        self.assertEqual(outgoing['nonce'], 'job1')
-        self.assertTrue(outgoing['enforce_nonce'])
+        self.assertNotIn('nonce', outgoing)
+        self.assertNotIn('enforce_nonce', outgoing)
         self.assertNotIn('message_reference', outgoing)
-        self.assertNotIn('content', outgoing)
-        self.assertNotIn('embeds', outgoing)
+        self.assertIsNone(outgoing['content'])
+        self.assertEqual(outgoing['embeds'], [])
+        self.assertIsNone(outgoing['poll'])
         self.assertEqual([file.get_filename() for file in files], ['2-manual.pdf', '3-song.mp3'])
         self.assertTrue(all(file.get_payload(decode=True) == b'file-data' for file in files))
         parts = outgoing['components'][0]['components']
@@ -216,9 +217,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual([item['media']['url'] for item in parts[3]['items']],
                          [item['url'] for item in original['attachments'][:2]])
         self.assertIn('元の投稿日時', parts[6]['content'])
-        private = [r for r in requests if r[1] == 'PATCH']
-        self.assertEqual(len(private), 1)
-        self.assertIn('/' + SENT, json.loads(private[0][4])['content'])
+        self.assertFalse(any(r[1] == 'POST' for r in requests))
         saved = self.fixture.store.get_job(job())
         self.assertEqual(saved['status'], 'SUCCESS')
         for obsolete in ('details_payload_json', 'details_message_id', 'token'):
@@ -236,23 +235,24 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn('message_reference', self.discord.post.call_args.args[1])
         self.discord.reply.assert_not_called()
 
-    def test_notification_retry_does_not_resend_public_post_or_download_files(self):
-        self.discord.reply.side_effect = Retryable()
-        with self.assertRaises(Retryable):
-            process(self.service, job())
-        self.discord.reply.side_effect = None
+    def test_history_completion_retry_does_not_resend_reply_or_download_files(self):
+        with patch.object(self.fixture.repositories.gatcha_history, 'complete_delivery', side_effect=Retryable()):
+            with self.assertRaises(Retryable):
+                process(self.service, job())
         process(self.service, job())
-        self.discord.post.assert_called_once()
+        self.discord.reply.assert_called_once()
+        self.discord.post.assert_not_called()
         self.discord.attachments.assert_called_once()
         self.assertEqual(self.fixture.state(), 'SUCCESS')
 
     def test_unknown_public_send_stops_resends(self):
-        self.discord.post.side_effect = UnknownDelivery()
+        self.discord.reply.side_effect = UnknownDelivery()
         with self.assertLogs(level='ERROR'):
             process(self.service, job())
         process(self.service, job())
         self.assertEqual(self.fixture.state(), 'UNKNOWN')
-        self.discord.post.assert_called_once()
+        self.discord.reply.assert_called_once()
+        self.discord.post.assert_not_called()
 
     def test_unavailable_file_skips_candidate_without_disabling_registration(self):
         second = add_work(self.fixture.store, 1)
@@ -260,7 +260,7 @@ class DeliveryTests(unittest.TestCase):
         process(self.service, job())
         self.assertEqual(self.fixture.history()[0]['message_id'], second)
         self.assertTrue(self.fixture.repositories.works.find_by_id(SOURCE, CHANNEL, self.selected).active)
-        self.discord.post.assert_called_once()
+        self.discord.reply.assert_called_once()
 
     def test_attachment_budget_failure_retries_before_public_send(self):
         self.discord.attachments.side_effect = Retryable('preparation_budget')
@@ -268,19 +268,21 @@ class DeliveryTests(unittest.TestCase):
             process(self.service, job())
         self.assertEqual(self.fixture.state(), 'RETRY')
         self.discord.post.assert_not_called()
+        self.discord.reply.assert_not_called()
 
     def test_copyable_text_on_messages_not_supported_by_native_forward_is_included(self):
         self.discord.message.side_effect = None
         self.discord.message.return_value = message(type=6, poll={})
         process(self.service, job())
         self.assertEqual(self.fixture.state(), 'SUCCESS')
-        self.assertEqual(self.discord.post.call_args.args[1]['components'][0]['components'][2]['content'], message()['content'])
+        self.assertEqual(self.discord.reply.call_args.args[1]['components'][0]['components'][2]['content'], message()['content'])
 
     def test_old_delivered_job_never_creates_a_second_public_post(self):
         self.fixture.store.update_job(job(), status=Status.DELIVERED, posted_message_id=SENT)
         process(self.service, job())
         self.assertEqual(self.fixture.state(), 'SUCCESS')
         self.discord.post.assert_not_called()
+        self.discord.reply.assert_not_called()
 
     def test_old_details_sending_job_becomes_unknown_after_lease_without_posting(self):
         self.fixture.store.update_job(job(), status=Status.DETAILS_SENDING, leaseUntil=NOW - 1, posted_message_id=SENT)

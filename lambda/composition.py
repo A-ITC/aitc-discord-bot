@@ -31,6 +31,7 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
     from application.services.result_notifier import ResultNotifier
     from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
     from application.services.command_planner import CommandPlanner
+    from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
 
     delivery = build_delivery(repositories, discord, lookup, guild_ids, profile_base,
@@ -38,7 +39,8 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
     def execution_for(identity):
         return Execution(repositories.history_for(identity), identity)
     return Service(execution_for=execution_for, delivery=delivery,
-                   dispatcher=CommandPlanner(command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)),
+                   dispatcher=CommandPlanner(lambda target: command_dispatcher(
+                       repositories, discord, ReplyDelivery(delivery, target), source_guild, guild_ids)),
                    notifier=ResultNotifier(DiscordInteractionResponder(discord), clock=clock),
                    command_history=repositories.slash_commands_history, clock=clock)
 
@@ -107,6 +109,7 @@ def worker_service(repositories, session, guild_ids, *, remaining_millis=None, c
     from application.services.result_notifier import ResultNotifier
     from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
     from application.services.command_planner import CommandPlanner
+    from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.transport import Discord
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
     from adapters.inbound.discord.snowflake import snowflake
@@ -124,6 +127,7 @@ def worker_service(repositories, session, guild_ids, *, remaining_millis=None, c
 
     delivery = LazyDependency(delivery_service)
     return Service(execution_for=lambda identity: Execution(repositories.history_for(identity), identity),
-        delivery=delivery, dispatcher=CommandPlanner(command_dispatcher(repositories, discord, delivery, source, guild_ids)),
+        delivery=delivery, dispatcher=CommandPlanner(lambda target: command_dispatcher(
+            repositories, discord, ReplyDelivery(delivery, target), source, guild_ids)),
         notifier=ResultNotifier(DiscordInteractionResponder(Discord("")), clock=clock),
         command_history=repositories.slash_commands_history, clock=clock)

@@ -30,7 +30,7 @@ class DiscordFailureTests(unittest.TestCase):
         for status, code, guidance, reason in cases:
             with self.subTest(status=status):
                 fixture = self.fixture()
-                fixture.discord.post.side_effect = DiscordError(status, code)
+                fixture.discord.reply.side_effect = [DiscordError(status, code), {'id': '666666666666666666'}]
                 with self.assertLogs(level='ERROR') as captured:
                     process(fixture.service, job())
                 log = '\n'.join(captured.output)
@@ -44,21 +44,20 @@ class DiscordFailureTests(unittest.TestCase):
                 self.assertEqual(fixture.state(), 'FAILED')
                 self.assertEqual(fixture.history(), [])
                 process(fixture.service, job())
-                fixture.discord.post.assert_called_once()
-                fixture.discord.reply.assert_called_once()
+                fixture.discord.post.assert_not_called()
+                self.assertEqual(fixture.discord.reply.call_count, 2)
 
     def test_bad_request_notification_retry_does_not_repeat_public_send(self):
         fixture = self.fixture()
-        fixture.discord.post.side_effect = DiscordError(400, 50035)
-        fixture.discord.reply.side_effect = Retryable()
+        fixture.discord.reply.side_effect = [DiscordError(400, 50035), Retryable()]
         with self.assertLogs(level='ERROR'), self.assertRaises(Retryable):
             process(fixture.service, job())
         self.assertEqual(fixture.state(), 'NOTIFYING')
         notification = fixture.discord.reply.call_args.args[1]
         fixture.discord.reply.side_effect = None
         process(fixture.service, job())
-        fixture.discord.post.assert_called_once()
-        self.assertEqual(fixture.discord.reply.call_count, 2)
+        fixture.discord.post.assert_not_called()
+        self.assertEqual(fixture.discord.reply.call_count, 3)
         self.assertEqual(fixture.discord.reply.call_args.args[1], notification)
         self.assertEqual(fixture.state(), 'FAILED')
 

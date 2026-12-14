@@ -43,13 +43,13 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 ## 実行と保存
 
-/pingも共通の本人向け仮応答・履歴保存・SQS投入を通り、ワーカーのPingStrategyがPongを通知します。共通仕様と更新手順は [全コマンドの受付・実行と移行](command-execution.md) を参照してください。
+/pingも共通の公開仮応答・履歴保存・SQS投入を通り、ワーカーのPingStrategyがPongを公開返信します。共通仕様と更新手順は [全コマンドの受付・実行と移行](command-execution.md) を参照してください。
 
-受付LambdaはDiscordの署名・許可サーバー・共通形式を検証し、全コマンドについてAWS SDKを初期化する前に `POST /interactions/<id>/<token>/callback` で仮応答（type 5）を送信します。手動抽選も管理操作も本人向けの「処理中」表示です。Bot TokenやSSMの取得は不要で、この通信のタイムアウトは2秒です。初回応答はDiscordの3秒制限内に完了する必要があります。
+受付LambdaはDiscordの署名・許可サーバー・共通形式を検証し、全コマンドについてAWS SDKを初期化する前に `POST /interactions/<id>/<token>/callback` で仮応答（type 5）を送信します。`/gatcha draw/channel/timer` と `/ping` は公開の「処理中」表示です。メッセージメニューの `gatcha register/remove` は本人向け応答を維持します。Bot TokenやSSMの取得は不要で、この通信のタイムアウトは2秒です。初回応答はDiscordの3秒制限内に完了する必要があります。
 
-仮応答後にDynamoDBへコマンド履歴を保存し、SQSへ投入します。受信HTTPリクエストには本文なしの202を返します。ワーカーLambdaは手動・自動とも `POST /channels/<channel-id>/messages` で公開結果を新規投稿します。手動では公開結果のIDを保存した後、`PATCH /webhooks/<application-id>/<token>/messages/@original` で本人向け応答を結果へのリンクに更新します。失敗時の案内や管理操作の結果もこの仮応答を編集します。SQSの3秒遅延は維持します。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
+仮応答後にDynamoDBへコマンド履歴を保存し、SQSへ投入します。受信HTTPリクエストには本文なしの202を返します。ワーカーLambdaは手動抽選では `PATCH /webhooks/<application-id>/<token>/messages/@original` で公開の仮応答を作品そのものに置き換えます。本文・メディア・添付・プロフィールを含むComponents V2の返信1通が残ります。自動投稿は `POST /channels/<channel-id>/messages` で新規投稿します。失敗時の案内や管理操作の結果も元の仮応答を編集し、Slash Commandでは公開します。SQSの3秒遅延は維持します。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
 
-ロールやコマンド固有の引数はワーカーの各Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、本人向け仮応答を編集します。業務操作には進みません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
+ロールやコマンド固有の引数はワーカーの各Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、元の仮応答を編集します。Slash Commandでは権限不足・引数不備などのエラーも公開返信です。業務操作には進みません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
 
 仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付の例外ログ・完了ログ、コマンド履歴を照合してください。細かな段階ログは出力しません。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
 
@@ -67,9 +67,9 @@ DynamoDBでは登録元を `SOURCES|<source-guild>` / `<channel-id>`、作品1�
 
 投稿履歴のPKは `GATCHA_HISTORY|<destination-guild>|<source-guild>|<MANUALまたはAUTO>`、コマンド履歴は別のキー種別 `SLASH_COMMANDS_HISTORY|<execution-guild>` です。どちらもSKは16桁ゼロ埋めした生成時刻とジョブIDを `|` で結び、`timestamp` 属性にも同じepochミリ秒を保存します。手動・管理操作はInteraction IDから復元した生成時刻、自動投稿は予定時刻で固定し、再試行でもキーを変えません。独立したジョブ状態アイテムは作らず、全状態をそれぞれの履歴へ保存します。投稿成功応答後に実投稿時刻、元投稿ID・URL、投稿先メッセージIDも記録します。履歴にはTTLを設けず、テーブル削除をRetainし、暗号化とPITRを有効にします。詳細は [DynamoDBデータ設計](data-tables.md) を参照してください。
 
-Interaction ID、または配信先と予定日時から作るIDで重複ジョブを識別します。同じ投稿先・登録元・実行種別の抽選をロックで直列化します。送信前に履歴を `SENDING` にし、Components V2の1投稿が成功した後に投稿IDと `DELIVERED` を保存します。自動投稿はこの後に `SUCCESS` を確定し、手動抽選は下記の通知処理を経て確定します。
+Interaction ID、または配信先と予定日時から作るIDで重複ジョブを識別します。同じ投稿先・登録元・実行種別の抽選をロックで直列化します。送信前に履歴を `SENDING` にし、Components V2の1投稿が成功した後に投稿IDと `DELIVERED` を保存します。手動・自動ともこの後に `SUCCESS` と `result=completed` を確定します。
 
-- 投稿IDの保存後、自動投稿は `DELIVERED` → `SUCCESS`、手動抽選は `DELIVERED` → `NOTIFYING` → `SUCCESS` と進みます。手動では結果リンクを保存して本人向け応答を更新します。通知失敗時は保存済みリンクの通知だけを再試行し、Discordへ公開結果を再送しません。
+- 投稿IDの保存後、手動・自動とも `DELIVERED` → `SUCCESS` と進みます。手動の結果リンク通知は廃止します。履歴の確定に失敗した場合は、保存済みの `DELIVERED` から確定だけを再試行し、作品の再取得・再送を行いません。
 - 旧2通方式の `details_payload_json` / `details_message_id` は新規ジョブで保存・使用しません。既存の `DELIVERED` は公開投稿を追加せず完了処理だけを再開します。旧 `DETAILS_SENDING` はリース中には待ち、期限後に `UNKNOWN` として再送を止めます。
 - 通信タイムアウト、送信の5xx、送信途中のワーカー停止は `UNKNOWN` として再送を止めます。未配信の可能性を許容し、重複回避を優先する運用です。
 - 自動投稿の期限は予定日時から300秒です。SQS再配信でも元の期限を引き継ぎ、期限後は投稿しません。手動の期限は受付時刻とInteraction生成時刻の早い方から14分、通知再試行は同じ基準から890秒までです。
@@ -101,4 +101,4 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 
 ローカルテストはAWS・Discordをモックし、外部の投稿や本番設定を変更しません。権限、10/11件の境界、投稿先・登録元・手動／自動の独立、全有効チャンネルの作品集合、待ち時間なしの連続抽選、スレッド除外、削除・容量超過、送信結果不明、履歴確定の再開、固定生成時刻、失敗履歴を挟む成功10件のページング、JSTと設定世代の扱いを確認します。
 
-実環境では、一般メンバーの公開抽選、管理者以外の拒否、元投稿リンク後の本文・画像動画ギャラリー・ファイル・元日時がComponents V2の1通に収まること、本人向け結果リンク、通知失敗後に公開結果が再送されないこと、プロフィールの認証付き閲覧、タイマーの置換・停止を確認してください。コールドスタートを含むDiscordの3秒以内の初回応答、定時枠の配信、削除済み投稿の引き直し、CloudWatchの `UNKNOWN` とDLQも確認します。送信とDynamoDBを単一トランザクションにはできないため、`SENDING` のまま止まったジョブは実投稿と照合して判断します。
+実環境では、一般メンバーの公開抽選、管理者以外の拒否、元投稿リンク後の本文・画像動画ギャラリー・ファイル・元日時がComponents V2の1通に収まること、Slash Commandの成功・エラーが別メンバーにも見える返信になること、本人向けリンク通知が残らないこと、履歴確定失敗後に作品が再送されないこと、プロフィールの認証付き閲覧、タイマーの置換・停止を確認してください。コールドスタートを含むDiscordの3秒以内の初回応答、定時枠の配信、削除済み投稿の引き直し、CloudWatchの `UNKNOWN` とDLQも確認します。送信とDynamoDBを単一トランザクションにはできないため、`SENDING` のまま止まったジョブは実投稿と照合して判断します。
