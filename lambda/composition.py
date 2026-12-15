@@ -79,6 +79,7 @@ def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)
     from domain.strategies.command_dispatcher import CommandDispatcher
     from domain.strategies.ping_strategy import PingStrategy
     from domain.strategies.zako_strategy import ZakoStrategy
+    from domain.strategies.homeru_strategy import HomeruStrategy
     from domain.strategies.gatcha_draw_strategy import GatchaDrawStrategy
     from domain.strategies.gatcha_channel_add_strategy import GatchaChannelAddStrategy
     from domain.strategies.gatcha_channel_remove_strategy import GatchaChannelRemoveStrategy
@@ -96,6 +97,7 @@ def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)
     return CommandDispatcher({
         "ping": PingStrategy(),
         "zako": ZakoStrategy(),
+        "homeru": HomeruStrategy(),
         "gatcha draw": GatchaDrawStrategy(delivery, source_guild, identifiers),
         "gatcha channel add": GatchaChannelAddStrategy(sources, reader, source_guild, identifiers),
         "gatcha channel remove": GatchaChannelRemoveStrategy(sources, reader, source_guild, identifiers),

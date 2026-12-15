@@ -42,18 +42,20 @@ try {
     if ($global:aitcSyncCommandTestState.Requests.Count -or $global:aitcSyncCommandTestState.AwsCalls) { throw 'WhatIf must not contact AWS or Discord' }
     & (Join-Path $root 'scripts/sync-commands.ps1') -ConfigPath $configPath -Confirm:$false
     $posts = @($global:aitcSyncCommandTestState.Requests | Where-Object Method -CEQ 'POST')
-    if ($posts.Count -ne 8) { throw 'Must upsert ping/zako in both guilds and preserve gatcha registration' }
-    $expected = Get-Content -LiteralPath (Join-Path $root 'commands/zako.json') -Raw | ConvertFrom-Json -AsHashtable
+    if ($posts.Count -ne 10) { throw 'Must upsert ping/zako/homeru in both guilds and preserve gatcha registration' }
     foreach ($guild in $config.AllowedGuildIds) {
         $definitions = @($global:aitcSyncCommandTestState.Definitions.GetEnumerator() | Where-Object { $_.Key -like "*/guilds/$guild/commands/*" })
-        $zako = @($definitions | Where-Object { $_.Value.name -ceq 'zako' })
-        if ($zako.Count -ne 1) { throw 'Each allowed guild must have exactly one zako command' }
-        foreach ($key in $expected.Keys) {
-            if (($zako[0].Value[$key] | ConvertTo-Json -Depth 100 -Compress) -cne ($expected[$key] | ConvertTo-Json -Depth 100 -Compress)) { throw "Incorrect zako command field: $key" }
+        foreach ($name in 'zako','homeru') {
+            $expected = Get-Content -LiteralPath (Join-Path $root "commands/$name.json") -Raw | ConvertFrom-Json -AsHashtable
+            $command = @($definitions | Where-Object { $_.Value.name -ceq $name })
+            if ($command.Count -ne 1) { throw "Each allowed guild must have exactly one $name command" }
+            foreach ($key in $expected.Keys) {
+                if (($command[0].Value[$key] | ConvertTo-Json -Depth 100 -Compress) -cne ($expected[$key] | ConvertTo-Json -Depth 100 -Compress)) { throw "Incorrect $name command field: $key" }
+            }
         }
     }
-    if (@($global:aitcSyncCommandTestState.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/commands/' }).Count -ne 8) { throw 'Every upsert must be verified' }
-    Write-Host 'Command sync tests passed: WhatIf, zako registration and verification in all allowed guilds'
+    if (@($global:aitcSyncCommandTestState.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/commands/' }).Count -ne 10) { throw 'Every upsert must be verified' }
+    Write-Host 'Command sync tests passed: WhatIf, zako/homeru registration and verification in all allowed guilds'
 } finally {
     Remove-Variable -Name aitcSyncCommandTestState -Scope Global -ErrorAction SilentlyContinue
     $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)

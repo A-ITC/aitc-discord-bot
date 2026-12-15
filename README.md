@@ -1,12 +1,14 @@
 # AITC Discord Bot
 
-指定したDiscordサーバーの `/ping`、`/zako`、`/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。Slash Commandは成功・エラーともコマンドへの公開返信で返します。`/ping` は `Pong!`、`/zako` はランダムな文と画像、`/gatcha draw` は選択した登録元の作品を返信に表示します。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
+指定したDiscordサーバーの `/ping`、`/zako`、`/homeru`、`/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。Slash Commandは成功・エラーともコマンドへの公開返信で返します。`/ping` は `Pong!`、`/zako` はランダムな文と画像、`/homeru` はランダムなほめ言葉、`/gatcha draw` は選択した登録元の作品を返信に表示します。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
 [設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、仮応答を送ってから履歴保存・SQS投入を行います。Slash Commandは公開の「処理中」表示を結果に置き換え、メッセージメニューの応答は本人向けです。pingのPongもワーカーで生成します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
 
 [gatchaの仕様・コマンド・導入手順](docs/gatcha.md) に、管理者ロール、登録元チャンネル、JSTの投稿枠、Bot所有のメンバー対応表、失敗時の扱いをまとめています。
 
 [zakoの仕様・画像準備・導入手順](docs/zako.md) に、90%／10%の抽選、Components V2の横並び表示、返答文の保存と送信時の画像選択をまとめています。ビルド前に `image/zako/typeA/` へ画像を1枚以上、`image/zako/typeB/thumbnail.png` へ固定画像を配置してください。不足時はビルドを停止します。
+
+[homeruの仕様・導入手順](docs/homeru.md) に、13種類のほめ言葉の均等抽選と、本文だけの公開返信をまとめています。
 
 [新規環境へのデプロイ手順](docs/new-environment-deployment.md) に、Discord・AWSの準備、環境別設定、2つのスタックの作成、コマンド登録と初期データの登録を順にまとめています。
 
