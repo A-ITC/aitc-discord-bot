@@ -11,6 +11,7 @@ class CommandStrategyTests(CommandStrategyFixture):
         tree = command_dispatcher(no_io, no_io, no_io, no_io, {SOURCE, DEST})
         expected = {
             'ping': 'PingStrategy', 'zako': 'ZakoStrategy', 'gatcha draw': 'GatchaDrawStrategy',
+            'homeru': 'HomeruStrategy',
             'gatcha channel add': 'GatchaChannelAddStrategy',
             'gatcha channel remove': 'GatchaChannelRemoveStrategy',
             'gatcha timer config': 'GatchaTimerConfigStrategy',

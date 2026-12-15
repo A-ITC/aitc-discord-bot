@@ -21,6 +21,7 @@ def check(path):
                          "domain/strategies/command_dispatcher.py", "domain/strategies/strategy.py",
                          "domain/strategies/ping_strategy.py",
                          "domain/strategies/zako_strategy.py", "domain/services/zako_rules.py",
+                         "domain/strategies/homeru_strategy.py", "domain/services/homeru_rules.py",
                          "adapters/outbound/discord/presenters/zako_result.py",
                          "image/zako/typeB/thumbnail.png",
                          *(f"domain/strategies/{name}_strategy.py" for name in (

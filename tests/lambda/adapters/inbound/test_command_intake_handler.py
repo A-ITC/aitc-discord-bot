@@ -236,9 +236,11 @@ class CallbackIntakeTests(CallbackIntakeFixture):
 
 
 class HandlerTests(HandlerFixture):
-    def test_zako_acknowledges_publicly_without_arguments_or_member_roles(self):
-        request = COMMAND | {"member": {"roles": []}, "data": {"type": 1, "name": "zako", "options": []}}
-        self.assertEqual(self.invoke(event_for(request), 202), {"type": 5})
+    def test_random_reply_commands_acknowledge_publicly_without_arguments_or_member_roles(self):
+        for name in ("zako", "homeru"):
+            with self.subTest(name=name):
+                request = COMMAND | {"member": {"roles": []}, "data": {"type": 1, "name": name, "options": []}}
+                self.assertEqual(self.invoke(event_for(request), 202), {"type": 5})
 
     def test_ping_command_and_no_network(self):
         with patch("socket.socket", side_effect=AssertionError("network call")):

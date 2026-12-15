@@ -92,6 +92,43 @@ from tests.support.paths import LAMBDA
 from tests.support.dependency_rules import assert_inward_dependencies
 
 
+class HomeruWorkerTests(CommandStrategyFixture):
+    def test_retry_reuses_saved_compliment_and_completed_duplicate_does_not_send(self):
+        for index, error in enumerate((Retryable("rate_limit"), UnknownDelivery("response_lost"))):
+            with self.subTest(error=type(error).__name__):
+                self.discord.reply.reset_mock()
+                self.discord.reply.side_effect = [error, {"id": SENT}]
+                request = fixtures.interaction(name="homeru", roles=[])
+                request["id"] = str(int(request["id"]) + index)
+                message = self.message(request)
+                with patch("domain.strategies.homeru_strategy.draw", return_value="えらい！") as draw:
+                    with self.assertRaises(Retryable), self.assertLogs(level="WARNING"):
+                        process(self.service, message)
+                    record = self.history(request)
+                    self.assertIs(record.status, Status.NOTIFYING)
+                    self.assertEqual(record.notification_text, "えらい！")
+                    self.assertEqual(record.action, CommandAction(command="homeru", sub_command=""))
+                    process(self.service, message)
+                    process(self.service, message)
+                    draw.assert_called_once_with()
+                self.assertIs(self.history(request).status, Status.SUCCESS)
+                self.assertEqual(self.discord.reply.call_count, 2)
+                for call in self.discord.reply.call_args_list:
+                    self.assertEqual(call.args[1], {"content": "えらい！", "allowed_mentions": {"parse": []}})
+                    self.assertFalse(call.kwargs.get("files"))
+                self.discord.post.assert_not_called()
+                self.discord.channel.assert_not_called()
+                self.fixture.lookup.resolve.assert_not_called()
+
+    def test_argument_error_is_a_plain_failure_without_drawing(self):
+        request = fixtures.interaction(name="homeru", options=[{"type": 3, "name": "text", "value": "神！"}])
+        with patch("domain.strategies.homeru_strategy.draw") as draw:
+            process(self.service, self.message(request))
+        self.assertIs(self.history(request).status, Status.FAILED)
+        draw.assert_not_called()
+        self.assertIn("引数が不正", self.discord.reply.call_args.args[1]["content"])
+
+
 class ZakoWorkerTests(CommandStrategyFixture):
     def setUp(self):
         super().setUp()
