@@ -11,10 +11,11 @@ TYPE_A_TEXTS = (
     "えー❤️　進捗まだなの？❤️",
     "創作して❤️",
     "がんばれ❤️　がんばれ❤️",
-    "雑魚♠️",
 )
 TYPE_B_TEXTS = (
+    "雑魚♠️",
     "えっ……？",
+    "Just DO it!!!!",
     "なん……だと……？",
     "はあ……はあ……敗北者……？",
     "はあ……はあ……ハイオク車……？",
@@ -22,4 +23,4 @@ TYPE_B_TEXTS = (
 
 
 def draw(*, random_value=random.random, choose=random.choice) -> str:
-    return choose(TYPE_A_TEXTS if random_value() <= 0.9 else TYPE_B_TEXTS)
+    return choose(TYPE_A_TEXTS if random_value() <= 0.95 else TYPE_B_TEXTS)
