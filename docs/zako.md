@@ -18,7 +18,7 @@
 | がんばれ♥がんばれ♥ | |
 | 雑魚♠ | |
 
-Components V2のSectionにText Displayを置き、右側のaccessoryにThumbnailを置きます。選んだ画像を同じ返信に添付し、`attachment://zako.<拡張子>` で参照します。文と画像以外のタイトル・ボタンは追加しません。[DiscordのComponents仕様](https://docs.discord.com/developers/components/reference)
+Components V2のContainerでSectionを囲み、Section内にText Display、右側のaccessoryにThumbnailを置きます。色は指定せず、Discordの既定表示を使います。選んだ画像を同じ返信に添付し、`attachment://zako.<拡張子>` で参照します。文と画像以外のタイトル・ボタンは追加しません。[DiscordのComponents仕様](https://docs.discord.com/developers/components/reference)
 
 ## 画像の準備
 

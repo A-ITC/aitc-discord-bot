@@ -16,24 +16,27 @@ class ZakoResultTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = create_images(self.temp.name)
 
-    def test_single_section_contains_text_and_thumbnail_without_extra_content(self):
-        payload = build_zako_result_payload("ざぁこ♥", "zako.png")
+    def test_container_wraps_text_and_thumbnail_section_without_explicit_color(self):
+        payload = build_zako_result_payload("ざぁこ❤️", "zako.png")
         self.assertEqual(payload, {
             "flags": 32768, "allowed_mentions": {"parse": []},
             "components": [{
-                "type": ComponentType.SECTION,
-                "components": [{"type": ComponentType.TEXT_DISPLAY, "content": "ざぁこ♥"}],
-                "accessory": {"type": ComponentType.THUMBNAIL, "media": {"url": "attachment://zako.png"}},
+                "type": ComponentType.CONTAINER,
+                "components": [{
+                    "type": ComponentType.SECTION,
+                    "components": [{"type": ComponentType.TEXT_DISPLAY, "content": "ざぁこ❤️"}],
+                    "accessory": {"type": ComponentType.THUMBNAIL, "media": {"url": "attachment://zako.png"}},
+                }],
             }],
         })
 
     def test_type_a_images_are_selected_independently_and_non_images_are_ignored(self):
         choose = Mock(side_effect=lambda images: images[-1])
         (self.root / "typeA" / "directory.png").mkdir()
-        payload, files = prepare_zako_reply("創作して♥", image_root=self.root, choose_image=choose)
+        payload, files = prepare_zako_reply("創作して❤️", image_root=self.root, choose_image=choose)
         choose.assert_called_once_with([self.root / "typeA" / "first.png", self.root / "typeA" / "second.png"])
         self.assertEqual(files, ({"filename": "zako.png", "data": PNG},))
-        self.assertEqual(payload["components"][0]["components"][0]["content"], "創作して♥")
+        self.assertEqual(payload["components"][0]["components"][0]["components"][0]["content"], "創作して❤️")
 
     def test_type_b_always_uses_thumbnail(self):
         choose = Mock(side_effect=AssertionError("TypeB must use the fixed image"))
@@ -63,7 +66,7 @@ class ZakoResultTests(unittest.TestCase):
 
     def test_real_transport_sends_one_multipart_edit_with_attached_thumbnail(self):
         target = {"id": "777777777777777777", "application_id": "111111111111111111", "token": "test-token"}
-        payload, files = prepare_zako_reply("ざぁこ♥", image_root=self.root, choose_image=lambda images: images[0])
+        payload, files = prepare_zako_reply("ざぁこ❤️", image_root=self.root, choose_image=lambda images: images[0])
         with patch("adapters.outbound.discord.transport.request", return_value=(200, b'{"id":"123"}')) as network:
             DiscordInteractionResponder(Discord("")).reply(target, payload, files=files)
         network.assert_called_once()
@@ -75,5 +78,5 @@ class ZakoResultTests(unittest.TestCase):
         payload = json.loads(body.split(b"\r\n\r\n", 1)[1].split(b"\r\n--", 1)[0])
         self.assertEqual(payload["attachments"], [{"id": 0, "filename": "zako.png"}])
         self.assertEqual((payload["content"], payload["embeds"], payload["poll"]), (None, [], None))
-        self.assertEqual(payload["components"][0]["accessory"]["media"]["url"], "attachment://zako.png")
+        self.assertEqual(payload["components"][0]["components"][0]["accessory"]["media"]["url"], "attachment://zako.png")
         self.assertIn(PNG, body)

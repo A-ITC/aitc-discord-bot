@@ -1,4 +1,4 @@
-"""Display one response and an attached thumbnail in the same Section."""
+"""Display one response and thumbnail in a Section inside a Container."""
 import os
 from pathlib import Path
 import random
@@ -33,11 +33,14 @@ def build_zako_result_payload(text: str, filename: str) -> dict:
         "flags": 32768,
         "allowed_mentions": {"parse": []},
         "components": [{
-            "type": ComponentType.SECTION,
-            "components": [{"type": ComponentType.TEXT_DISPLAY, "content": text}],
-            "accessory": {
-                "type": ComponentType.THUMBNAIL,
-                "media": {"url": "attachment://" + filename},
-            },
+            "type": ComponentType.CONTAINER,
+            "components": [{
+                "type": ComponentType.SECTION,
+                "components": [{"type": ComponentType.TEXT_DISPLAY, "content": text}],
+                "accessory": {
+                    "type": ComponentType.THUMBNAIL,
+                    "media": {"url": "attachment://" + filename},
+                },
+            }],
         }],
     }

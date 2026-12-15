@@ -12,8 +12,8 @@ class ZakoStrategyTests(unittest.TestCase):
         strategy = ZakoStrategy()
         arguments = strategy.validate({}, no_io)
         self.assertFalse(strategy.posting)
-        with patch("domain.strategies.zako_strategy.draw", return_value="ざぁこ♥") as draw:
-            self.assertEqual(strategy.execute(arguments, no_io, no_io), "ざぁこ♥")
+        with patch("domain.strategies.zako_strategy.draw", return_value="ざぁこ❤️") as draw:
+            self.assertEqual(strategy.execute(arguments, no_io, no_io), "ざぁこ❤️")
         draw.assert_called_once_with()
         no_io.assert_not_called()
 

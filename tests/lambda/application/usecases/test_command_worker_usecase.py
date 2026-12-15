@@ -101,7 +101,7 @@ class ZakoWorkerTests(CommandStrategyFixture):
         self.choose_image = Mock(side_effect=lambda images: images[0])
         self.service.notifier.renderers["zako"] = partial(prepare_zako_reply,
             image_root=self.images, choose_image=self.choose_image)
-        draw = patch("domain.strategies.zako_strategy.draw", return_value="創作して♥")
+        draw = patch("domain.strategies.zako_strategy.draw", return_value="創作して❤️")
         self.draw = draw.start()
         self.addCleanup(draw.stop)
 
@@ -121,13 +121,13 @@ class ZakoWorkerTests(CommandStrategyFixture):
                     process(self.service, message)
                 record = self.history(request)
                 self.assertIs(record.status, Status.NOTIFYING)
-                self.assertEqual(record.notification_text, "創作して♥")
+                self.assertEqual(record.notification_text, "創作して❤️")
                 process(self.service, message)
                 process(self.service, message)  # Completed duplicate must not draw or send again.
                 self.assertIs(self.history(request).status, Status.SUCCESS)
-                texts = [call.args[1]["components"][0]["components"][0]["content"]
+                texts = [call.args[1]["components"][0]["components"][0]["components"][0]["content"]
                          for call in self.discord.reply.call_args_list]
-                self.assertEqual(texts, ["創作して♥", "創作して♥"])
+                self.assertEqual(texts, ["創作して❤️", "創作して❤️"])
                 self.draw.assert_called_once_with()
                 self.assertEqual(self.choose_image.call_count, 2)
                 images = [call.kwargs["files"][0]["data"] for call in self.discord.reply.call_args_list]
@@ -153,7 +153,7 @@ class ZakoWorkerTests(CommandStrategyFixture):
         self.assertIs(self.history(request).status, Status.NOTIFYING)
         process(self.service, message)
         self.draw.assert_called_once_with()
-        self.assertEqual(self.history(request).notification_text, "創作して♥")
+        self.assertEqual(self.history(request).notification_text, "創作して❤️")
         self.assertEqual(self.choose_image.call_count, 2)
         self.assertIs(self.history(request).status, Status.SUCCESS)
 
