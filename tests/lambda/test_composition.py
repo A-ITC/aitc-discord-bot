@@ -10,7 +10,7 @@ class CommandStrategyTests(CommandStrategyFixture):
         no_io = Mock(side_effect=AssertionError('I/O during selection'))
         tree = command_dispatcher(no_io, no_io, no_io, no_io, {SOURCE, DEST})
         expected = {
-            'ping': 'PingStrategy', 'gatcha draw': 'GatchaDrawStrategy',
+            'ping': 'PingStrategy', 'zako': 'ZakoStrategy', 'gatcha draw': 'GatchaDrawStrategy',
             'gatcha channel add': 'GatchaChannelAddStrategy',
             'gatcha channel remove': 'GatchaChannelRemoveStrategy',
             'gatcha timer config': 'GatchaTimerConfigStrategy',

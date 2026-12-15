@@ -175,7 +175,7 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 
 ## 全コマンドの履歴
 
-`ping`、`gatcha draw`、チャンネル登録・解除、作品登録・解除、自動投稿設定・停止を `SLASH_COMMANDS_HISTORY|<execution-guild-id>` に保存します。既存のメッセージコンテキストメニューによる作品登録・解除も含めます。署名・アプリ・ギルド・コマンド識別情報を検証した後、受付を `QUEUED` として条件付きPutします。入力・ロールの検証で拒否した操作や未対応コマンドも `FAILED` を記録します。Discordの疎通確認用PING（Interaction type 1）は対象外です。
+`ping`、`zako`、`gatcha draw`、チャンネル登録・解除、作品登録・解除、自動投稿設定・停止を `SLASH_COMMANDS_HISTORY|<execution-guild-id>` に保存します。既存のメッセージコンテキストメニューによる作品登録・解除も含めます。署名・アプリ・ギルド・コマンド識別情報を検証した後、受付を `QUEUED` として条件付きPutします。入力・ロールの検証で拒否した操作や未対応コマンドも `FAILED` を記録します。Discordの疎通確認用PING（Interaction type 1）は対象外です。
 
 キーには次の値を保存します。
 
@@ -249,6 +249,8 @@ https://discord.com/channels/<source-guild-id>/<channel-id>/<message-id>
 | `SKIPPED` | 投稿先が許可対象外、または設定変更・停止。配信しない |
 
 管理操作は通常 QUEUED → RUNNING → NOTIFYING → SUCCESS、管理・手動操作の失敗通知は NOTIFYING → FAILED になります。NOTIFYING ではアプリ生成の案内文 notification_text と最終状態 completion_status（SUCCESS / FAILED / EXPIRED）を保存します。通知の再試行で操作自体は再適用しません。pingもワーカーで QUEUED → RUNNING → NOTIFYING → SUCCESSへ進みます。引数・権限不正はコマンド履歴だけへ記録します。通知期限後は保存済み業務結果を維持し、resultにnotification_expiredを記録します。`status` はアプリケーション内では `valueobjects/HistoryStatus`、DynamoDB上ではその文字列値として扱います。容量超過による送信拒否が確定した場合は `SENDING → RUNNING` に戻り、その作品をスキップして引き直します。
+
+zakoも選んだ返答文を既存の `notification_text` に保存し、`completion_status="SUCCESS"` を設定します。actionは `{"command":"zako","sub_command":""}` です。通知の再試行では同じ本文を使い、その本文に対応する画像を送信時に選択します。画像名・画像データは保存しません。新しい履歴属性・テーブル変更・データ移行は不要です。[zakoの仕様](zako.md)
 
 `SENDING` の保存時には元投稿の識別情報・URLを持ち、Components V2の公開送信成功時に `posted_message_id` と実投稿時刻を `DELIVERED` とともに保存します。本文・添付バイト列・署名付きCDN URLは履歴へ保存しません。通知だけの再開では公開投稿を繰り返しません。送信結果不明や送信中断は `UNKNOWN` とします。旧 `details_payload_json` / `details_message_id` が残る履歴でも追加投稿はせず、既存の `DELIVERED` は完了処理だけを再開します。
 

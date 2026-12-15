@@ -20,10 +20,18 @@ def check(path):
                          "application/usecases/command_worker_usecase.py", "domain/value_objects/command.py",
                          "domain/strategies/command_dispatcher.py", "domain/strategies/strategy.py",
                          "domain/strategies/ping_strategy.py",
+                         "domain/strategies/zako_strategy.py", "domain/services/zako_rules.py",
+                         "adapters/outbound/discord/presenters/zako_result.py",
+                         "image/zako/typeB/thumbnail.png",
                          *(f"domain/strategies/{name}_strategy.py" for name in (
                              "gatcha_draw", "gatcha_channel_add", "gatcha_channel_remove",
                              "gatcha_timer_config", "gatcha_timer_remove", "gatcha_register", "gatcha_remove"))):
             assert required in names, f"Missing ZIP entry: {required}"
+        images = [name for name in names if name.startswith("image/zako/typeA/")
+                  and PurePosixPath(name).suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}]
+        assert images, "No zako typeA images in ZIP"
+        for name in (*images, "image/zako/typeB/thumbnail.png"):
+            assert archive.getinfo(name).file_size > 0, f"Empty zako image: {name}"
         assert not any(name.startswith("discord_bot/") for name in names)
         assert "adapters/inbound/sqs/jobs.py" not in names
         assert "application/support/diagnostics.py" not in names

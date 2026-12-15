@@ -80,8 +80,8 @@ class DiscordInteractionResponder:
         except DiscordError as error:
             raise rejection(error) from None
 
-    def reply(self, target, payload, *, timeout=5) -> dict:
+    def reply(self, target, payload, *, files=(), timeout=5) -> dict:
         try:
-            return self.client.reply(target, payload, timeout=timeout)
+            return self.client.reply(target, payload, files=files, timeout=timeout)
         except DiscordError as error:
             raise rejection(error) from None

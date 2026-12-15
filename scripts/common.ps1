@@ -244,14 +244,14 @@ function Assert-CommandDefinition {
     }
 }
 
-function Sync-PingCommand {
+function Sync-GuildCommand {
     param([hashtable]$Config, [hashtable]$Session, [hashtable]$Definition)
     foreach ($guildId in $Config.AllowedGuildIds) {
         $path = "/applications/$($Config.DiscordApplicationId)/guilds/$guildId/commands"
         $registered = Invoke-Discord $Session POST $path $Definition
         $actual = Invoke-Discord $Session GET "$path/$($registered.id)"
         Assert-CommandDefinition $actual $Definition
-        Write-Host "Verified /ping in guild $guildId"
+        Write-Host "Verified /$($Definition.name) in guild $guildId"
     }
 }
 

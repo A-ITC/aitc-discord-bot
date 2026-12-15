@@ -1,5 +1,9 @@
 """Tests for lambda/application/usecases/command_worker_usecase.py."""
 from dataclasses import replace
+from tempfile import TemporaryDirectory
+from functools import partial
+from adapters.outbound.discord.presenters.zako_result import prepare_zako_reply
+from tests.support.zako import create_images
 from application.dto.command_worker_dto import ExecutionPlan, CommandContext
 from domain.value_objects.command import Command
 from domain.errors import (
@@ -86,6 +90,95 @@ from tests.support.port_boundaries import ConsumerContractFixture
 from adapters.inbound.sqs.worker_input import worker_input
 from tests.support.paths import LAMBDA
 from tests.support.dependency_rules import assert_inward_dependencies
+
+
+class ZakoWorkerTests(CommandStrategyFixture):
+    def setUp(self):
+        super().setUp()
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.images = create_images(self.temp.name)
+        self.choose_image = Mock(side_effect=lambda images: images[0])
+        self.service.notifier.renderers["zako"] = partial(prepare_zako_reply,
+            image_root=self.images, choose_image=self.choose_image)
+        draw = patch("domain.strategies.zako_strategy.draw", return_value="創作して♥")
+        self.draw = draw.start()
+        self.addCleanup(draw.stop)
+
+    def test_retry_reuses_saved_text_but_reselects_image_without_storing_it(self):
+        for index, error in enumerate((Retryable("rate_limit"), UnknownDelivery("response_lost"))):
+            with self.subTest(error=type(error).__name__):
+                self.draw.reset_mock()
+                self.choose_image.reset_mock()
+                self.choose_image.side_effect = lambda images: images[self.choose_image.call_count - 1]
+                (self.images / "typeA" / "second.png").write_bytes(b"second image")
+                self.discord.reply.reset_mock()
+                self.discord.reply.side_effect = [error, {"id": SENT}]
+                request = fixtures.interaction(name="zako", roles=[])
+                request["id"] = str(int(request["id"]) + index)
+                message = self.message(request)
+                with self.assertRaises(Retryable), self.assertLogs(level="WARNING"):
+                    process(self.service, message)
+                record = self.history(request)
+                self.assertIs(record.status, Status.NOTIFYING)
+                self.assertEqual(record.notification_text, "創作して♥")
+                process(self.service, message)
+                process(self.service, message)  # Completed duplicate must not draw or send again.
+                self.assertIs(self.history(request).status, Status.SUCCESS)
+                texts = [call.args[1]["components"][0]["components"][0]["content"]
+                         for call in self.discord.reply.call_args_list]
+                self.assertEqual(texts, ["創作して♥", "創作して♥"])
+                self.draw.assert_called_once_with()
+                self.assertEqual(self.choose_image.call_count, 2)
+                images = [call.kwargs["files"][0]["data"] for call in self.discord.reply.call_args_list]
+                self.assertNotEqual(images[0], images[1])
+                stored = json.dumps(list(self.fixture.store.items.values()), ensure_ascii=False)
+                for value in ("first.png", "second.png", "thumbnail.png", "notification_kind", "test-token"):
+                    self.assertNotIn(value, stored)
+                self.discord.post.assert_not_called()
+                self.discord.channel.assert_not_called()
+                self.fixture.lookup.resolve.assert_not_called()
+
+    def test_storage_failure_after_send_reuses_saved_text_on_retry(self):
+        history = self.repositories.slash_commands_history
+        original = history.transition
+        def transition(identity, **values):
+            if values["status"] is Status.SUCCESS:
+                raise RuntimeError("storage unavailable after reply")
+            return original(identity, **values)
+        request = fixtures.interaction(name="zako", roles=[])
+        message = self.message(request)
+        with patch.object(history, "transition", side_effect=transition), self.assertRaises(RuntimeError):
+            process(self.service, message)
+        self.assertIs(self.history(request).status, Status.NOTIFYING)
+        process(self.service, message)
+        self.draw.assert_called_once_with()
+        self.assertEqual(self.history(request).notification_text, "創作して♥")
+        self.assertEqual(self.choose_image.call_count, 2)
+        self.assertIs(self.history(request).status, Status.SUCCESS)
+
+    def test_expired_notification_does_not_select_an_image_or_send_again(self):
+        self.discord.reply.side_effect = Retryable("rate_limit")
+        request = fixtures.interaction(name="zako", roles=[])
+        message = self.message(request)
+        with self.assertRaises(Retryable), self.assertLogs(level="WARNING"):
+            process(self.service, message)
+        self.service.notifier.clock = lambda: architecture_regressions_NOW + 891
+        with self.assertLogs(level="WARNING"):
+            process(self.service, message)
+        self.draw.assert_called_once_with()
+        self.assertEqual(self.choose_image.call_count, 1)
+        self.assertEqual(self.discord.reply.call_count, 1)
+        self.assertIs(self.history(request).status, Status.SUCCESS)
+        self.assertEqual(self.history(request).result, "notification_expired")
+
+    def test_argument_error_is_a_plain_failure_without_drawing(self):
+        request = fixtures.interaction(name="zako", options=[{"type": 3, "name": "type", "value": "typeB"}])
+        process(self.service, self.message(request))
+        self.assertIs(self.history(request).status, Status.FAILED)
+        self.draw.assert_not_called()
+        self.choose_image.assert_not_called()
+        self.assertIn("content", self.discord.reply.call_args.args[1])
 
 
 class CommandWorkerUseCaseTests(CommandWorkerUseCaseFixture):

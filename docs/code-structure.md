@@ -24,7 +24,8 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | ports/ | 保存・取得・公開・通知・キュー・実行状態のインターフェース |
 | ports/execution.py・delivery.py | 通知用・配信用・ワーカー用の実行状態契約、配信履歴の照会、所有者付きロック |
 | adapters/outbound/discord/gateway.py | RESTの辞書を取得情報の型へ変換し、Discord固有エラーを意味別の例外へ変換 |
-| adapters/outbound/discord/presenters/ | 結果ごとのDiscord表示変換。gatcha_result.pyはガチャ結果の投稿データを構築。user_display.pyは表示名の整形・アイコンURLの構築を共通化 |
+| adapters/outbound/discord/presenters/ | 結果ごとのDiscord表示変換。gatcha_result.pyはガチャ結果、zako_result.pyは保存済み本文と画像から投稿データを構築。user_display.pyは表示名の整形・アイコンURLの構築を共通化 |
+| domain/services/zako_rules.py・domain/strategies/zako_strategy.py | zakoの返答文の抽選と、引数なしコマンドの検証。Strategyは既存コマンドと同じ文字列を返す |
 | adapters/outbound/dynamodb/・discord/・sqs/・ssm/ | DynamoDB、Discord HTTP・描画・外部データ変換、SQS、Bot Token取得の実装 |
 | adapters/shared/discord/ | Discord のプロトコル Enum・Token の共通形式検証 |
 | composition.py | 具体的な依存とコマンド名対応表を組み立て、遅延生成を設定 |
@@ -52,6 +53,8 @@ Snowflake 固有の正規表現・エポック・ビット演算は `adapters/in
 作品の公開はRUNNING → SENDING → DELIVERED → SUCCESSと進みます。手動抽選は公開の元返信を編集し、自動投稿は新規投稿します。手動の結果リンク通知は行いません。履歴確定の再試行では作品を再送しません。OriginalPostは投稿者・本文・タイムゾーン付き日時・OriginalAttachmentの一覧を持ち、PreparedWorkはComponents V2のペイロードと再添付データを持ちます。画像・動画は元CDN URLのMedia Gallery、その他の添付はアップロードしたFileとして表示し、手動は1回のEdit Original Interaction Response、自動は1回のCreate Messageで公開します。本文・添付・署名付きCDN URLは履歴へ保存しません。送信結果不明や送信中のリース切れはUNKNOWNとして公開投稿の再送を止めます。旧2通方式のDETAILS_SENDINGは再送防止のため読み取りのみ継続し、新しいジョブは使用しません。
 
 ping・管理操作の結果、または失敗理由が決まるとNOTIFYINGへ進み、notification_textとcompletion_statusを同じ履歴へ保存します。通知成功後にSUCCESSまたはFAILEDへ進みます。再配信では保存済みの結果を通知し、管理操作を再適用しません。通知は同じ元メッセージへの同じ内容のPATCHなので、送信結果不明時も通知だけを再試行できます。通知本文はアプリが生成した案内文で、投稿本文やTokenは保存しません。
+
+`/zako` のStrategyも返答文を文字列として返し、Executionが既存の `notification_text` に保存します。ResultNotifierにはコマンド名から表示変換関数への対応表を渡し、成功通知だけ保存済み本文からComponents V2と添付画像を準備します。`presenters/zako_result.py` が本文の種別に合わせた画像を選び、既存のInteractionResponderで元返信を編集します。画像は保存せず、typeAでは再試行時に再抽選します。画像はZIP内の `image/zako/` に置きます。履歴モデル・Repository・実行状態の契約は既存のままです。
 
 受付失敗の更新は専用のrecord_intake_failureを使い、実行中・送信中・通知中・配信済み・終端状態を上書きしません。任意の状態を保存できる低水準updateは、業務処理の状態変更には使いません。
 

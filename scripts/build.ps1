@@ -3,6 +3,17 @@
 param()
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$zakoSource = Join-Path $projectRoot 'image/zako'
+$typeADirectory = Join-Path $zakoSource 'typeA'
+$thumbnail = Join-Path $zakoSource 'typeB/thumbnail.png'
+$imageExtensions = @('.png','.jpg','.jpeg','.gif','.webp')
+if (-not (Test-Path -LiteralPath $typeADirectory -PathType Container)) { throw 'Missing zako images: image/zako/typeA' }
+$typeAImages = @(Get-ChildItem -LiteralPath $typeADirectory -File | Where-Object { $_.Extension.ToLowerInvariant() -in $imageExtensions })
+if (-not $typeAImages.Count) { throw 'At least one zako typeA image is required (PNG/JPEG/GIF/WebP)' }
+if (-not (Test-Path -LiteralPath $thumbnail -PathType Leaf)) { throw 'Missing zako image: image/zako/typeB/thumbnail.png' }
+foreach ($image in @($typeAImages) + @(Get-Item -LiteralPath $thumbnail)) {
+    if ($image.Length -eq 0) { throw "Empty zako image: $($image.Name)" }
+}
 $dist = Join-Path $projectRoot 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $dist = (Resolve-Path -LiteralPath $dist).ProviderPath
@@ -18,6 +29,11 @@ try {
     foreach ($module in 'adapters','application','domain','ports') {
         Copy-Item -LiteralPath (Join-Path $projectRoot "lambda/$module") -Destination $package -Recurse
     }
+    $typeATarget = Join-Path $package 'image/zako/typeA'
+    $typeBTarget = Join-Path $package 'image/zako/typeB'
+    New-Item -ItemType Directory -Path $typeATarget,$typeBTarget -Force | Out-Null
+    foreach ($image in $typeAImages) { Copy-Item -LiteralPath $image.FullName -Destination $typeATarget }
+    Copy-Item -LiteralPath $thumbnail -Destination (Join-Path $typeBTarget 'thumbnail.png')
     $zipPath = Join-Path $buildRoot 'lambda.zip'
     $archive = [IO.Compression.ZipFile]::Open($zipPath, [IO.Compression.ZipArchiveMode]::Create)
     try {

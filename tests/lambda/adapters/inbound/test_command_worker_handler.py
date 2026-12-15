@@ -6,6 +6,8 @@ import unittest
 import tests.support.gatcha as fixtures
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+from functools import partial
 from unittest.mock import Mock, patch
 from tests.support.worker_helpers import process
 from composition import worker_service, build_service
@@ -23,9 +25,28 @@ from tests.support.fake_dynamodb import MemoryTable
 from tests.support.interactions import interactions, event_for, TEST_ENV
 from tests.support.diagnostics import JOB, sqs_record
 from tests.support.paths import ROOT
+from tests.support.zako import create_images
+from adapters.outbound.discord.presenters.zako_result import prepare_zako_reply
 
 
 class CommandStrategyTests(CommandStrategyFixture):
+    def test_zako_worker_uses_no_bot_token_gatcha_settings_or_member_mapping(self):
+        request = interaction(name='zako', roles=[])
+        session = Mock()
+        with TemporaryDirectory() as directory, \
+             patch.object(runtime, 'settings', side_effect=AssertionError('gatcha settings')), \
+             patch.object(runtime, 'member_mappings', side_effect=AssertionError('member mappings')), \
+             patch('adapters.outbound.discord.transport.Discord.reply') as reply, \
+             patch.dict(os.environ, {}, clear=True):
+            service = worker_service(self.repositories, session, {SOURCE}, clock=lambda: NOW)
+            service.notifier.renderers['zako'] = partial(prepare_zako_reply, image_root=create_images(directory))
+            process(service, self.message(request))
+            process(service, self.message(request))
+        session.client.assert_not_called()
+        reply.assert_called_once()
+        self.assertEqual(reply.call_args.args[1]['flags'], 32768)
+        self.assertEqual(len(reply.call_args.kwargs['files']), 1)
+
     def test_ping_worker_uses_no_bot_token_gatcha_settings_or_member_mapping(self):
         request = interaction(name='ping', roles=[])
         session = Mock()
