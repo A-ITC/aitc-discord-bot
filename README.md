@@ -52,7 +52,7 @@ PowerShell 7.4 以降、uv、Python 3.13 を使います。AWS CLI v2 はデプ�
 テストは実際の Ed25519 署名と、AWS・Discord 呼び出しのモックを使います。AWS や Discord の実環境を変更しません。ビルドは固定した Linux arm64 向けの依存を使い、`dist/lambda-<SHA256>.zip` を出力します。ZIP の配置・ネイティブライブラリ・固定バージョンは次のコマンドで確認できます。
 
 ```powershell
-uv run --no-project --python 3.13 python .\tests\check_artifact.py <ZIPのパス>
+uv run --no-project --python 3.13 python .\tests\scripts\check_artifact.py <ZIPのパス>
 ```
 
 ## 本番の設定
