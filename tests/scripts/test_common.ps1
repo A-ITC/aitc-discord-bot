@@ -116,9 +116,9 @@ $ErrorActionPreference = 'Stop'
                 return @{id='333333333333333333';name='ping';type=1;description='test';options=@()}
             }
             $config = @{DiscordApplicationId='111111111111111111';AllowedGuildIds=@('222222222222222222')}
-            Sync-PingCommand $config @{} @{name='ping';type=1;description='test';options=@()}
+            Sync-GuildCommand $config @{} @{name='ping';type=1;description='test';options=@()}
             Assert-True ($script:requests.Count -eq 2 -and $script:requests[0] -like 'POST */guilds/*/commands' -and $script:requests[1] -like 'GET */commands/*')
-            Assert-Throws { Sync-PingCommand $config @{} @{name='ping';description='wrong'} } 'differs'
+            Assert-Throws { Sync-GuildCommand $config @{} @{name='ping';description='wrong'} } 'differs'
         }
         Test-Case 'Migration rejects modified, added, and untracked missing commands' {
             $command = @{id='333333333333333333';name='old';type=1;description='old'}

@@ -1,6 +1,6 @@
 # 新規環境へのデプロイ手順
 
-2026-12-05時点のコードを対象とした、空の環境から `/ping`・`/gatcha` を使える状態にする手順です。作業端末はWindows、実行シェルはPowerShell 7.4以降を前提とします。
+空の環境から `/ping`・`/zako`・`/gatcha` を使える状態にする手順です。作業端末はWindows、実行シェルはPowerShell 7.4以降を前提とします。ビルド前に [zakoの画像準備](zako.md#画像の準備) に従い、`image/zako/typeA/` の画像と `image/zako/typeB/thumbnail.png` を配置してください。画像不足時はビルドを停止します。
 
 以下の順序で作業します。
 
@@ -274,8 +274,8 @@ uv run --no-project --python 3.13 python .\tests\scripts\check_artifact.py $arti
 
 | 登録先 | 登録するコマンド |
 | --- | --- |
-| 登録元サーバー | `/ping`、全サブコマンドを含む `/gatcha`、メッセージメニューの `gatcha register` / `gatcha remove` |
-| その他の許可サーバー | `/ping`、`draw` のみを含む `/gatcha` |
+| 登録元サーバー | `/ping`、`/zako`、全サブコマンドを含む `/gatcha`、メッセージメニューの `gatcha register` / `gatcha remove` |
+| その他の許可サーバー | `/ping`、`/zako`、`draw` のみを含む `/gatcha` |
 
 新規環境では `migrate-commands.ps1` のApply／Restoreは使用しません。既存Botの廃止・復元用の手順はREADMEで別途扱います。
 

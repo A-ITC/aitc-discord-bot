@@ -1,6 +1,6 @@
 # 全コマンドの受付・実行と移行
 
-issue #12の実行契約と、issue #19・2026-12-13の設計合意を反映した現行仕様です。`/ping`、`/gatcha`、メッセージメニューの `gatcha register/remove` と未対応コマンドを、同じ受付 → SQS → ワーカーの経路で処理します。Discordの疎通用PING（Interaction type 1）だけは受付で即時に `{"type":1}` を返します。
+issue #12の実行契約と、issue #19・2026-12-13の設計合意、およびissue #16のzakoを反映した現行仕様です。`/ping`、`/zako`、`/gatcha`、メッセージメニューの `gatcha register/remove` と未対応コマンドを、同じ受付 → SQS → ワーカーの経路で処理します。Discordの疎通用PING（Interaction type 1）だけは受付で即時に `{"type":1}` を返します。
 
 ## 受付と時間制限
 
@@ -18,7 +18,7 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 | SQS送信失敗・結果不明 | 「処理が続く可能性」。可能ならRETRY、ワーカーの実行を許容 |
 | ロール・コマンド固有引数が不正 | ワーカーでFAILEDを記録し、元の仮応答を編集。Slash Commandでは公開。業務操作なし |
 | 未対応コマンド | ワーカーでFAILED / unsupported_command、元の返信に利用不可を通知 |
-| 通知結果不明 | NOTIFYINGの同じ通知だけを再試行。業務操作を再実行しない |
+| 通知結果不明 | NOTIFYINGの保存済み本文で通知だけを再試行。業務操作を再実行しない。zakoのtypeA画像は再抽選 |
 
 受付エラーの保存はRUNNING・SENDING・NOTIFYING・DELIVERED・終端状態を上書きしません。Callbackと永続化を一括確定することはできないため、その間の強制停止では処理中表示だけが残り得ます。受付のHTTP結果、投入失敗の理由、および履歴を照合します。ワーカーの実行直前には、Tokenを伏せた検証済みSQS本文をINFOで記録します。[検索方法](diagnostics.md#実行するsqs本文を確認する)
 
@@ -66,6 +66,8 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 `CommandDispatcher.select(name)` が完全一致で Strategy を選びます。`CommandPlanner` は `validate` を呼んで `ExecutionPlan` を組み立て、`CommandWorkerUseCase` が一度だけリースを取得して実行します。Strategyは生のDiscordコマンド辞書・Token・Application ID・SQS形式を受け取りません。各 Strategy が自身の具体的な操作を定義し、汎用Leaf/Branchや別のSubcommand実装へ実行関数を注入しません。GatchaDrawStrategyと自動投稿は同じDeliveryServiceを共有します。手動抽選にはApplication側のReplyDeliveryをコマンドごとに生成し、Domainの外で返信情報を配信ジョブに結び付けます。
 
 pingは管理権限・gatcha設定・SSM・MasterTableを必要とせず、SLASH_COMMANDS_HISTORYだけでQUEUED → RUNNING → NOTIFYING → SUCCESSと進みます。gatchaの入力・権限エラーもコマンド履歴だけを使います。検証済みdrawは従来のGATCHA_HISTORYで配信状態を管理し、結果をコマンド履歴にも反映します。作品を元の公開返信へPATCHした後はSENDING → DELIVERED → SUCCESSと進み、結果リンクの追加通知は行いません。DELIVEREDからの再開では履歴確定だけを再試行します。結果不明時のUNKNOWN、管理・エラー通知だけの再試行は維持します。
+
+zakoもpingと同じ実行状態・公開の元返信を使い、Bot Tokenやガチャ設定には依存しません。Strategyが選んだ返答文を既存の `notification_text` に保存し、通知時に画像を選んでComponents V2と添付画像を1回のPATCHで送ります。通信エラーや送信後の状態保存失敗による再試行でも同じ本文を使い、typeAでは画像だけ再抽選します。画像は履歴へ保存しません。[zakoの仕様・画像準備](zako.md)
 
 ## 既存環境への段階的な導入
 
