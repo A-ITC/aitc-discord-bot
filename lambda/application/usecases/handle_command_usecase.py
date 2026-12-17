@@ -20,18 +20,21 @@ class HandleCommandUseCase:
         self.sleep = sleep
 
     def execute(self, request: HandleCommandInput) -> HandleCommandOutput:
+        # 返信先と、公開範囲に応じた仮応答を用意する。
         job = request.message
         target = {name: job[name] for name in ("id", "application_id", "token")}
         acknowledgement = {"type": 5}
         if not request.public_reply:
             acknowledgement["data"] = {"flags": 64}
-        # Resolve infrastructure only after the initial acknowledgement.
+        # AWS依存を解決する前に仮応答を完了する。
         newly_acknowledged = self.responder.acknowledge(target, acknowledgement)
         history = None
         try:
+            # 履歴を遅延取得し、同じInteractionの受付を一度だけ保存する。
             history = self.history()
             history.receive(request.identity)
         except Exception as error:
+            # 受付失敗を記録し、既存の処理を保護できる場合だけ通知する。
             LOGGER.error("Command receipt could not be saved", extra={
                 "intake_status": "receipt_failed", "exception_type": type(error).__name__})
             notify = newly_acknowledged
@@ -44,6 +47,7 @@ class HandleCommandUseCase:
                     LOGGER.error("Command intake failure could not be saved")
             if notify:
                 try:
+                    # 仮応答済みの元返信を受付失敗の案内へ置き換える。
                     self.responder.reply(target, {
                         "content": "受付処理に失敗しました。時間をおいて再実行してください。",
                         "allowed_mentions": {"parse": []},
@@ -53,18 +57,22 @@ class HandleCommandUseCase:
             return HandleCommandOutput(job["id"], "receipt_failed", newly_acknowledged)
 
         try:
+            # 共通実行処理と、通常処理・再試行で共有する時間予算を用意する。
             service = self.execution()
             budget = self.budget_factory(seconds=15, remaining_millis=self.remaining_millis)
             for attempt in range(3):
                 try:
+                    # 同じ履歴と実行権を使い、完了した操作の再適用を防ぐ。
                     with budget.activate():
                         service.execute(request.command, retry_unexpected=False)
                     return HandleCommandOutput(job["id"], "completed", newly_acknowledged)
                 except Retryable as error:
+                    # 再試行の待機時間が残り予算に収まるかを確認する。
                     LOGGER.warning("Command execution needs a retry", extra={
                         "interaction_id": job["id"], "attempt": attempt + 1})
                     delay = max(0.25 * (2 ** attempt), error.retry_after or 0)
                     if error.retry_after is not None:
+                        # 429の待機時間を守れない場合は、その場での再試行を止める。
                         if attempt == 2 or budget.deadline - budget.clock() < delay + 0.1:
                             LOGGER.error("Rate limit exceeds local retry window; manual recovery is required",
                                          extra={"interaction_id": job["id"]})
@@ -73,20 +81,22 @@ class HandleCommandUseCase:
                         break
                     self.sleep(delay)
         except Retryable:
+            # 通常の時間予算が尽きたら、予約時間での終了処理へ進む。
             pass
         except Exception as error:
-            # Storage/operation outcomes may be unknown; never blindly repeat them.
+            # 操作や保存の成否が不明な障害は、再適用せず手動調査へ回す。
             LOGGER.error("Command execution requires manual review", extra={
                 "interaction_id": job["id"], "exception_type": type(error).__name__})
             return HandleCommandOutput(job["id"], "incomplete", newly_acknowledged)
 
         try:
-            # Preserve active/terminal states; NOTIFYING resumes only its saved result.
+            # 予約時間で安全な失敗通知を試み、通知待ちは保存済み結果だけを送る。
             with self.budget_factory(seconds=5, remaining_millis=self.remaining_millis,
                                      reserve_seconds=2).activate():
                 service.execute(request.command, exhausted=True, retry_unexpected=False)
             return HandleCommandOutput(job["id"], "completed", newly_acknowledged)
         except Exception as error:
+            # 終了処理も完了しなければ、未完了履歴を残して調査を促す。
             LOGGER.error("Command remains incomplete; manual recovery is required", extra={
                 "interaction_id": job["id"], "exception_type": type(error).__name__})
             return HandleCommandOutput(job["id"], "incomplete", newly_acknowledged)

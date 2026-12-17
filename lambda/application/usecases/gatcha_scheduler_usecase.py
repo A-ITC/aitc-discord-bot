@@ -24,6 +24,7 @@ class GatchaSchedulerUseCase:
         self.clock = clock
 
     def execute(self, request: GatchaSchedulerInput) -> GatchaSchedulerOutput:
+        # 予定時刻から5分以内の実行だけを受け付ける。
         stamp = request.scheduled_at
         scheduled_at = int(stamp.timestamp())
         now = int(self.clock())
@@ -31,14 +32,17 @@ class GatchaSchedulerUseCase:
             LOGGER.info("Scheduled posting completed outside the execution window",
                         extra={"scheduled_at": scheduled_at, "queued_count": 0, "result": "outside_window"})
             return GatchaSchedulerOutput(queued=0, result="outside_window")
+        # 予定時刻をJSTの曜日・時刻枠へ変換する。
         local = stamp.astimezone(JST)
         slot = ScheduleSlot(day=local.weekday(), hour=local.hour)
         queued = 0
         for timer in self.timers.list_active():
+            # 許可ギルドかつ対象枠に一致する有効なタイマーを選ぶ。
             if not timer.active or timer.guild_id not in self.guild_ids or slot not in timer.slots:
                 continue
             if timer.channel_id is None or timer.source_guild_id is None:
                 raise ValueError("Active timer must have destination and source")
+            # 同じ投稿先・予定時刻で重複排除できるジョブを作る。
             job_id = hashlib.sha256(f"{timer.guild_id}#{scheduled_at}".encode()).hexdigest()[:24]
             job: ScheduledMessage = {
                 "kind": "scheduled",
@@ -53,6 +57,7 @@ class GatchaSchedulerUseCase:
                 "timer_version": timer.version,
             }
             try:
+                # SQSへ投入し、失敗時は成功済み件数と対象を記録する。
                 self.queue.enqueue(job)
             except Exception:
                 LOGGER.exception("Scheduled command enqueue failed", extra={
@@ -60,6 +65,7 @@ class GatchaSchedulerUseCase:
                 })
                 raise
             queued += 1
+        # 投入件数を記録し、対象なしも正常な結果として返す。
         LOGGER.info("Scheduled posting completed", extra={
             "scheduled_at": scheduled_at, "queued_count": queued, "result": "queued" if queued else "no_targets",
         })
