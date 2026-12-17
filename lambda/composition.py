@@ -17,10 +17,22 @@ def interaction_dependencies(*, remaining_millis=None):
         repositories, _, session = infrastructure()
         return execution_service(repositories, session, set(os.environ["ALLOWED_GUILD_IDS"].split(",")),
                               remaining_millis=remaining_millis)
+    def mail():
+        """問い合わせの保存先と遅延取得するBot通信を組み立てる。"""
+        import os
+        from application.usecases.mail_usecase import MailUseCase
+        from adapters.outbound.discord.mail_gateway import DiscordMailGateway
+        from adapters.outbound.ssm.bot_token_provider import bot_token
+        from adapters.inbound.discord.snowflake import snowflake
+        repositories, _, session = infrastructure()
+        discord = LazyDependency(lambda: Discord(bot_token(session)))
+        return MailUseCase(repositories.mail, DiscordMailGateway(discord),
+            lambda: snowflake(os.environ.get("GATCHA_SOURCE_GUILD_ID")),
+            os.environ["ALLOWED_GUILD_IDS"].split(","), remaining_millis=remaining_millis)
     return InteractionDependencies(IntakeDependencies(
         prepare=prepare, history=lambda: infrastructure()[0].slash_commands_history,
         executor=executor, responder=DiscordInteractionResponder(Discord("")),
-        remaining_millis=remaining_millis))
+        remaining_millis=remaining_millis), mail=mail)
 
 
 def scheduler_usecase(repositories, queue, guild_ids, *, clock=time.time):

@@ -23,3 +23,4 @@ class InteractionDependencies:
     共通コマンドの受付用依存を保持する。
     ルーターが内部で通信クライアントを生成せずに動作できるようにする。"""
     intake: IntakeDependencies
+    mail: Callable[[], object] | None = None

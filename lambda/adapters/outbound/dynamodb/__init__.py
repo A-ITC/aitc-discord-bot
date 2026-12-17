@@ -19,6 +19,8 @@ class GatchaRepositories:
         self.gatcha_history = GatchaHistoryRepository(table=table)
         self.slash_commands_history = SlashCommandsHistoryRepository(table=table)
         self.delivery_locks = DeliveryLockRepository(table=table)
+        from adapters.outbound.dynamodb.mail_repository import MailRepository
+        self.mail = MailRepository(table=table)
 
     def history_for(self, job) -> GatchaHistoryRepository | SlashCommandsHistoryRepository:
         return self.gatcha_history if history_identity(job).is_posting else self.slash_commands_history
