@@ -12,14 +12,14 @@ def interaction_dependencies(*, remaining_millis=None):
     @cache
     def infrastructure():
         return runtime.aws()
-    def execution():
+    def executor():
         import os
         repositories, _, session = infrastructure()
         return execution_service(repositories, session, set(os.environ["ALLOWED_GUILD_IDS"].split(",")),
                               remaining_millis=remaining_millis)
     return InteractionDependencies(IntakeDependencies(
         prepare=prepare, history=lambda: infrastructure()[0].slash_commands_history,
-        execution=execution, responder=DiscordInteractionResponder(Discord("")),
+        executor=executor, responder=DiscordInteractionResponder(Discord("")),
         remaining_millis=remaining_millis))
 
 
@@ -34,7 +34,7 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
                   clock=time.time, choose_work=None, remaining_millis=None):
     from application.services.execution import Execution
     from application.services.result_notifier import ResultNotifier
-    from application.usecases.command_execution_usecase import CommandExecutionUseCase as Service
+    from application.services.command_executor import CommandExecutor as Service
     from application.services.command_planner import CommandPlanner
     from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
@@ -118,7 +118,7 @@ def execution_service(repositories, session, guild_ids, *, remaining_millis=None
     import os
     from application.services.execution import Execution
     from application.services.result_notifier import ResultNotifier
-    from application.usecases.command_execution_usecase import CommandExecutionUseCase as Service
+    from application.services.command_executor import CommandExecutor as Service
     from application.services.command_planner import CommandPlanner
     from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.transport import Discord

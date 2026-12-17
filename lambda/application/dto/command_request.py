@@ -35,7 +35,7 @@ class ReplyTarget(TypedDict):
 
 
 @dataclass(frozen=True, slots=True)
-class HandleCommandInput:
+class CommandRequest:
     """署名・実行先・メッセージ形式の検証を終えた入力。"""
 
     message: CommandMessage = field(repr=False)
@@ -45,7 +45,7 @@ class HandleCommandInput:
 
 
 @dataclass(frozen=True, slots=True)
-class HandleCommandOutput:
+class CommandResult:
     """処理終了・履歴保存失敗・手動復旧が必要な未完了を区別する。"""
 
     job_id: str

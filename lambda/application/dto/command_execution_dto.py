@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Required, TypedDict
 
-from .handle_command_dto import CommandMessage
+from .command_request import CommandMessage
 from domain.errors import InvalidCommand
 from domain.value_objects.command import Command
 from domain.value_objects.command_action import CommandAction

@@ -3,15 +3,15 @@ from dataclasses import replace
 from datetime import datetime, timezone
 import unittest
 from unittest.mock import Mock
-from application.dto.handle_command_dto import HandleCommandInput
+from application.dto.command_request import CommandRequest
 from application.dto.command_execution_dto import CommandExecutionInput, ExecutionPlan
 from adapters.inbound.discord.command_mapper import to_command
 from adapters.inbound.discord.history import message_identity
 from domain.value_objects.command_action import CommandAction
 from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput
 from application.mappers.history_identity_mapper import execution_job, history_identity
-from application.usecases.handle_command_usecase import HandleCommandUseCase
 from application.usecases.command_execution_usecase import CommandExecutionUseCase
+from application.services.command_executor import CommandExecutor
 from application.usecases.gatcha_scheduler_usecase import GatchaSchedulerUseCase
 from domain.entities.gatcha_history import GatchaHistory
 from domain.value_objects.history_status import HistoryStatus as Status
@@ -77,7 +77,7 @@ class MemoryExecution:
         self.record = replace(self.record, status=Status.FAILED, result=result)
 
 
-class HandleCommandUseCaseFixture(unittest.TestCase):
+class CommandExecutionUseCaseFixture(unittest.TestCase):
     def setUp(self):
         self.events = []
         self.history, self.service, self.responder = Mock(), Mock(), Mock()
@@ -85,15 +85,15 @@ class HandleCommandUseCaseFixture(unittest.TestCase):
         self.history.receive.side_effect = lambda *_: self.events.append("receive")
         self.service.execute.side_effect = lambda *_, **__: self.events.append("execute")
         self.factory = Mock(side_effect=lambda: self.events.append("history") or self.history)
-        self.usecase = HandleCommandUseCase(history=self.factory, execution=lambda: self.service, responder=self.responder, sleep=lambda _: None)
-        self.request = HandleCommandInput(message(), message_identity(message()), public_reply=True, command=CommandExecutionInput(message(), to_command(message()["data"]), action=CommandAction("ping", "")))
+        self.usecase = CommandExecutionUseCase(history=self.factory, executor=lambda: self.service, responder=self.responder, sleep=lambda _: None)
+        self.request = CommandRequest(message(), message_identity(message()), public_reply=True, command=CommandExecutionInput(message(), to_command(message()["data"]), action=CommandAction("ping", "")))
 
     def execute_with_failure(self):
-        with self.assertLogs("application.usecases.handle_command_usecase", "ERROR"):
+        with self.assertLogs("application.usecases.command_execution_usecase", "ERROR"):
             return self.usecase.execute(self.request)
 
 
-class CommandExecutionUseCaseFixture(unittest.TestCase):
+class CommandExecutorFixture(unittest.TestCase):
     def setUp(self):
         self.message = message()
         self.job = execution_job(self.message, CommandAction("ping", ""))
@@ -106,7 +106,7 @@ class CommandExecutionUseCaseFixture(unittest.TestCase):
         self.notifier.send.side_effect = self.notify
         self.delivery, self.history = Mock(), Mock()
         self.execution_for = Mock(return_value=self.execution)
-        self.usecase = CommandExecutionUseCase(execution_for=self.execution_for,
+        self.usecase = CommandExecutor(execution_for=self.execution_for,
             delivery=self.delivery, dispatcher=self.dispatcher, notifier=self.notifier,
             command_history=self.history, clock=lambda: NOW)
 

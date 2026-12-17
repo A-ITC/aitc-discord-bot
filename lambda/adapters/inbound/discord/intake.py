@@ -1,6 +1,6 @@
 """Translate the HTTP command to the common receipt use case."""
-from application.dto.handle_command_dto import HandleCommandInput
-from application.usecases.handle_command_usecase import HandleCommandUseCase
+from application.dto.command_request import CommandRequest
+from application.usecases.command_execution_usecase import CommandExecutionUseCase
 from application.mappers.history_identity_mapper import history_identity
 from adapters.inbound.discord.command_input import command_input
 from adapters.inbound.http.responses import RequestError
@@ -13,10 +13,10 @@ def accept(interaction, config, receipt, dependencies):
         message = dependencies.prepare(interaction, config)
     except ValueError:
         raise RequestError(400, "invalid_command_context") from None
-    usecase = HandleCommandUseCase(history=dependencies.history, execution=dependencies.execution,
+    usecase = CommandExecutionUseCase(history=dependencies.history, executor=dependencies.executor,
                                   responder=dependencies.responder,
                                   remaining_millis=dependencies.remaining_millis)
-    usecase.execute(HandleCommandInput(message, history_identity(receipt),
+    usecase.execute(CommandRequest(message, history_identity(receipt),
         public_reply=message["data"]["type"] == ApplicationCommandType.CHAT_INPUT.value,
         command=command_input(message)))
     return None

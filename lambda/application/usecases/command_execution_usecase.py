@@ -1,238 +1,103 @@
-"""1件のコマンドを選択し、実行権・履歴・業務操作・通知を調整する。"""
-from collections.abc import Callable
+"""コマンドの受付から最終返信までを同じ呼び出しで管理する。"""
 import logging
 import time
 
-from application.dto.command_execution_dto import (
-    CommandContext, CommandExecutionInput, CommandExecutionOutput, ExecutionPlan,
-)
-from application.errors import (
-    ExternalOperationRejected, InvalidCommand, Retryable, UnknownDelivery, UnsupportedCommand,
-)
-from application.mappers.history_identity_mapper import execution_job, history_identity
-from domain.value_objects.history_identity import HistoryIdentity
-from domain.entities.gatcha_history import GatchaHistory
-from domain.value_objects.history_status import HistoryStatus as Status
-from ports.command_history import CommandHistory
-from ports.command_worker import CommandDispatcher, ResultNotifier, WorkDelivery
-from ports.execution import CommandExecution
-from domain.errors import RejectionReason
+from application.dto.command_request import CommandRequest, CommandResult
+from application.support.time_budget import TimeBudget
+from domain.errors import Retryable
 
 LOGGER = logging.getLogger(__name__)
 
 
 class CommandExecutionUseCase:
-    """入力の形式検証は受信境界、引数・権限の意味の検証はStrategyの責務。"""
+    """コマンドの仮応答・受付・実行・再試行・最終返信を一括して管理する。"""
+    def __init__(self, *, history, executor, responder, remaining_millis=None,
+                 budget_factory=TimeBudget, sleep=time.sleep):
+        self.history = history
+        self.executor = executor
+        self.responder = responder
+        self.remaining_millis = remaining_millis
+        self.budget_factory = budget_factory
+        self.sleep = sleep
 
-    def __init__(self, *, execution_for: Callable[[HistoryIdentity], CommandExecution],
-                 delivery: WorkDelivery, dispatcher: CommandDispatcher,
-                 notifier: ResultNotifier, command_history: CommandHistory,
-                 clock: Callable[[], float] = time.time):
-        self.execution_for = execution_for
-        self.delivery = delivery
-        self.dispatcher = dispatcher
-        self.notifier = notifier
-        self.command_history = command_history
-        self.clock = clock
-
-    def execute(self, request: CommandExecutionInput, *, exhausted=False,
-                retry_unexpected=True) -> CommandExecutionOutput:
-        # ジョブ種別と、共通実行に必要な正規化済み入力を確認する。
-        job = request.job
-        if job.get("kind") not in ("command", "scheduled"):
-            raise ValueError("Unsupported worker message")
-        failure = request.failure
-        if job["kind"] == "command" and request.action is None:
-            raise ValueError("Command input requires a normalized action")
-        if job["kind"] == "command" and failure is None and request.command is None:
-            raise ValueError("Command input requires a normalized command or a failure")
-        # 入力拒否・利用者コマンド・定時投稿に応じて実行計画を作る。
-        if failure is not None:
-            plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
-        elif job.get("kind") == "command":
-            try:
-                plan = self.dispatcher.execute(CommandContext(job, request.command, request.action,
-                                                             message_menu=request.message_menu))
-            except InvalidCommand as error:
-                failure = error
-                plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
-        elif job["kind"] == "scheduled":
-            plan = ExecutionPlan(job, lambda execution: self.delivery.deliver(job, execution), posting=True)
-        # 対象の履歴に結び付く実行状態を取得し、計画を処理する。
-        job = plan.job
-        execution = self.execution_for(history_identity(job))
-        retry_required = True
+    def execute(self, request: CommandRequest) -> CommandResult:
+        # 返信先と、公開範囲に応じた仮応答を用意する。
+        job = request.message
+        target = {name: job[name] for name in ("id", "application_id", "token")}
+        acknowledgement = {"type": 5}
+        if not request.public_reply:
+            acknowledgement["data"] = {"flags": 64}
+        # AWS依存を解決する前に仮応答を完了する。
+        newly_acknowledged = self.responder.acknowledge(target, acknowledgement)
+        history = None
         try:
-            self._process(plan, execution, failure, exhausted=exhausted,
-                          retry_unexpected=retry_unexpected)
-            retry_required = False
-        finally:
-            # 定時投稿の結果を記録し、手動drawの状態をコマンド履歴へ反映する。
-            if request.job["kind"] == "scheduled":
-                self._log_scheduled_outcome(execution, retry_required=retry_required)
-            if plan.posting and job["action"]["sub_command"] == "draw":
-                record = execution.read()
-                if record is not None:
-                    values = {"status": record.status}
-                    if record.lease_until is not None:
-                        values["leaseUntil"] = record.lease_until
-                    if record.result is not None:
-                        values["result"] = record.result
-                    self.command_history.update_pending(execution.identity,
-                        after_delivery=isinstance(record, GatchaHistory) and record.posted_message_id is not None, **values)
-        return CommandExecutionOutput(job_id=job["id"])
+            # 履歴を遅延取得し、同じInteractionの受付を一度だけ保存する。
+            history = self.history()
+            history.receive(request.identity)
+        except Exception as error:
+            # 受付失敗を記録し、既存の処理を保護できる場合だけ通知する。
+            LOGGER.error("Command receipt could not be saved", extra={
+                "intake_status": "receipt_failed", "exception_type": type(error).__name__})
+            notify = newly_acknowledged
+            if history is not None:
+                try:
+                    notify = history.record_intake_failure(request.identity, retry=False,
+                        result="intake_failure") and notify
+                except Exception:
+                    notify = False
+                    LOGGER.error("Command intake failure could not be saved")
+            if notify:
+                try:
+                    # 仮応答済みの元返信を受付失敗の案内へ置き換える。
+                    self.responder.reply(target, {
+                        "content": "受付処理に失敗しました。時間をおいて再実行してください。",
+                        "allowed_mentions": {"parse": []},
+                    }, timeout=2)
+                except Exception:
+                    LOGGER.error("Command intake error notification failed")
+            return CommandResult(job["id"], "receipt_failed", newly_acknowledged)
 
-    @staticmethod
-    def _log_scheduled_outcome(execution, *, retry_required):
-        # 結果の観測失敗で、元の処理結果や再試行判断を変えない。
         try:
-            record = execution.read()
-        except Exception:
-            LOGGER.exception("Scheduled command outcome could not be read")
-            return
-        if record is None:
-            LOGGER.warning("Scheduled command outcome is unavailable")
-            return
-        # 保存済みの状態と今回の再試行要否から、ログの理由・レベルを決める。
-        reason = record.result
-        if reason is None:
-            reason = "completed" if record.status == Status.SUCCESS else (
-                "retry_requested" if retry_required else None)
-        level = (logging.ERROR if record.status == Status.UNKNOWN else
-                 logging.INFO if record.status.is_terminal else logging.WARNING)
-        LOGGER.log(level, "Scheduled command processing ended", extra={
-            "business_status": record.status.value, "reason": reason, "retry_required": retry_required,
-        })
-
-    @staticmethod
-    def _no_operation(execution):
-        # 入力拒否の計画では、業務操作を行わず失敗通知へ進む。
-        return None
-
-    def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure, *,
-                 exhausted=False, retry_unexpected=True):
-        # 現在の履歴を読み、再開または新規実行の可否を判定する。
-        job = plan.job
-        now = int(self.clock())
-        record = execution.read()
-        if record is not None:
-            if record.status.is_terminal:
-                # 完了済み・成否不明の操作は繰り返さない。
-                if record.status == Status.UNKNOWN:
-                    LOGGER.error("Delivery result remains unknown; manual review is required",
-                                 extra={"business_status": "UNKNOWN", "reason": record.result})
-                return
-            if record.status == Status.NOTIFYING:
-                # 業務操作を再実行せず、保存済み結果の通知だけを再開する。
-                self.notifier.send(job, execution)
-                return
-            if record.status == Status.DELIVERED:
-                # 配信済みなら、Discordへ再送せず履歴確定だけを行う。
-                self._finish_delivery(job, execution)
-                return
-            if record.status in (Status.SENDING, Status.DETAILS_SENDING):
-                # 送信中の実行を保護し、中断後は成否不明として再送を止める。
-                if record.lease_until is None:
-                    raise ValueError("Sending history must have a lease")
-                if now <= record.lease_until:
-                    raise Retryable("delivery_in_progress")
-                reason = ("worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
-                          else "worker_interrupted_during_send")
-                execution.unknown(reason)
-                LOGGER.error("Send lease expired; delivery result is unknown and requires manual review",
-                             extra={"business_status": "UNKNOWN", "reason": reason})
-                return
-        # 条件付きで実行権を取得し、他の呼び出しとの二重実行を防ぐ。
-        if execution.claim(now) is None:
-            current = execution.read()
-            if current is None or not current.status.is_terminal:
-                raise Retryable("job_busy")
-            return
-        # 実行期限切れは業務操作に進まず、必要に応じて期限切れを通知する。
-        if now > job["deadline"]:
-            if plan.posting and job["action"]["sub_command"] == "auto":
-                execution.expire()
-            else:
-                execution.begin_notification("処理期限を過ぎたため実行できませんでした。時間をおいて再実行してください。",
-                    Status.EXPIRED, result="deadline_exceeded")
-                self.notifier.send(job, execution)
-            return
-        try:
-            # 予算切れ・入力拒否を先に処理し、実行可能な計画だけを動かす。
-            if exhausted:
-                raise InvalidCommand("処理を完了できませんでした。時間をおいて再実行してください。")
-            if failure is not None:
-                raise failure
-            text = plan.run(execution)
-            # 配信は履歴を確定し、それ以外は操作結果を保存して通知する。
-            if plan.posting:
-                current = execution.read()
-                if current is not None and current.status == Status.DELIVERED:
-                    self._finish_delivery(job, execution)
-            else:
-                execution.begin_notification(text, Status.SUCCESS, result="completed")
-                self.notifier.send(job, execution)
-        except UnknownDelivery:
-            # Discordへの送信成否が不明なら、UNKNOWNで再送を防ぐ。
-            execution.unknown("discord_delivery_unknown")
-            LOGGER.exception("Discord delivery result is unknown; manual review is required",
-                             extra={"business_status": "UNKNOWN"})
+            # 共通実行処理と、通常処理・再試行で共有する時間予算を用意する。
+            service = self.executor()
+            budget = self.budget_factory(seconds=15, remaining_millis=self.remaining_millis)
+            for attempt in range(3):
+                try:
+                    # 同じ履歴と実行権を使い、完了した操作の再適用を防ぐ。
+                    with budget.activate():
+                        service.execute(request.command, retry_unexpected=False)
+                    return CommandResult(job["id"], "completed", newly_acknowledged)
+                except Retryable as error:
+                    # 再試行の待機時間が残り予算に収まるかを確認する。
+                    LOGGER.warning("Command execution needs a retry", extra={
+                        "interaction_id": job["id"], "attempt": attempt + 1})
+                    delay = max(0.25 * (2 ** attempt), error.retry_after or 0)
+                    if error.retry_after is not None:
+                        # 429の待機時間を守れない場合は、その場での再試行を止める。
+                        if attempt == 2 or budget.deadline - budget.clock() < delay + 0.1:
+                            LOGGER.error("Rate limit exceeds local retry window; manual recovery is required",
+                                         extra={"interaction_id": job["id"]})
+                            return CommandResult(job["id"], "incomplete", newly_acknowledged)
+                    if attempt == 2 or budget.timeout(delay + 0.1) < delay + 0.1:
+                        break
+                    self.sleep(delay)
         except Retryable:
-            # 安全に再開できる状態だけを再試行待ちへ戻す。
-            current = execution.read()
-            if current is not None and current.status in (Status.RUNNING, Status.SENDING):
-                execution.retry()
-            raise
-        except (ExternalOperationRejected, InvalidCommand) as error:
-            # 通知待ちの結果を保護し、確定した拒否理由を案内文へ変換する。
-            current = execution.read()
-            if current is not None and current.status == Status.NOTIFYING:
-                raise
-            if isinstance(error, InvalidCommand):
-                LOGGER.info("Command was rejected", exc_info=True, extra={"business_status": "FAILED"})
-                text = str(error)
-            else:
-                LOGGER.exception("External operation was rejected",
-                                 extra={"business_status": "FAILED", "reason": error.reason.value})
-                text = {
-                    RejectionReason.AUTHENTICATION_FAILED: "Botの認証に失敗しました。管理者はBot Tokenの設定を確認してください。",
-                    RejectionReason.ACCESS_DENIED: "Discordの権限・チャンネル設定を確認してください。",
-                    RejectionReason.NOT_FOUND: "Discordの対象チャンネル・メッセージが見つかりません。設定を確認してください。",
-                    RejectionReason.INVALID_REQUEST: "Discordが送信内容を受け付けませんでした。管理者はBotの送信形式とエラーログを確認してください。",
-                }.get(error.reason, "Discord APIの処理に失敗しました。管理者はエラーログを確認してください。")
-            # 自動投稿は失敗を確定し、利用者コマンドは元返信へ理由を通知する。
-            if plan.posting and job["action"]["sub_command"] == "auto":
-                execution.fail_automatic()
-            else:
-                result = "invalid_command" if isinstance(error, InvalidCommand) else "not_delivered"
-                if exhausted:
-                    result = "retry_exhausted"
-                if isinstance(error, UnsupportedCommand):
-                    result = "unsupported_command"
-                execution.begin_notification(text, Status.FAILED, result=result)
-                self.notifier.send(job, execution)
-        except Exception:
-            # 予期しない障害は、送信状態と呼び出し元の再試行方針に従って保護する。
-            current = execution.read()
-            if current is not None and current.status == Status.SENDING:
-                execution.unknown("storage_or_worker_failure_after_send_started")
-                LOGGER.exception("Failure after send started; delivery result is unknown and requires manual review",
-                                 extra={"business_status": "UNKNOWN"})
-                return
-            if current is not None and current.status == Status.RUNNING:
-                if retry_unexpected:
-                    execution.retry()
-                else:
-                    execution.unknown("operation_or_storage_outcome_unknown")
-            raise
+            # 通常の時間予算が尽きたら、予約時間での終了処理へ進む。
+            pass
+        except Exception as error:
+            # 操作や保存の成否が不明な障害は、再適用せず手動調査へ回す。
+            LOGGER.error("Command execution requires manual review", extra={
+                "interaction_id": job["id"], "exception_type": type(error).__name__})
+            return CommandResult(job["id"], "incomplete", newly_acknowledged)
 
-    def _finish_delivery(self, job, execution: CommandExecution):
-        # 自動投稿は配信完了をそのまま確定する。
-        if job["action"]["sub_command"] == "auto":
-            execution.complete_delivery()
-            return
-        # 手動drawは配信済みメッセージの保存を確認してから確定する。
-        record = execution.read()
-        if not isinstance(record, GatchaHistory) or record.posted_message_id is None:
-            raise ValueError("Incomplete delivery state")
-        execution.complete_delivery()
+        try:
+            # 予約時間で安全な失敗通知を試み、通知待ちは保存済み結果だけを送る。
+            with self.budget_factory(seconds=5, remaining_millis=self.remaining_millis,
+                                     reserve_seconds=2).activate():
+                service.execute(request.command, exhausted=True, retry_unexpected=False)
+            return CommandResult(job["id"], "completed", newly_acknowledged)
+        except Exception as error:
+            # 終了処理も完了しなければ、未完了履歴を残して調査を促す。
+            LOGGER.error("Command remains incomplete; manual recovery is required", extra={
+                "interaction_id": job["id"], "exception_type": type(error).__name__})
+            return CommandResult(job["id"], "incomplete", newly_acknowledged)

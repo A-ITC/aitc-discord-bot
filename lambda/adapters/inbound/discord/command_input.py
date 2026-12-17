@@ -1,6 +1,6 @@
 """Minimal flat command envelopes. No business interpretation at intake."""
 import time
-from application.dto.handle_command_dto import CommandData, CommandMessage
+from application.dto.command_request import CommandData, CommandMessage
 
 from adapters.inbound.discord.command_mapper import flatten_command_data, flat_command_data
 from adapters.shared.discord.validation import interaction_token

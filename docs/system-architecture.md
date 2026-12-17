@@ -51,7 +51,7 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名・許可Guild・共通形式を検証します。全コマンドはAWS SDKの初期化前にCallback APIで「処理中」を通知し、その後履歴保存・共通実行処理・最終返信を行います。元のHTTPリクエストには本文なしの202を返します。
 
    受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、全コマンドとも共通実行処理で結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
-2. 受付はDiscordの階層と引数型を検証して名前を平坦化し、CommandExecutionInputへ変換します。共通のCommandExecutionUseCaseがStrategyの引数・権限検証、claim、操作、通知を調整します。`GatchaQueueConsumer`は引き続きSQSをポーリングし、定時投稿と切替前の残存commandを同じ共通処理へ渡します。
+2. 受付はDiscordの階層と引数型を検証して名前を平坦化し、CommandExecutionInputへ変換します。CommandExecutionUseCaseが仮応答から最終返信までを管理し、共通サービスのCommandExecutorがStrategyの引数・権限検証、claim、操作、通知を担当します。`GatchaQueueConsumer`は引き続きSQSをポーリングし、定時投稿と切替前の残存commandを同じ共通処理へ渡します。
 3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、既存のSQSへ投入します。
 4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`GATCHA_HISTORY|...`）を読み書きします。コマンド履歴は別のキー種別（`SLASH_COMMANDS_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取とSQS送信だけ、受付・ワーカーはObjectTableのGet/Query/Put/Update/Deleteを許可します。受付にはSQS送信権限・キューURLを持たせません。
 5. 受付・ワーカーは必要なgatcha業務操作でのみParameter Store SecureStringからBot Tokenを復号取得します。ping・入力拒否・通知のみの再試行では取得しません。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。

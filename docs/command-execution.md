@@ -4,7 +4,7 @@ issue #29により、`/ping`・`/zako`・`/homeru`・全gatchaサブコマンド
 
 ## 受付と時間制限
 
-署名・Application ID・許可ギルド・共通形式・コマンド階層・引数の型を検証して平坦化します。`HandleCommandUseCase`はCallback APIへtype=5の仮応答を送ってから、遅延解決した履歴へreceiveし、`CommandExecutionUseCase`でStrategyから最終返信まで処理します。HTTPからSQS用worker_inputは呼びません。初回Callback前にAWS SDK・SSM・Bot Token・作品データは取得しません。接続確認のtype=1だけは即時PONGです。
+署名・Application ID・許可ギルド・共通形式・コマンド階層・引数の型を検証して平坦化します。`CommandExecutionUseCase`がSlash Command・メッセージメニューの受付から最終返信までを管理します。Callback APIへのtype=5仮応答、遅延解決した履歴へのreceive、共通サービス`CommandExecutor`によるStrategy実行・最終返信と、その再試行・終了処理を一つのユースケースで調整します。HTTPからSQS用worker_inputは呼びません。初回Callback前にAWS SDK・SSM・Bot Token・作品データは取得しません。接続確認のtype=1だけは即時PONGです。
 
 Slash Commandは公開返信、メッセージメニューはflags=64の本人限定返信を維持します。仮応答後は同じ元返信を編集し、元のHTTPリクエストには処理終了後に空の202を返します。HTTP応答後のバックグラウンド処理は行いません。
 
@@ -68,7 +68,7 @@ Bot Token・MasterTable・ガチャ用依存は必要時にだけ解決します
 
 値の意味は各 Strategy が検証します。例えば曜日が文字列であっても未対応値なら拒否し、hourは整数の0〜23のみを許可します。boolや文字列から整数への暗黙変換は行いません。メッセージメニューは `target_id` を `options["message_id"]` へ変換し、メニュー由来という情報を安全な実行コンテキストへ渡します。Slash Command からの register/remove は引き続き拒否します。
 
-`CommandDispatcher.select(name)` が完全一致で Strategy を選びます。`CommandPlanner` は `validate` を呼んで `ExecutionPlan` を組み立て、`CommandExecutionUseCase` が一度だけリースを取得して実行します。Strategyは生のDiscordコマンド辞書・Token・Application ID・SQS形式を受け取りません。各 Strategy が自身の具体的な操作を定義し、汎用Leaf/Branchや別のSubcommand実装へ実行関数を注入しません。GatchaDrawStrategyと自動投稿は同じDeliveryServiceを共有します。手動抽選にはApplication側のReplyDeliveryをコマンドごとに生成し、Domainの外で返信情報を配信ジョブに結び付けます。
+`CommandDispatcher.select(name)` が完全一致で Strategy を選びます。`CommandPlanner` は `validate` を呼んで `ExecutionPlan` を組み立て、`CommandExecutor` が一度だけリースを取得して実行します。Strategyは生のDiscordコマンド辞書・Token・Application ID・SQS形式を受け取りません。各 Strategy が自身の具体的な操作を定義し、汎用Leaf/Branchや別のSubcommand実装へ実行関数を注入しません。GatchaDrawStrategyと自動投稿は同じDeliveryServiceを共有します。手動抽選にはApplication側のReplyDeliveryをコマンドごとに生成し、Domainの外で返信情報を配信ジョブに結び付けます。
 
 pingは管理権限・gatcha設定・SSM・MasterTableを必要とせず、SLASH_COMMANDS_HISTORYだけでQUEUED → RUNNING → NOTIFYING → SUCCESSと進みます。gatchaの入力・権限エラーもコマンド履歴だけを使います。検証済みdrawは従来のGATCHA_HISTORYで配信状態を管理し、結果をコマンド履歴にも反映します。作品を元の公開返信へPATCHした後はSENDING → DELIVERED → SUCCESSと進み、結果リンクの追加通知は行いません。DELIVEREDからの再開では履歴確定だけを再試行します。結果不明時のUNKNOWN、管理・エラー通知だけの再試行は維持します。
 

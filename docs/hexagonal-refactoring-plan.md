@@ -157,9 +157,9 @@ issue #19 の `adapters/inbound/lambda/` は、Python の予約語と同名の�
 | `discord_bot/interaction_types.py` | `adapters/inbound/discord/interaction_parser.py` | Discord 数値種別と options 構造を検証する。受信用 Enum は shared から参照する |
 | `discord_bot/interactions.py` | `adapters/shared/json_codec.py`、`adapters/inbound/discord/interaction_parser.py`、`interaction_router.py` | 重複JSONキー・非有限値の拒否は shared、JSON解析は parser、プロトコルPING／対応Interactionの判定とHTTPエラー変換は router へ分ける |
 | `discord_bot/responses.py` | `adapters/inbound/http/responses.py`、`adapters/outbound/discord/interaction_responder.py` | `RequestError` と HTTP レスポンス生成は inbound。Discord の応答ペイロード生成は outbound へ移す。未使用ヘルパーは参照を調べて削除する |
-| `discord_bot/commands/intake.py` | `application/usecases/handle_command_usecase.py` | 仮応答→受付履歴→キュー投入→失敗時の通知・履歴保護を一つのユースケースとして保つ。HTTPのエラー型は application の結果・例外へ置き換え、inbound で変換する |
-| `application/usecases/*.py` | 既存の3ファイルを利用 | `HandleCommandUseCase`、`CommandExecutionUseCase`、`GatchaSchedulerUseCase` を定義。名前だけのラッパーを新たに積み重ねない |
-| `application/dto/handle_command_dto.py`、`command_execution_dto.py` | 同じ場所 | 外部イベントから分離した入力・結果を定義する。AWS event／HTTP response を直接DTOにしない |
+| `discord_bot/commands/intake.py` | `application/usecases/command_execution_usecase.py` | 仮応答→受付履歴→キュー投入→失敗時の通知・履歴保護を一つのユースケースとして保つ。HTTPのエラー型は application の結果・例外へ置き換え、inbound で変換する |
+| `application/usecases/*.py` | 既存の3ファイルを利用 | `CommandExecutionUseCase`、`DiscordPingUseCase`、`GatchaSchedulerUseCase` を定義。共通実行管理は `application/services/command_executor.py` に配置。名前だけのラッパーを新たに積み重ねない |
+| `application/dto/command_request.py`、`command_execution_dto.py` | 同じ場所 | 外部イベントから分離した入力・結果を定義する。AWS event／HTTP response を直接DTOにしない |
 | `application/dto/gatcha_scheduler_usecase.py` | `application/dto/gatcha_scheduler_dto.py` | 他のDTOと命名を揃え、解析済み日時と投入件数等を定義する |
 
 受付ユースケースの入力には、形式検証済みのコマンド階層・実行者情報・返信先・時刻情報を渡す。管理権限やコマンド固有の意味の検証は worker 側に残す。初回仮応答より前に AWS SDK の初期化・履歴アクセス・SQS投入を行わない。
@@ -173,7 +173,7 @@ issue #19 の `adapters/inbound/lambda/` は、Python の予約語と同名の�
 | `discord_bot/commands/history.py` | `adapters/inbound/discord/command_mapper.py`、`application/mappers/command_history_mapper.py` | Discord階層から安全な操作経路を抽出する処理と、履歴識別情報を組み立てる処理を分ける。HTTPの `RequestError` を内側へ持ち込まない |
 | `discord_bot/commands/identity.py` | `domain/value_objects/history_identity.py`、`application/mappers/history_identity_mapper.py` | 不変の識別情報・`is_posting`／`mode` は domain。`from_job` の新旧メッセージ解析は mapper へ出し、domain から messages を import しない |
 | `discord_bot/commands/replies.py` | `application/dto/reply_target.py` | `ReplyTarget` と一時的な返信情報の抽出をまとめる。Token を domain の識別情報や履歴保存へ混ぜない |
-| `discord_bot/commands/service.py` | `application/usecases/command_execution_usecase.py`、`adapters/inbound/sqs/legacy_job_mapper.py` | Service の共通実行管理を worker usecase の本体にする。JSON／新旧形式判定・旧 action の階層化は受信境界に出す |
+| `discord_bot/commands/service.py` | `application/services/command_executor.py`、`adapters/inbound/sqs/legacy_job_mapper.py` | Service の共通実行管理を worker usecase の本体にする。JSON／新旧形式判定・旧 action の階層化は受信境界に出す |
 | `discord_bot/commands/execution.py` | `application/services/execution.py`、`ports/history_store.py` | `Execution` と `HistoryStore` の契約を分離。リース・条件付き状態遷移の順序を維持する |
 | `discord_bot/commands/notification.py` | `application/services/result_notifier.py`、`application/policies/deadlines.py` | 保存結果の再通知・完了確定は service。期限は policy、Webhookのpayload・PATCHは responder adapter に委ねる |
 | `discord_bot/gatcha/jobs.py` | `application/dto/jobs.py`、`adapters/inbound/sqs/message_decoder.py`、`legacy_job_mapper.py` | `Job` 系のデータ契約、wire形式の検証、旧ジョブから内部入力への変換を分ける。`HistoryIdentity` の便宜的な再exportは撤去する |
@@ -253,7 +253,7 @@ DTOの移動直後は `PreparedWork.payload` を互換のため保持できる�
 | 配信履歴の `list_recent_successes` | `ports/history_store.py` の配信履歴用契約 | 共通状態管理用のHistoryStoreと、配信履歴照会用の契約を区別して定義する |
 | `discord_bot/bootstrap.py` | `composition.py`、`adapters/outbound/sqs/job_queue.py`、`adapters/outbound/ssm/bot_token_provider.py` | グラフ組立て・遅延生成はcomposition、`SqsJobQueue` の通信はadapter、SSMのToken取得は専用adapterへ分ける |
 | `discord_bot/gatcha/runtime.py` | `composition.py`、`adapters/outbound/sqs/job_queue.py`、`message_encoder.py` | 環境変数読込・boto3セッション／Repository生成・キャッシュはcomposition。送信・JSON化・遅延指定はSQS adapterへ出す |
-| `discord_bot/config.py` | `composition.py`、`application/dto/handle_command_dto.py`、`adapters/shared/discord/identifiers.py` | `from_environment` と検証はcomposition、内側へ渡す実行先制限等は設定DTO。公開鍵は署名検証adapterへ渡し、SNOWFLAKE定数のためだけにconfigを参照しない |
+| `discord_bot/config.py` | `composition.py`、`application/dto/command_request.py`、`adapters/shared/discord/identifiers.py` | `from_environment` と検証はcomposition、内側へ渡す実行先制限等は設定DTO。公開鍵は署名検証adapterへ渡し、SNOWFLAKE定数のためだけにconfigを参照しない |
 | `lambda/composition.py` | 同じ場所 | 受付・worker・scheduler用の3つのbuild関数を用意する。必要になった依存だけ解決し、import時に外部I/Oしない |
 | `discord_bot/__init__.py`、`commands/__init__.py`、`gatcha/__init__.py` | 参照解消後に旧パッケージごと撤去 | 新パッケージ側へ最小の `__init__.py` を置く。旧名での再exportを恒久的に残さない |
 
@@ -283,7 +283,7 @@ DTOの移動直後は `PreparedWork.payload` を互換のため保持できる�
 
 ```mermaid
 flowchart LR
-    IN[Inbound adapter] --> UC[CommandExecutionUseCase]
+    IN[Inbound adapter] --> UC[CommandExecutor]
     UC --> DP[CommandDispatcher]
     DP --> GS[GatchaStrategy]
     GS --> CG[GatchaChannelGroupStrategy]
@@ -336,7 +336,7 @@ issue #19 の配置を厳密に維持するなら、Strategyの役割を**外部
 ### 段階3: メッセージ変換とユースケースを分離する
 
 1. DTOを定義し、messages／jobs／history／interactionsの変換処理を境界へ出す。
-2. 受付の `accept` を `HandleCommandUseCase`、共通Serviceを `CommandExecutionUseCase` に移す。
+2. 受付の `accept` を `CommandExecutionUseCase`、共通Serviceを `CommandExecutor` に移す。
 3. Schedulerの日時解析と業務手順を分離して `GatchaSchedulerUseCase` を実装する。
 4. 外部形式が変わらないことを既存の新旧メッセージ例で確認する。
 

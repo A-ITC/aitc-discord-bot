@@ -19,7 +19,7 @@ def dispatch(request, config):
         dispatch.last_job = command.job
     service = Mock()
     service.execute.side_effect = capture
-    dependencies = replace(dependencies, intake=replace(dependencies.intake, execution=lambda: service))
+    dependencies = replace(dependencies, intake=replace(dependencies.intake, executor=lambda: service))
     return _dispatch(request, config, dependencies)
 
 

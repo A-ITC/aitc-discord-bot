@@ -104,7 +104,7 @@ fields @timestamp, requestId, business_status, reason, retry_required
 
 ## HTTPコマンドの未完了履歴と手動復旧
 
-新規HTTPコマンドにはSQS再配送・DLQ回収がありません。HTTP 202は処理結果の成功を保証しません。受付ログで次を検索し、Lambdaのタイムアウト・REPORT・実際のDiscord返信と照合します。HandleCommandUseCaseは任意の例外本文を出さずexception_typeを記録します。
+新規HTTPコマンドにはSQS再配送・DLQ回収がありません。HTTP 202は処理結果の成功を保証しません。受付ログで次を検索し、Lambdaのタイムアウト・REPORT・実際のDiscord返信と照合します。CommandExecutionUseCaseは任意の例外本文を出さずexception_typeを記録します。
 
 ```text
 fields @timestamp, requestId, message, interaction_id, attempt, exception_type
@@ -114,7 +114,7 @@ fields @timestamp, requestId, message, interaction_id, attempt, exception_type
 
 1. `SLASH_COMMANDS_HISTORY|<実行Guild ID>`をQueryし、対象時刻・Interaction IDの履歴を確認します。QUEUED/RETRY/NOTIFYING、リース期限を過ぎたRUNNING/SENDING、UNKNOWNを調査対象にします。完了ログのない呼び出しは履歴がない場合もあります。定期的な自動検出ジョブは今回追加しません。
 2. drawは対応するGATCHA_HISTORYも確認します。実行中リース（80秒）が残る処理に介入せず、Discordの実返信、作品・設定のrevisionと履歴を突き合わせます。RUNNING中断では管理操作の反映済み／未反映が分からないため、単にリース切れを理由に再適用しません。UNKNOWNやSENDINGの状態を機械的にRETRYへ戻しません。
-3. 同じInteractionを安全に再開できるのは、元入力・返信Tokenを安全に保持しており、期限内で、履歴から再開可能と確認できる場合です。共通のCommandExecutionUseCaseを通し、NOTIFYINGは保存本文の通知だけ、DELIVEREDは確定だけを行います。既存SQSメッセージは同じID・期限・本文で扱い、IDを変更して再投入しません。HTTP再送は回復手段として保証されません。
+3. 同じInteractionを安全に再開できるのは、元入力・返信Tokenを安全に保持しており、期限内で、履歴から再開可能と確認できる場合です。共通のCommandExecutorを通し、NOTIFYINGは保存本文の通知だけ、DELIVEREDは確定だけを行います。既存SQSメッセージは同じID・期限・本文で扱い、IDを変更して再投入しません。HTTP再送は回復手段として保証されません。
 4. Tokenは履歴に保存しないため、終了済みHTTP呼び出しのTokenを履歴から復元できません。Tokenがない／通知期限切れなら同じ返信の再編集はできません。管理者が実状態を確認し、必要な未反映操作だけを新しいコマンドで実行します。通知だけの失敗で業務操作をやり直しません。
 5. UNKNOWNは実状態と保存履歴を手動で調査し、成否を確認してから個別に扱います。調査中は履歴の削除・初期化を避けます。手動調査での履歴更新・コマンド再実行は運用者の判断とし、本PRから実行しません。
 

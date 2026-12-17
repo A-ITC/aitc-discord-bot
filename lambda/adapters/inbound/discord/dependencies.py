@@ -12,7 +12,7 @@ class IntakeDependencies:
     履歴はファクトリーで渡し、初回応答前のAWS初期化を避けられる。"""
     prepare: Callable[[dict, object], dict]
     history: Callable[[], CommandHistory]
-    execution: Callable[[], object]
+    executor: Callable[[], object]
     responder: InteractionResponder
     remaining_millis: Callable[[], int] | None = None
 

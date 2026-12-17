@@ -8,9 +8,9 @@
 sequenceDiagram
     participant D as Discord
     participant H as 受付Lambda
-    participant U as HandleCommandUseCase
+    participant U as CommandExecutionUseCase
     participant DB as DynamoDB
-    participant E as CommandExecutionUseCase
+    participant E as CommandExecutor
     participant S as Strategy・配信・通知
     D->>H: 署名付きPOST /interactions
     H->>H: 署名・実行元・共通形式を検証
@@ -49,7 +49,7 @@ sequenceDiagram
     participant L as 定時起動Lambda
     participant Q as SQS
     participant W as ワーカーLambda
-    participant E as CommandExecutionUseCase
+    participant E as CommandExecutor
     T->>L: 毎正時のscheduled_time
     L->>Q: 該当する投稿先のkind=scheduled
     Q->>W: イベントソースマッピング
@@ -67,7 +67,7 @@ Interaction type=1は署名と形式を検証した後、AWS・Callback・共通
 
 ## 参照先
 
-- [受付ユースケース](../lambda/application/usecases/handle_command_usecase.py)
-- [共通実行管理](../lambda/application/usecases/command_execution_usecase.py)
+- [受付ユースケース](../lambda/application/usecases/command_execution_usecase.py)
+- [共通実行管理](../lambda/application/services/command_executor.py)
 - [共通入力変換](../lambda/adapters/inbound/discord/command_input.py)
 - [SQSメッセージ仕様](message.md)

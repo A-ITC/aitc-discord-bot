@@ -324,9 +324,9 @@ SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS �
 | --- | --- |
 | [stateful.template.yaml](../stateful.template.yaml) | 通常キュー・DLQ・保持期間・RedrivePolicy |
 | [template.yaml](../template.yaml) | Lambda・キューのイベントソースマッピング・Scheduler |
-| [handle_command_dto.py](../lambda/application/dto/handle_command_dto.py) | コマンド本文の型 |
+| [command_request.py](../lambda/application/dto/command_request.py) | コマンド本文の型 |
 | [command_execution_dto.py](../lambda/application/dto/command_execution_dto.py) | 自動投稿本文とワーカー入力・内部実行データの型 |
-| [handle_command_usecase.py](../lambda/application/usecases/handle_command_usecase.py) | 仮応答・受付履歴・コマンド投入の順序 |
+| [command_execution_usecase.py](../lambda/application/usecases/command_execution_usecase.py) | 受付から仮応答・履歴保存・実行・再試行・最終返信までの管理 |
 | [gatcha_scheduler_usecase.py](../lambda/application/usecases/gatcha_scheduler_usecase.py) | 自動投稿の生成条件と ID・時刻の生成 |
 | [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | JSON 化と SendMessage のパラメーター |
 | [composition.py](../lambda/composition.py) | 送信元ごとの依存生成と送信遅延の指定 |
