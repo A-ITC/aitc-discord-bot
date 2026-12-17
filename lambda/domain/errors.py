@@ -9,7 +9,9 @@ class UnsupportedCommand(InvalidCommand):
     pass
 
 class Retryable(Exception):
-    pass
+    def __init__(self, reason="retryable", *, retry_after=None):
+        super().__init__(reason)
+        self.retry_after = retry_after
 
 class UnknownDelivery(Exception):
     pass

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from functools import partial
 from unittest.mock import Mock, patch
 from tests.support.worker_helpers import process
-from composition import worker_service, build_service
+from composition import execution_service, build_service
 from adapters import aws_runtime as runtime
 from tests.support.gatcha import interaction, SOURCE, NOW, add_work, job, APP, DEST
 from tests.support.command_strategies import CommandStrategyFixture
@@ -38,7 +38,7 @@ class CommandStrategyTests(CommandStrategyFixture):
              patch.object(runtime, 'member_mappings', side_effect=AssertionError('member mappings')), \
              patch('adapters.outbound.discord.transport.Discord.reply') as reply, \
              patch.dict(os.environ, {}, clear=True):
-            service = worker_service(self.repositories, session, {SOURCE}, clock=lambda: NOW)
+            service = execution_service(self.repositories, session, {SOURCE}, clock=lambda: NOW)
             service.notifier.renderers['zako'] = partial(prepare_zako_reply, image_root=create_images(directory))
             process(service, self.message(request))
             process(service, self.message(request))
@@ -54,7 +54,7 @@ class CommandStrategyTests(CommandStrategyFixture):
              patch.object(runtime, 'member_mappings', side_effect=AssertionError('member mappings')), \
              patch('adapters.outbound.discord.transport.Discord.reply') as reply, \
              patch.dict(os.environ, {}, clear=True):
-            service = worker_service(self.repositories, session, {SOURCE}, clock=lambda: NOW)
+            service = execution_service(self.repositories, session, {SOURCE}, clock=lambda: NOW)
             process(service, self.message(request))
             process(service, self.message(request))
         session.client.assert_not_called()
@@ -71,7 +71,7 @@ class CommandStrategyTests(CommandStrategyFixture):
         messages = [old, self.message(interaction(name='ping')), automatic, {'kind': 'other'}, draw]
         records = [{'messageId': str(index), 'eventSource': 'aws:sqs', 'body': json.dumps(value)} for index, value in enumerate(messages)]
         with patch.object(runtime, 'aws', return_value=(self.repositories, None, None)), \
-             patch('composition.worker_service', return_value=self.service), \
+             patch('composition.execution_service', return_value=self.service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE):
             self.assertEqual(command_worker_handler.lambda_handler({'Records': records}, None),
                              {'batchItemFailures': [{'itemIdentifier': '0'}, {'itemIdentifier': '3'}]})
@@ -90,7 +90,7 @@ class CommandStrategyTests(CommandStrategyFixture):
                    for index, body in enumerate(bodies)]
         service = Mock()
         with patch.object(runtime, 'aws', return_value=(self.repositories, None, None)), \
-             patch('composition.worker_service', return_value=service), \
+             patch('composition.execution_service', return_value=service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE):
             self.assertEqual(command_worker_handler.lambda_handler({'Records': records}, None), {'batchItemFailures': [
                 {'itemIdentifier': str(index)} for index in range(len(bodies) - 1)]})
@@ -104,17 +104,17 @@ class LoggingBoundaryTests(unittest.TestCase):
         service = build_service(repositories, transport.Discord("test-token"), Mock(), SOURCE, {SOURCE},
                                 "https://example.com", clock=lambda: NOW)
         with patch.object(runtime, "aws", return_value=(repositories, queue, None)), \
-             patch("composition.worker_service", return_value=service), \
-             patch("adapters.inbound.sqs.messages.time.time", return_value=NOW), \
+             patch("composition.execution_service", return_value=service), \
+             patch("adapters.inbound.discord.command_input.time.time", return_value=NOW), \
              patch.dict(os.environ, GATCHA_QUEUE_URL="queue", ALLOWED_GUILD_IDS=SOURCE), \
              patch.object(transport, "request", side_effect=[(204, b""), (200, b"{}")]), \
              self.assertLogs(level="INFO") as captured:
             self.assertEqual(interactions.lambda_handler(event_for(interaction(name="ping")), None)["statusCode"], 202)
-            body = queue.send_message.call_args.kwargs["MessageBody"]
+            body = json.dumps(prepare(interaction(name="ping"), Config(APP, b"", frozenset({SOURCE})), now=NOW))
+            queue.send_message.assert_not_called()
             self.assertEqual(command_worker_handler.lambda_handler({"Records": [sqs_record(body)]}, None), {"batchItemFailures": []})
         self.assertEqual([r.getMessage() for r in captured.records], [
-            "Command intake completed", "Interaction request completed", "SQS message execution started",
-            "Result notification completed",
+            "Result notification completed", "Interaction request completed", "SQS message execution started",
             "Command batch processing completed",
         ])
         for record in captured.records:
@@ -134,7 +134,7 @@ class LoggingBoundaryTests(unittest.TestCase):
         service = Mock()
         batch = [sqs_record(json.dumps(message)), sqs_record("{", "invalid-record")]
         with patch.object(runtime, "aws", return_value=(None, None, None)), \
-             patch("composition.worker_service", return_value=service), \
+             patch("composition.execution_service", return_value=service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="INFO") as captured:
             self.assertEqual(command_worker_handler.lambda_handler({"Records": batch}, None),
                              {"batchItemFailures": [{"itemIdentifier": "invalid-record"}]})
@@ -153,7 +153,7 @@ class LoggingBoundaryTests(unittest.TestCase):
         service.execute.side_effect = Retryable("preparation_budget")
         event = {"Records": [sqs_record(json.dumps(message))]}
         with patch.object(runtime, "aws", return_value=(None, None, None)), \
-             patch("composition.worker_service", return_value=service), \
+             patch("composition.execution_service", return_value=service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="INFO") as captured:
             for _ in range(2):
                 self.assertEqual(command_worker_handler.lambda_handler(event, None),
@@ -178,7 +178,7 @@ class LoggingBoundaryTests(unittest.TestCase):
             self.assertEqual(request.job, message)
         service.execute.side_effect = execute
         with patch.object(runtime, "aws", return_value=(None, None, None)), \
-             patch("composition.worker_service", return_value=service), \
+             patch("composition.execution_service", return_value=service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="INFO") as captured:
             self.assertEqual(command_worker_handler.lambda_handler({"Records": [sqs_record(json.dumps(message))]}, None),
                              {"batchItemFailures": []})
@@ -191,7 +191,7 @@ class LoggingBoundaryTests(unittest.TestCase):
         message["unexpected"] = secret
         service = Mock()
         with patch.object(runtime, "aws", return_value=(None, None, None)), \
-             patch("composition.worker_service", return_value=service), \
+             patch("composition.execution_service", return_value=service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="INFO") as captured:
             self.assertEqual(command_worker_handler.lambda_handler({"Records": [sqs_record(json.dumps(message))]}, None),
                              {"batchItemFailures": [{"itemIdentifier": "sqs-record"}]})
@@ -216,7 +216,7 @@ class LoggingBoundaryTests(unittest.TestCase):
             service = Mock()
             service.execute.side_effect = Retryable(reason)
             with self.subTest(reason=reason), patch.object(runtime, "aws", return_value=(None, None, None)), \
-                 patch("composition.worker_service", return_value=service), patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), \
+                 patch("composition.execution_service", return_value=service), patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), \
                  self.assertLogs(level="WARNING") as captured:
                 self.assertEqual(command_worker_handler.lambda_handler({"Records": [sqs_record(json.dumps(message))]}, None),
                                  {"batchItemFailures": [{"itemIdentifier": "sqs-record"}]})
@@ -251,7 +251,7 @@ class DiscordLoggingTests(unittest.TestCase):
         message["token"] = interaction_secret
         with patch.object(transport, "HTTPSConnection", return_value=connection), \
              patch.object(runtime, "aws", return_value=(None, None, None)), \
-             patch("composition.worker_service", return_value=service), \
+             patch("composition.execution_service", return_value=service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="WARNING") as captured:
             self.assertEqual(command_worker_handler.lambda_handler({"Records": [sqs_record(json.dumps(message))]}, None),
                              {"batchItemFailures": [{"itemIdentifier": "sqs-record"}]})

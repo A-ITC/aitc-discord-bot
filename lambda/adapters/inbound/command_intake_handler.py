@@ -39,8 +39,9 @@ def lambda_handler(event, context):
         verify_request(event, body, VERIFY_KEY)
         # 5. JSON を解析し、重複キー・不正な数値・Interaction の種別を検証する。
         interaction = parse_interaction(body)
-        # 6. 接続確認 PING に即時応答するか、共通受付へ委譲して仮応答・履歴保存・SQS 投入を行う。
-        result = dispatch(interaction, CONFIG, interaction_dependencies())
+        # 6. 接続確認 PING に即時応答するか、仮応答・履歴保存・共通実行・最終返信を行う。
+        result = dispatch(interaction, CONFIG, interaction_dependencies(
+            remaining_millis=getattr(context, "get_remaining_time_in_millis", None)))
         # 7. Callback 済みなら空の 202、同期応答なら結果を JSON の 200 として返す。
         if result is None:
             status, reason = 202, "acknowledged"

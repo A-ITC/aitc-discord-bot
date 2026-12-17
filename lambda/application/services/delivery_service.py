@@ -9,7 +9,7 @@ from ports.gatcha import SourceStore, WorkStore, TimerStore, WorkPublisher
 from ports.delivery import DeliveryHistory, DeliveryLocks
 from ports.execution import DeliveryExecution
 from application.services.work_preparer import WorkPreparer
-from application.dto.command_worker_dto import ExecutionJob, ScheduledMessage
+from application.dto.command_execution_dto import ExecutionJob, ScheduledMessage
 
 
 class DeliveryService:

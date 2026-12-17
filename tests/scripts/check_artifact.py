@@ -17,7 +17,9 @@ def check(path):
                          "ports/execution.py", "ports/delivery.py", "domain/value_objects/source_info.py",
                          "adapters/outbound/discord/gateway.py",
                          "adapters/inbound/sqs/scheduled_message.py",
-                         "application/usecases/command_worker_usecase.py", "domain/value_objects/command.py",
+                         "application/services/command_executor.py", "domain/value_objects/command.py",
+                         "application/usecases/command_execution_usecase.py",
+                         "adapters/inbound/discord/command_input.py",
                          "domain/strategies/command_dispatcher.py", "domain/strategies/strategy.py",
                          "domain/strategies/ping_strategy.py",
                          "domain/strategies/zako_strategy.py", "domain/services/zako_rules.py",
@@ -35,6 +37,9 @@ def check(path):
             assert archive.getinfo(name).file_size > 0, f"Empty zako image: {name}"
         assert not any(name.startswith("discord_bot/") for name in names)
         assert "adapters/inbound/sqs/jobs.py" not in names
+        assert "application/usecases/command_intake_usecase.py" not in names
+        assert "application/usecases/command_worker_usecase.py" not in names
+        assert "application/usecases/handle_command_usecase.py" not in names
         assert "application/support/diagnostics.py" not in names
         native = []
         versions = {}

@@ -1,5 +1,5 @@
 """Connect a selected domain strategy to execution, keeping tokens in application."""
-from application.dto.command_worker_dto import ExecutionPlan
+from application.dto.command_execution_dto import ExecutionPlan
 from application.mappers.history_identity_mapper import execution_job
 from application.dto.reply_target import reply_target
 from domain.value_objects.command import CommandContext

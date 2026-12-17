@@ -13,7 +13,14 @@ from tests.support.fake_dynamodb import MemoryTable
 
 
 def dispatch(request, config):
-    return _dispatch(request, config, interaction_dependencies())
+    from dataclasses import replace
+    dependencies = interaction_dependencies()
+    def capture(command, **_):
+        dispatch.last_job = command.job
+    service = Mock()
+    service.execute.side_effect = capture
+    dependencies = replace(dependencies, intake=replace(dependencies.intake, executor=lambda: service))
+    return _dispatch(request, config, dependencies)
 
 
 APP, GUILD, CHANNEL = '111111111111111111', '222222222222222222', '333333333333333333'
@@ -62,7 +69,7 @@ class CommandHistoryFixture(unittest.TestCase):
         return self.repositories.slash_commands_history.find_by_job(history_job(request))
 
     def queued_job(self):
-        return json.loads(self.queue.send_message.call_args.kwargs['MessageBody'])
+        return dispatch.last_job
 
     def draw(self):
         request = interaction('gatcha', [{'type': 1, 'name': 'draw'}])

@@ -1,5 +1,5 @@
 """Validate the Scheduler message selected by kind."""
-from application.dto.command_worker_dto import ScheduledMessage
+from application.dto.command_execution_dto import ScheduledMessage
 from adapters.inbound.discord.snowflake import snowflake
 
 

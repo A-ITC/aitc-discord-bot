@@ -42,7 +42,7 @@ class ArchitectureRegressionTests(ArchitectureRegressionFixture):
 
 
 class GatchaCommandTests(CommandFixture):
-    def test_intake_defers_public_draw_and_delays_worker_until_ack(self):
+    def test_intake_defers_public_draw_without_queueing(self):
         from composition import interaction_dependencies
         from adapters.inbound.discord.interactions import dispatch
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
@@ -50,11 +50,11 @@ class GatchaCommandTests(CommandFixture):
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), \
              patch('adapters.outbound.discord.transport.Discord.acknowledge', return_value=True) as callback, \
-             patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
+             patch.dict(os.environ, GATCHA_QUEUE_URL='queue', ALLOWED_GUILD_IDS=SOURCE, GATCHA_SOURCE_GUILD_ID=SOURCE):
             result = dispatch(request, Config(APP, b'0' * 32, frozenset({SOURCE})), interaction_dependencies())
         self.assertIsNone(result)
         self.assertEqual(callback.call_args.args[1], {'type': 5})
-        self.assertEqual(queue.send_message.call_args.kwargs['DelaySeconds'], 3)
+        queue.send_message.assert_not_called()
 
 
 class ParsingParserConvertsAllThreeLevelsAndNestedOptionsTests(InteractionTypeParsingFixture):

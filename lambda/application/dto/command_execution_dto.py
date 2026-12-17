@@ -1,9 +1,9 @@
-"""ワーカーの検証済み入力、Strategyコンテキスト、実行計画と処理結果。"""
+"""HTTP・SQS共通の検証済み入力、Strategyコンテキスト、実行計画と結果。"""
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Required, TypedDict
 
-from .command_intake_dto import CommandMessage
+from .command_request import CommandMessage
 from domain.errors import InvalidCommand
 from domain.value_objects.command import Command
 from domain.value_objects.command_action import CommandAction
@@ -52,14 +52,14 @@ class ScheduledMessage(TypedDict):
     timer_version: str
 
 
-type WorkerJob = CommandMessage | ScheduledMessage
+type ExecutionInputJob = CommandMessage | ScheduledMessage
 
 
 @dataclass(frozen=True, slots=True)
-class CommandWorkerInput:
+class CommandExecutionInput:
     """受信境界で形式検証済みの1件。SQSのRecordsやJSON文字列は渡さない。"""
 
-    job: WorkerJob = field(repr=False)
+    job: ExecutionInputJob = field(repr=False)
     command: Command | None = None
     failure: InvalidCommand | None = field(default=None, repr=False)
     message_menu: bool = False
@@ -67,7 +67,7 @@ class CommandWorkerInput:
 
 
 @dataclass(frozen=True, slots=True)
-class CommandWorkerOutput:
+class CommandExecutionOutput:
     """1件の処理完了。業務上の成功・失敗は履歴に記録する。
 
     再試行が必要な場合はこの結果を返さず、例外を呼び出し元へ伝える。

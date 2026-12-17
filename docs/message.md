@@ -1,6 +1,6 @@
 # SQS メッセージ仕様
 
-利用者のコマンドと自動投稿は、同じ `GatchaQueue` を経由してコマンド処理 Lambda に渡します。この文書は、リポジトリのコードと CloudFormation 定義に基づく送受信の契約です。
+新規の利用者コマンドは受付Lambda内で実行します。`GatchaQueue` は自動投稿と、切替前に投入されたcommandの互換処理に使用します。この文書は、リポジトリのコードと CloudFormation 定義に基づく送受信の契約です。
 
 受け付ける本文は、`kind: "command"` または `kind: "scheduled"` の JSON オブジェクトです。両方ともメッセージの `version` は持ちません。`kind` で種別を判定し、それぞれの本文形式を検証します。旧形式の識別・互換変換は設けません。
 
@@ -10,7 +10,8 @@
 flowchart LR
     Discord[Discord Interaction] --> API[API Gateway]
     API --> Intake[受付 Lambda]
-    Intake -->|command| Queue[GatchaQueue]
+    Intake -->|直接実行| Result[Discord 結果通知・公開投稿]
+    Legacy[切替前のcommand] -.-> Queue[GatchaQueue]
     EventBridge[EventBridge Scheduler] --> Scheduler[定時起動 Lambda]
     Scheduler -->|scheduled| Queue
     Queue -->|イベントソースマッピング| Worker[コマンド処理 Lambda]
@@ -23,15 +24,13 @@ SQS から見た送信元・受信先は次のとおりです。`<StackName>` �
 
 | 役割 | Lambda 物理名 | メッセージ種別・処理 |
 | --- | --- | --- |
-| 送信元 | `<StackName>-command-intake` | Discord の Slash Command・メッセージメニュー等を受け付け、`command` を送信 |
+| 旧送信元 | `<StackName>-command-intake` | issue #29以前の残存commandのみ。現在の受付は送信しない |
 | 送信元 | `<StackName>-gatcha-scheduler` | 毎正時の対象タイマーを確認し、`scheduled` を送信 |
 | 受信先 | `<StackName>-command-worker` | 両種別を受信し、コマンド実行または自動投稿を処理 |
 
-### コマンドの送信タイミング
+### コマンドの互換受信
 
-受付 Lambda は、署名・Application ID・許可サーバー・共通形式に加え、Discord のコマンド階層、引数名の重複、引数の型タグと値の整合性を検証します。コマンド名を平坦化し、引数の型タグを取り除きます。これらの形式が不正なら、仮応答・履歴保存・SQS 送信前に HTTP 400 で拒否します。Discord に仮応答（Slash Commandは公開、メッセージメニューは本人向け）を返し、受付履歴を保存した後、1 回の Interaction につき 1 件を SQS に送ります。管理権限や曜日・時刻などの意味の検証はワーカー側で行います。
-
-`/ping` も同じ経路を通ります。Discord の接続確認用 PING（Interaction の `type: 1`）は受付で同期応答するため、SQS には送りません。
+受付は平坦なコマンド入力を `adapters/inbound/discord/command_input.py` で生成し、SQSを通さず共通実行DTOへ変換します。ワーカーも同じ変換を再利用し、切替前の `kind=command` を受信できます。以下のcommand形式は維持します。接続確認PINGはAWSを使わず即時PONGを返します。
 
 ### 自動投稿の送信タイミング
 
@@ -325,9 +324,9 @@ SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS �
 | --- | --- |
 | [stateful.template.yaml](../stateful.template.yaml) | 通常キュー・DLQ・保持期間・RedrivePolicy |
 | [template.yaml](../template.yaml) | Lambda・キューのイベントソースマッピング・Scheduler |
-| [command_intake_dto.py](../lambda/application/dto/command_intake_dto.py) | コマンド本文の型 |
-| [command_worker_dto.py](../lambda/application/dto/command_worker_dto.py) | 自動投稿本文とワーカー入力・内部実行データの型 |
-| [command_intake_usecase.py](../lambda/application/usecases/command_intake_usecase.py) | 仮応答・受付履歴・コマンド投入の順序 |
+| [command_request.py](../lambda/application/dto/command_request.py) | コマンド本文の型 |
+| [command_execution_dto.py](../lambda/application/dto/command_execution_dto.py) | 自動投稿本文とワーカー入力・内部実行データの型 |
+| [command_execution_usecase.py](../lambda/application/usecases/command_execution_usecase.py) | 受付から仮応答・履歴保存・実行・再試行・最終返信までの管理 |
 | [gatcha_scheduler_usecase.py](../lambda/application/usecases/gatcha_scheduler_usecase.py) | 自動投稿の生成条件と ID・時刻の生成 |
 | [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | JSON 化と SendMessage のパラメーター |
 | [composition.py](../lambda/composition.py) | 送信元ごとの依存生成と送信遅延の指定 |

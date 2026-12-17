@@ -4,18 +4,23 @@ from functools import cache
 from adapters import aws_runtime as runtime
 
 
-def interaction_dependencies():
+def interaction_dependencies(*, remaining_millis=None):
     from adapters.inbound.discord.dependencies import IntakeDependencies, InteractionDependencies
-    from adapters.inbound.sqs.messages import prepare
+    from adapters.inbound.discord.command_input import prepare
     from adapters.outbound.discord.transport import Discord
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
-    from adapters.outbound.sqs.job_queue import SqsJobQueue
     @cache
     def infrastructure():
         return runtime.aws()
+    def executor():
+        import os
+        repositories, _, session = infrastructure()
+        return execution_service(repositories, session, set(os.environ["ALLOWED_GUILD_IDS"].split(",")),
+                              remaining_millis=remaining_millis)
     return InteractionDependencies(IntakeDependencies(
         prepare=prepare, history=lambda: infrastructure()[0].slash_commands_history,
-        queue=SqsJobQueue(lambda: infrastructure()[1]), responder=DiscordInteractionResponder(Discord(""))))
+        executor=executor, responder=DiscordInteractionResponder(Discord("")),
+        remaining_millis=remaining_millis))
 
 
 def scheduler_usecase(repositories, queue, guild_ids, *, clock=time.time):
@@ -29,7 +34,7 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
                   clock=time.time, choose_work=None, remaining_millis=None):
     from application.services.execution import Execution
     from application.services.result_notifier import ResultNotifier
-    from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
+    from application.services.command_executor import CommandExecutor as Service
     from application.services.command_planner import CommandPlanner
     from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
@@ -108,12 +113,12 @@ def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)
     })
 
 
-def worker_service(repositories, session, guild_ids, *, remaining_millis=None, clock=time.time):
-    """Build a worker without fetching tokens, mappings or gatcha settings for ping."""
+def execution_service(repositories, session, guild_ids, *, remaining_millis=None, clock=time.time):
+    """Build shared execution without fetching tokens, mappings or gatcha settings for ping."""
     import os
     from application.services.execution import Execution
     from application.services.result_notifier import ResultNotifier
-    from application.usecases.command_worker_usecase import CommandWorkerUseCase as Service
+    from application.services.command_executor import CommandExecutor as Service
     from application.services.command_planner import CommandPlanner
     from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.transport import Discord

@@ -288,7 +288,7 @@ JSON例の時刻とIDは説明用です。Discord送信とDynamoDB更新は一�
 
 ## 主なアクセスパターンと保持
 
-`repositories/DynamoRepository` の共通処理が強い整合性の読み取り、Queryのページング、管理世代を比較した保存を担当します。Scanやインデックスは使いません。ワーカーは種別別Repositoryを通じて作品・設定・履歴を読み書きし、定時起動Lambdaは `TimerRepository.list_active`、受付Lambdaはコマンド履歴のPut・UpdateとSQS送信を行います。受付LambdaのDynamoDB権限は `SLASH_COMMANDS_HISTORY|*` のみに限定します。
+`repositories/DynamoRepository` の共通処理が強い整合性の読み取り、Queryのページング、管理世代を比較した保存を担当します。Scanやインデックスは使いません。受付・ワーカーは種別別Repositoryを通じて作品・設定・履歴を読み書きし、定時起動Lambdaは `TimerRepository.list_active` とSQS送信を行います。受付はObjectTableのGet/Query/Put/Update/DeleteとMasterTableのDISCORD#読取を許可し、SQS送信権限は持ちません。
 
 TTLや定期削除はありません。登録元・作品の解除は無効化、タイマー停止は停止世代の保存です。ロックは解放時に削除し、履歴は処理後も残ります。`leaseUntil` と `until` はアプリケーション上の判定時刻です。旧クールダウンの `COOLDOWN#` アイテムが残っていても参照・更新せず、抽選を制限しません。
 
