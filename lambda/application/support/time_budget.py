@@ -12,12 +12,15 @@ class TimeBudget:
     """配信準備と通信で共有する、単調増加時計に基づく時間予算。
     Lambdaの残り時間から状態保存用の余裕を確保し、処理期限を決める。
     有効化した範囲で予算を共有し、超過時は再試行可能な例外を送出する。"""
-    def __init__(self, seconds=35, *, remaining_millis=None, clock=time.monotonic):
+    def __init__(self, seconds=35, *, remaining_millis=None, reserve_seconds=10, clock=time.monotonic):
         available = seconds
         if remaining_millis is not None:
-            available = min(available, max(0, remaining_millis() / 1000 - 10))
+            available = min(available, max(0, remaining_millis() / 1000 - reserve_seconds))
         self.clock = clock
         self.deadline = clock() + available
+        parent = _active_budget.get()
+        if parent is not None:
+            self.deadline = min(self.deadline, parent.deadline)
 
     def check(self):
         if self.clock() >= self.deadline:

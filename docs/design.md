@@ -1,5 +1,7 @@
 # aitc-discord-bot サーバーレス実行基盤設計
 
+本書は初期ping版の設計記録です。現行の全コマンドは受付Lambda内で仮応答・履歴保存・共通実行・最終返信を行います。定時投稿と残存commandの互換受信のみSQSワーカーを使います。現行の権限・時間制限・移行は [コマンド実行仕様](command-execution.md) を参照してください。
+
 本書は `/ping` 初期版の設計を保存したものです。現在の受付・応答・依存関係・Lambda名は [全コマンドの受付・実行と移行](command-execution.md) を参照してください。以下の同期Pong・DBなしの仕様は現行仕様ではありません。現在は `/ping` を含む全コマンドの履歴をDynamoDBの `SLASH_COMMANDS_HISTORY` に記録します。gatchaコマンド・DynamoDB・SQS・配信ワーカー・Scheduler・実行時Token取得については [gatcha設計と運用](gatcha.md) を参照してください。以下の「DB・キューなし」「実行系のToken取得なし」は初期 `/ping` の範囲を示します。
 
 Slash Command を API Gateway HTTP API と AWS Lambda で処理する。

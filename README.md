@@ -2,7 +2,7 @@
 
 指定したDiscordサーバーの `/ping`、`/zako`、`/homeru`、`/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。Slash Commandは成功・エラーともコマンドへの公開返信で返します。`/ping` は `Pong!`、`/zako` はランダムな文と画像、`/homeru` はランダムなほめ言葉、`/gatcha draw` は選択した登録元の作品を返信に表示します。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
-[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、仮応答を送ってから履歴保存・SQS投入を行います。Slash Commandは公開の「処理中」表示を結果に置き換え、メッセージメニューの応答は本人向けです。pingのPongもワーカーで生成します。ワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
+[設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、仮応答を送ってから履歴保存・共通実行処理・最終返信を行います。Slash Commandは公開の「処理中」表示を結果に置き換え、メッセージメニューの応答は本人向けです。pingのPongも受付Lambda内の共通実行処理で生成します。受付とワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
 
 [gatchaの仕様・コマンド・導入手順](docs/gatcha.md) に、管理者ロール、登録元チャンネル、JSTの投稿枠、Bot所有のメンバー対応表、失敗時の扱いをまとめています。
 
@@ -20,7 +20,10 @@
 flowchart LR
     Discord --> API[API Gateway] --> Intake[受付Lambda]
     Intake -->|仮応答: Slash Commandは公開| Discord
-    Intake --> Queue[SQS] --> Worker[コマンド処理Lambda]
+    Intake -->|共通実行処理で最終返信| Discord
+    Intake --> Master[MasterTable]
+    Intake --> SSM[Parameter Store]
+    Queue[SQS] --> Worker[コマンド処理Lambda]
     Intake --> Object[ObjectTable]
     Scheduler[定時起動Lambda] --> Queue
     Scheduler --> Object
@@ -36,7 +39,7 @@ Lambdaのhandlerは `command_intake_handler.py`（HTTP受付）、`command_worke
 
 DynamoDBへの読み書きは `lambda/adapters/outbound/dynamodb/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロックの6つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
 
-メンバーIDの逆引きは `MemberMappingRepository` が別テーブルの `MasterTable` を直接参照します。Web側の逆引きAPI・API ID・SigV4呼び出しは使用しません。
+受付・ワーカーのメンバーIDの逆引きは `MemberMappingRepository` が別テーブルの `MasterTable` を直接参照します。Web側の逆引きAPI・API ID・SigV4呼び出しは使用しません。
 
 ## コード構成
 
@@ -107,7 +110,7 @@ statefulスタックの適用完了後、アプリ側のテスト・Linux arm64 
 
 アプリ側はstatefulスタックの `MasterTableName`、`MasterTableArn`、`GatchaTableName`、`GatchaTableArn`、`GatchaQueueUrl`、`GatchaQueueArn`、`GatchaDeadLetterQueueUrl` を読み、CloudFormationパラメーターへ渡します。適用時も現在の出力と変更セットの値を照合します。statefulスタックが未適用・更新中、または必要な出力が不足している場合は停止します。通常のコード更新ではアプリ側だけをデプロイできます。
 
-全コマンドの非同期処理は、version属性を持たない、平坦なコマンドdataを使うcommand形式とscheduled形式に対応した受付・Scheduler・ワーカーを組み合わせて更新します。旧形式SQSジョブの受信互換は設けません。関数の論理IDは維持し、物理名は `<StackName>-command-intake` / `<StackName>-command-worker` へ変更します。
+全コマンドは受付Lambda内で直接実行します。定時投稿と切替前の残存commandはSQSワーカーで処理し、共通の実行管理・履歴・claimを使います。command decoderは維持し、テーブル・キュー・関数の論理ID・物理名は変更しません。移行・切り戻しとcold/warm計測は [実行仕様](docs/command-execution.md) を参照してください。
 
 通常のデプロイは Discord 側の Endpoint URL・コマンド・旧 Bot のプロセスを変更しません。更新時の旧テンプレートと旧パラメーターは、アプリ側が `dist/deploy-<ID>/previous-*`、stateful側が `dist/deploy-stateful-<ID>/previous-*` に保存します。以前の ZIP も保持するため、障害時はこれらを使って CloudFormation から前の構成へ戻します。ロググループはスタック削除後も保持します。
 

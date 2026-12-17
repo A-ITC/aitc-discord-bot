@@ -111,23 +111,29 @@ Resources:
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt FunctionLogGroup.Arn
 
-        - PolicyName: EnqueueGatcha
+        - PolicyName: ExecuteCommands
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !Ref GatchaQueueArn
-        - PolicyName: RecordSlashCommands
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
                 Resource: !Ref GatchaTableArn
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParameterName}'
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition:
+                  StringEquals:
+                    'kms:ViaService': !Sub 'ssm.${AWS::Region}.${AWS::URLSuffix}'
+                    'kms:EncryptionContext:PARAMETER_ARN': !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParameterName}'
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Ref MasterTableArn
                 Condition:
                   ForAllValues:StringLike:
-                    dynamodb:LeadingKeys: ['SLASH_COMMANDS_HISTORY|*']
+                    dynamodb:LeadingKeys: ['DISCORD#*']
 
   InteractionsFunction:
     Type: AWS::Lambda::Function
@@ -156,7 +162,7 @@ Resources:
           ALLOWED_GUILD_IDS: !Join [',', !Ref AllowedGuildIds]
           GATCHA_SOURCE_GUILD_ID: !Ref GatchaSourceGuildId
           GATCHA_TABLE_NAME: !Ref GatchaTableName
-          GATCHA_QUEUE_URL: !Ref GatchaQueueUrl
+          MASTER_TABLE_NAME: !Ref MasterTableName
           BOT_TOKEN_PARAMETER_NAME: !Ref BotTokenParameterName
           WEB_PROFILE_BASE_URL: !Ref WebProfileBaseUrl
 

@@ -37,7 +37,7 @@ class Execution:
         self._change((Status.RUNNING, Status.SENDING), Status.RETRY)
 
     def unknown(self, reason):
-        self._change((Status.SENDING, Status.DETAILS_SENDING), Status.UNKNOWN, result=reason)
+        self._change((Status.RUNNING, Status.SENDING, Status.DETAILS_SENDING), Status.UNKNOWN, result=reason)
 
     def sending(self, *, source_channel_id, message_id, source_url):
         self._change((Status.RUNNING,), Status.SENDING, source_channel_id=source_channel_id,

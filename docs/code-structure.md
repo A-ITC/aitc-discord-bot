@@ -9,11 +9,11 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | 配置（lambda/ からの相対パス） | 責務 |
 | --- | --- |
 | adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
-| adapters/inbound/discord/command_mapper.py | 受付でDiscordの階層・引数型を検証してnameを平坦化し、必須のoptions辞書へ変換。ワーカーで検証してCommandを生成 |
+| adapters/inbound/discord/command_mapper.py | 受付でDiscordの階層・引数型を検証してnameを平坦化し、必須のoptions辞書へ変換。HTTP・SQSの共通入力変換でCommandを生成 |
 | adapters/inbound/discord/snowflake.py | Snowflake の形式検証、生成時刻の抽出、既定アバター番号の計算 |
 | adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
-| application/usecases/ | 受付、ワーカー実行、自動投稿起動、プロトコル PING |
-| application/dto/ | ワーカー入力・実行計画・返信先・描画済みデータの契約 |
+| application/usecases/ | 仮応答から返信までの受付、共通実行、自動投稿起動、プロトコル PING |
+| application/dto/ | 共通実行入力・実行計画・返信先・描画済みデータの契約 |
 | application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
 | application/services/execution.py・result_notifier.py | リース、状態遷移、操作結果の通知と通知だけの再試行 |
 | application/services/delivery_service.py・work_preparer.py | 抽選・作品準備・公開送信の調整 |
@@ -58,11 +58,11 @@ ping・管理操作の結果、または失敗理由が決まるとNOTIFYINGへ�
 
 受付失敗の更新は専用のrecord_intake_failureを使い、実行中・送信中・通知中・配信済み・終端状態を上書きしません。任意の状態を保存できる低水準updateは、業務処理の状態変更には使いません。
 
-/pingも公開の初回仮応答の後で履歴を保存し、SQSへ送ります。PingStrategyのPong生成、SLASH_COMMANDS_HISTORYのリース・NOTIFYING・完了処理はワーカーが担当します。pingはSSM、gatcha設定、MasterTableに依存しません。HTTP本文は初回応答済みの空202です。
+/pingも公開の初回仮応答の後で履歴を保存し、受付Lambda内のCommandExecutionUseCaseで実行します。PingStrategyのPong生成、SLASH_COMMANDS_HISTORYのリース・NOTIFYING・完了処理を既存ワーカーと共有します。pingはSSM、gatcha設定、MasterTableに依存しません。HTTP本文は初回応答済みの空202です。
 
 ## 時間制限と更新時の注意
 
-TimeBudgetは作品一覧と履歴の取得から候補準備・通信までの35秒を共有します。ワーカーのLambda残り時間が短い場合は、状態保存用に10秒を予約して予算を短縮します。HTTPは各読み取り前に残り時間を反映し、送信開始後に期限を超えた場合はUNKNOWNとして扱います。
+HTTPのHandleCommandUseCaseは最大15秒のTimeBudgetを管理操作・通知を含む全実行と再試行で共有し、Lambda残時間から10秒を予約します。drawの内側のTimeBudgetも外側の期限を越えません。SQSでは従来どおり作品一覧と履歴の取得から候補準備・通信までの35秒を共有します。ワーカーのLambda残り時間が短い場合は、状態保存用に10秒を予約して予算を短縮します。HTTPは各読み取り前に残り時間を反映し、送信開始後に期限を超えた場合はUNKNOWNとして扱います。
 
 DynamoDBのキーは維持します。受付・Scheduler・ワーカーには同じ現行メッセージ契約に対応した版を組み合わせます。[更新時の契約](command-execution.md#既存環境への段階的な導入) を参照してください。
 
@@ -74,6 +74,6 @@ Strategy の対応表は `composition.command_dispatcher` が生成します。`
 
 `tests/` はリポジトリ直下からの対象ファイルの構造に合わせます。たとえば `lambda/domain/value_objects/weekday.py` のテストは `tests/lambda/domain/value_objects/test_weekday.py`、`scripts/build.ps1` のテストは `tests/scripts/test_build.ps1` に置きます。テンプレートは `tests/test_template.py` と `tests/test_stateful_template.py` で検証します。
 
-一つのファイルの振る舞いを検証するケースはそのファイルに対応するテストへ分割します。複数の処理が連携する一連のシナリオは維持し、主なテスト対象のファイルに対応する場所へ置きます。共通のデータ・Fake・fixture は `tests/support/` に置き、テストファイル同士を import しません。たとえば重複ジョブの投稿抑止や通知だけの再試行は `tests/lambda/application/usecases/test_command_worker_usecase.py`、リースの保護は履歴リポジトリのテストで確認します。
+一つのファイルの振る舞いを検証するケースはそのファイルに対応するテストへ分割します。複数の処理が連携する一連のシナリオは維持し、主なテスト対象のファイルに対応する場所へ置きます。共通のデータ・Fake・fixture は `tests/support/` に置き、テストファイル同士を import しません。たとえば重複ジョブの投稿抑止や通知だけの再試行は `tests/lambda/application/usecases/test_command_execution_usecase.py`、リースの保護は履歴リポジトリのテストで確認します。
 
 Python は `python -m unittest discover -s tests -t . -v` で再帰的に検出します。`-t .` は `tests` をパッケージとして読み込むために必要です。個別に実行する場合も、リポジトリ直下で `python -m unittest tests.lambda.domain.value_objects.test_weekday -v` のようにモジュール名を指定します。全体の検証は `./scripts/test.ps1` を実行します。PowerShell のテストは `tests/scripts/test_*.ps1` から自動で検出します。

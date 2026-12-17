@@ -34,11 +34,11 @@ def lambda_handler(event, context):
         LOGGER.error("Invalid SQS event")
         raise RuntimeError("worker_invalid_event")
     try:
-        from composition import worker_service
+        from composition import execution_service
         # 2. 再利用可能な AWS クライアント・Repository 群・セッションを取得する。
         repositories, _, session = runtime.aws()
         # 3. 許可サーバーと Lambda の残り時間を渡し、実行・履歴・通知を担当する処理を組み立てる。
-        service = worker_service(repositories, session, set(os.environ["ALLOWED_GUILD_IDS"].split(",")),
+        service = execution_service(repositories, session, set(os.environ["ALLOWED_GUILD_IDS"].split(",")),
             remaining_millis=getattr(context, "get_remaining_time_in_millis", None))
     except Exception:
         # 初期化の失敗は例外を記録して再送出し、バッチ全体の再試行に委ねる。

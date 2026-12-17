@@ -38,7 +38,7 @@ typeAではフォルダ直下のPNG、JPEG（`.jpg` / `.jpeg`）、GIF、WebPを
 
 ## 実行・再試行
 
-既存の受付 → SQS → ワーカーを使用します。公開の「処理中」表示を、Components V2の結果へ更新します。送信はEdit Original Interaction Responseを1回使います。Bot Token、ガチャ設定、MasterTableは参照しません。
+既存の受付Lambda → 共通実行処理を使用します。公開の「処理中」表示を、Components V2の結果へ更新します。送信はEdit Original Interaction Responseを1回使います。Bot Token、ガチャ設定、MasterTableは参照しません。
 
 履歴は既存の `SLASH_COMMANDS_HISTORY` を使い、`action={"command":"zako","sub_command":""}` を記録します。返信前に状態を `NOTIFYING` へ進め、選ばれた返答文を `notification_text` に保存し、`completion_status="SUCCESS"` を設定します。ping・管理操作と同じ通知処理を使用し、履歴項目や実行状態は追加しません。画像名・画像データ・描画済みペイロードは保存しません。
 

@@ -31,7 +31,8 @@ def safe_discord_error(error, _seen=None):
     if isinstance(error, UnknownDelivery):
         safe = UnknownDelivery(reason if reason in _SAFE_REASONS else "discord_delivery_unknown")
     elif isinstance(error, Retryable):
-        safe = Retryable(reason if reason in _SAFE_REASONS else "discord_request_retryable")
+        safe = Retryable(reason if reason in _SAFE_REASONS else "discord_request_retryable",
+                         retry_after=error.retry_after)
     elif isinstance(error, TooLarge):
         safe = TooLarge(reason if reason in _SAFE_REASONS else "discord_request_too_large")
     elif isinstance(error, DiscordError):

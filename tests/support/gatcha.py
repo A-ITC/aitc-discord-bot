@@ -39,7 +39,7 @@ def command(request, source_guild, allowed_guilds, now):
     """Exercise leaf validation through the production strategy graph without I/O."""
     from composition import command_dispatcher
     from adapters.inbound.sqs.messages import prepare
-    from application.dto.command_worker_dto import CommandContext
+    from application.dto.command_execution_dto import CommandContext
     from application.services.command_planner import CommandPlanner
     from adapters.inbound.discord.command_mapper import to_command, command_action
     try:

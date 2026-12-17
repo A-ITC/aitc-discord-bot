@@ -60,7 +60,10 @@ class InfrastructureTests(InfrastructureFixture):
             with self.subTest(function=name):
                 variables = resources[name]['Properties']['Environment']['Variables']
                 self.assertEqual(variables['GATCHA_TABLE_NAME'], {'Ref': 'GatchaTableName'})
-                self.assertEqual(variables['GATCHA_QUEUE_URL'], {'Ref': 'GatchaQueueUrl'})
+                if name == 'InteractionsFunction':
+                    self.assertNotIn('GATCHA_QUEUE_URL', variables)
+                else:
+                    self.assertEqual(variables['GATCHA_QUEUE_URL'], {'Ref': 'GatchaQueueUrl'})
         self.assertEqual(resources['GatchaQueueConsumer']['Properties']['EventSourceArn'], {'Ref': 'GatchaQueueArn'})
         for role in ('FunctionRole', 'WorkerRole', 'SchedulerFunctionRole'):
             statements = [statement for policy in resources[role]['Properties']['Policies']
@@ -73,11 +76,11 @@ class InfrastructureTests(InfrastructureFixture):
                 if any(action.startswith('dynamodb:') for action in actions):
                     self.assertIn(statement['Resource'], ({'Ref': 'GatchaTableArn'}, {'Ref': 'MasterTableArn'}))
 
-    def test_master_table_is_read_only_for_worker_and_not_available_to_other_lambdas(self):
+    def test_master_table_is_read_only_and_unavailable_to_scheduler(self):
         resources = self.application['Resources']
         worker = resources['GatchaWorkerFunction']['Properties']['Environment']['Variables']
         self.assertEqual(worker['MASTER_TABLE_NAME'], {'Ref': 'MasterTableName'})
-        for name in ('InteractionsFunction', 'GatchaSchedulerFunction'):
+        for name in ('GatchaSchedulerFunction',):
             self.assertNotIn('MASTER_TABLE_NAME', resources[name]['Properties']['Environment']['Variables'])
         statements = [statement for policy in resources['WorkerRole']['Properties']['Policies']
                       for statement in policy['PolicyDocument']['Statement']]
@@ -88,15 +91,23 @@ class InfrastructureTests(InfrastructureFixture):
         self.assertNotIn('WebLookupApiId', self.application['Parameters'])
         self.assertNotIn('WebLookupRegion', self.application['Parameters'])
 
-    def test_intake_can_only_write_command_history_in_dynamodb(self):
+    def test_intake_can_execute_commands_without_sqs_permission(self):
         statements = [statement for policy in self.application['Resources']['FunctionRole']['Properties']['Policies']
                       for statement in policy['PolicyDocument']['Statement']]
         writes = [statement for statement in statements if isinstance(statement['Action'], list)
                   and any(action.startswith('dynamodb:') for action in statement['Action'])]
         self.assertEqual(len(writes), 1)
-        self.assertEqual(writes[0]['Action'], ['dynamodb:PutItem', 'dynamodb:UpdateItem'])
-        self.assertEqual(writes[0]['Condition'], {
-            'ForAllValues:StringLike': {'dynamodb:LeadingKeys': ['SLASH_COMMANDS_HISTORY|*']}})
+        self.assertEqual(writes[0]['Action'], ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'])
+        self.assertNotIn('Condition', writes[0])
+        self.assertFalse(any('sqs:' in str(item['Action']) for item in statements))
+        master = next(item for item in statements if item['Resource'] == {'Ref': 'MasterTableArn'})
+        self.assertEqual(master['Action'], 'dynamodb:GetItem')
+        self.assertEqual(master['Condition']['ForAllValues:StringLike']['dynamodb:LeadingKeys'], ['DISCORD#*'])
+        self.assertTrue(any(item['Action'] == 'ssm:GetParameter' for item in statements))
+        kms = next(item for item in statements if item['Action'] == 'kms:Decrypt')
+        self.assertIn('kms:ViaService', kms['Condition']['StringEquals'])
+        self.assertIn('kms:EncryptionContext:PARAMETER_ARN', kms['Condition']['StringEquals'])
+        self.assertEqual(self.application['Resources']['InteractionsFunction']['Properties']['Environment']['Variables']['MASTER_TABLE_NAME'], {'Ref': 'MasterTableName'})
 
 
 class ApplicationResourcesTests(InfrastructureFixture):

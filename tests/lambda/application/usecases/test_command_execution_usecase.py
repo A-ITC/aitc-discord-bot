@@ -1,10 +1,10 @@
-"""Tests for lambda/application/usecases/command_worker_usecase.py."""
+"""Tests for lambda/application/usecases/command_execution_usecase.py."""
 from dataclasses import replace
 from tempfile import TemporaryDirectory
 from functools import partial
 from adapters.outbound.discord.presenters.zako_result import prepare_zako_reply
 from tests.support.zako import create_images
-from application.dto.command_worker_dto import ExecutionPlan, CommandContext
+from application.dto.command_execution_dto import ExecutionPlan, CommandContext
 from domain.value_objects.command import Command
 from domain.errors import (
     InvalidCommand,
@@ -22,7 +22,7 @@ from tests.support.application_usecases import (
     GUILD as application_usecases_GUILD,
     CHANNEL as application_usecases_CHANNEL,
     MemoryExecution,
-    CommandWorkerUseCaseFixture,
+    CommandExecutionUseCaseFixture,
 )
 import json
 import os
@@ -218,7 +218,7 @@ class ZakoWorkerTests(CommandStrategyFixture):
         self.assertIn("content", self.discord.reply.call_args.args[1])
 
 
-class CommandWorkerUseCaseTests(CommandWorkerUseCaseFixture):
+class CommandExecutionUseCaseTests(CommandExecutionUseCaseFixture):
     def test_claims_before_running_and_notifies_using_the_same_execution(self):
         output = self.execute()
         self.assertEqual(output.job_id, self.job["id"])
@@ -287,7 +287,7 @@ class CommandWorkerUseCaseTests(CommandWorkerUseCaseFixture):
             raise UnknownDelivery("response lost")
         self.operation.side_effect = unknown
         self.dispatcher.execute.return_value = ExecutionPlan(self.job, self.operation, posting=True)
-        with self.assertLogs("application.usecases.command_worker_usecase", "ERROR"):
+        with self.assertLogs("application.usecases.command_execution_usecase", "ERROR"):
             self.execute()
         self.assertIs(self.execution.record.status, Status.UNKNOWN)
         self.notifier.send.assert_not_called()
@@ -371,14 +371,14 @@ class ArchitectureRegressionTests(ArchitectureRegressionFixture):
         self.assertIs(history.status, Status.SUCCESS)
         self.assertNotIn(value["token"], str(self.fixture.store.items))
 
-    def test_worker_replaces_public_intake_warning_with_result_in_original_reply(self):
+    def test_direct_execution_edits_original_reply_without_public_post(self):
         add_work(self.fixture.store)
         incoming = architecture_regressions_interaction(options=[{"type": 1, "name": "draw"}])
         value = prepare(incoming, Config(APP, b"0" * 32, frozenset({SOURCE, DEST})), now=architecture_regressions_NOW)
         client, queue = Discord("bot-token"), Mock()
         queue.enqueue.side_effect = Retryable("accepted_but_response_lost")
         dependencies = InteractionDependencies(
-            IntakeDependencies(lambda *_: value, lambda: self.repositories.slash_commands_history, queue, client))
+            IntakeDependencies(lambda *_: value, lambda: self.repositories.slash_commands_history, lambda: self.service, client))
         requests = []
         def network(host, method, path, headers, body, **kwargs):
             data = json.loads(body) if body else {}
@@ -387,8 +387,7 @@ class ArchitectureRegressionTests(ArchitectureRegressionFixture):
         self.service.delivery.publisher = DiscordWorkPublisher(client)
         self.service.notifier.responder = DiscordInteractionResponder(client)
         with patch("adapters.outbound.discord.transport.request", side_effect=network):
-            with self.assertLogs(level="ERROR"):
-                self.assertIsNone(architecture_regressions_dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
+            self.assertIsNone(architecture_regressions_dispatch(incoming, Config(APP, b"0" * 32, frozenset({SOURCE})), dependencies))
             process(self.service, value)
         self.assertEqual(requests[0][3], {"type": 5})
         public = [r for r in requests if r[0] == 'POST' and '/channels/' in r[1]]
@@ -450,7 +449,7 @@ class CommandHistoryTests(CommandHistoryFixture):
         self.assertIs(record.status, Status.SUCCESS)
         self.assertIsNone(record.source_guild_id)
         self.assertNotIn('private-token', str(self.table.items))
-        self.assertEqual(self.queue.send_message.call_count, 2)
+        self.queue.send_message.assert_not_called()
 
 
     def test_unknown_command_records_only_command_path_without_arbitrary_options(self):
@@ -471,7 +470,7 @@ class CommandHistoryTests(CommandHistoryFixture):
         self.assertEqual(self.record(request).result, 'invalid_command')
         self.assertIs(self.record(request).status, Status.FAILED)
 
-    def test_rejected_management_command_is_queued_and_fails_in_worker(self):
+    def test_rejected_management_command_uses_common_execution_failure(self):
         request = command_history_interaction('gatcha', [{'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': 'add'}]}])
         request['member']['roles'] = []
         self.assertIsNone(command_history_dispatch(request, self.config))
@@ -481,7 +480,7 @@ class CommandHistoryTests(CommandHistoryFixture):
         record = self.record(request)
         self.assertEqual(record.action, CommandAction(command='gatcha', sub_command='channel add'))
         self.assertIs(record.status, Status.FAILED)
-        self.queue.send_message.assert_called_once()
+        self.queue.send_message.assert_not_called()
         self.discord.channel.assert_not_called()
 
     def test_management_receipt_can_be_claimed_immediately_and_repeated_intake_preserves_success(self):
@@ -535,12 +534,12 @@ class CommandHistoryTests(CommandHistoryFixture):
         self.assertIs(self.record(request).status, Status.SUCCESS)
         self.discord.reply.assert_called_once()
 
-    def test_uncertain_enqueue_keeps_the_job_executable_and_later_success_replaces_the_error(self):
+    def test_unavailable_queue_does_not_affect_common_execution(self):
         request, job = self.draw()
         self.queue.send_message.side_effect = RuntimeError('private-transport-error')
         self.assertIsNone(command_history_dispatch(request, self.config))
-        self.assertIn('処理が続く可能性', self.error_reply.call_args.args[1]['content'])
-        self.assertIs(self.record(request).status, Status.RETRY)
+        self.error_reply.assert_not_called()
+        self.assertIs(self.record(request).status, Status.QUEUED)
         process(self.service, job)
         self.assertIs(self.record(request).status, Status.SUCCESS)
         self.assertEqual(self.record(request).result, 'completed')
@@ -585,13 +584,14 @@ class CommandStrategyTests(CommandStrategyFixture):
             queue = Mock()
             with patch.object(runtime, 'aws', return_value=(self.repositories, queue, None)), \
                  patch('adapters.outbound.discord.transport.Discord.acknowledge', return_value=True) as ack, \
-                 patch.dict(os.environ, GATCHA_QUEUE_URL='queue'), \
-                 patch('adapters.inbound.sqs.messages.time.time', return_value=architecture_regressions_NOW):
+                 patch.dict(os.environ, GATCHA_QUEUE_URL='queue', ALLOWED_GUILD_IDS=SOURCE), \
+                 patch('composition.execution_service', return_value=self.service), \
+                 patch('adapters.inbound.discord.command_input.time.time', return_value=architecture_regressions_NOW):
                 self.assertIsNone(architecture_regressions_dispatch(request, self.config, interaction_dependencies()))
-            queue.send_message.assert_called_once()
+            queue.send_message.assert_not_called()
             expected_ack = {'type': 5, 'data': {'flags': 64}} if request['data']['type'] == 3 else {'type': 5}
             self.assertEqual(ack.call_args.args[1], expected_ack)
-            message = json.loads(queue.send_message.call_args.kwargs['MessageBody'])
+            message = prepare(request, self.config, now=architecture_regressions_NOW)
             self.assertEqual(message['data']['name'], expected_names[index])
             self.assertEqual(message['data']['type'], request['data']['type'])
             self.assertIsInstance(message['data']['options'], dict)
@@ -612,7 +612,7 @@ class CommandStrategyTests(CommandStrategyFixture):
                 timer = self.repositories.timers.find_by_guild(SOURCE)
                 self.assertFalse(timer.active)
                 self.assertEqual(timer.version, request['id'])
-            queue.send_message.assert_called_once()  # No additional send during delegation.
+            queue.send_message.assert_not_called()  # No additional send during delegation.
         self.discord.post.assert_not_called()
         self.assertEqual(self.discord.reply.call_count, len(requests))
 
@@ -693,7 +693,7 @@ class RecoveryLoggingTests(RecoveryLoggingFixture):
                 elif cause == "retry":
                     fixture.discord.message.side_effect = Retryable("read_transport")
                 with patch.object(runtime, "aws", return_value=(None, None, None)), \
-                     patch("composition.worker_service", return_value=fixture.service), \
+                     patch("composition.execution_service", return_value=fixture.service), \
                      patch.dict(os.environ, ALLOWED_GUILD_IDS=SOURCE), self.assertLogs(level="INFO") as captured:
                     response = command_worker_handler.lambda_handler({"Records": [sqs_record(json.dumps(value))]}, None)
                 expected = [{"itemIdentifier": "sqs-record"}] if cause == "retry" else []
@@ -907,7 +907,7 @@ class GatchaDeliveryTests(gatcha_DeliveryFixture):
              patch.object(runtime, 'aws', return_value=(self.repositories, None, session)), \
              patch('adapters.outbound.discord.transport.Discord', return_value=self.discord), \
              patch.object(runtime, 'member_mappings', return_value=self.lookup), \
-             patch('composition.worker_service', return_value=self.service), \
+             patch('composition.execution_service', return_value=self.service), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', BOT_TOKEN_PARAMETER_NAME='/bot/token'):
             for _ in range(2):
                 self.assertEqual(command_worker_handler.lambda_handler(event, None), {'batchItemFailures': []})
@@ -1339,10 +1339,10 @@ class DiscordFailureTests(DiscordFailureFixture):
 class ConsumerContractTests(ConsumerContractFixture):
     def test_worker_handles_semantic_errors_without_discord_error_attributes(self):
         for reason in RejectionReason:
-            fixture = usecase_fixtures.CommandWorkerUseCaseFixture()
+            fixture = usecase_fixtures.CommandExecutionUseCaseFixture()
             fixture.setUp()
             fixture.operation.side_effect = ExternalOperationRejected(reason)
-            with self.subTest(reason=reason), self.assertLogs("application.usecases.command_worker_usecase", "ERROR") as logs:
+            with self.subTest(reason=reason), self.assertLogs("application.usecases.command_execution_usecase", "ERROR") as logs:
                 fixture.execute()
             self.assertIs(fixture.execution.record.status, Status.FAILED)
             self.assertEqual(logs.records[0].reason, reason.value)
@@ -1382,7 +1382,7 @@ class PublicReplyTests(unittest.TestCase):
                 config = Config(APP, b'0' * 32, frozenset({SOURCE, DEST}))
                 dependencies = InteractionDependencies(IntakeDependencies(
                     lambda request, config: prepare(request, config, now=architecture_regressions_NOW),
-                    lambda: fixture.repositories.slash_commands_history, queue,
+                    lambda: fixture.repositories.slash_commands_history, lambda: fixture.service,
                     DiscordInteractionResponder(client)))
                 calls = []
                 def network(host, method, path, headers, body, **kwargs):
@@ -1390,7 +1390,7 @@ class PublicReplyTests(unittest.TestCase):
                     return (204, b'') if path.endswith('/callback') else (200, json.dumps({'id': SENT}).encode())
                 with patch('adapters.outbound.discord.transport.request', side_effect=network):
                     self.assertIsNone(architecture_regressions_dispatch(incoming, config, dependencies))
-                    value = queue.enqueue.call_args.args[0]
+                    value = prepare(incoming, config, now=architecture_regressions_NOW)
                     process(fixture.service, value)
                     process(fixture.service, value)
                 self.assertEqual(len(calls), 2)
@@ -1430,11 +1430,40 @@ class PublicReplyTests(unittest.TestCase):
                          [plan.job['id'] for plan in reversed(plans)])
 
 
+class DirectExecutionSafetyTests(CommandExecutionUseCaseFixture):
+    def request(self):
+        from application.dto.command_execution_dto import CommandExecutionInput
+        from adapters.inbound.discord.command_mapper import to_command
+        return CommandExecutionInput(self.message, to_command(self.message['data']), action=CommandAction('ping', ''))
+
+    def test_exhausted_budget_fails_without_running_operation(self):
+        self.usecase.execute(self.request(), exhausted=True, retry_unexpected=False)
+        self.operation.assert_not_called()
+        self.assertIs(self.execution.record.status, Status.FAILED)
+        self.assertIn('再実行', self.execution.record.notification_text)
+        self.assertEqual(self.execution.record.result, 'retry_exhausted')
+
+    def test_exhaustion_preserves_saved_success_notification(self):
+        self.execution.begin_notification('saved result', Status.SUCCESS, result='completed')
+        self.usecase.execute(self.request(), exhausted=True, retry_unexpected=False)
+        self.operation.assert_not_called()
+        self.assertIs(self.execution.record.status, Status.SUCCESS)
+        self.assertEqual(self.execution.record.notification_text, 'saved result')
+
+    def test_ambiguous_operation_failure_stops_future_duplicate_execution(self):
+        self.operation.side_effect = RuntimeError('storage outcome unknown')
+        with self.assertRaises(RuntimeError):
+            self.usecase.execute(self.request(), retry_unexpected=False)
+        self.assertIs(self.execution.record.status, Status.UNKNOWN)
+        self.usecase.execute(self.request(), retry_unexpected=False)
+        self.operation.assert_called_once()
+
+
 class UseCaseDependencyTests(unittest.TestCase):
     def test_imports_without_aws_discord_adapters_or_environment_configuration(self):
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]); "
-            "from application.usecases.command_worker_usecase import CommandWorkerUseCase; "
+            "from application.usecases.command_execution_usecase import CommandExecutionUseCase; "
             ''
             "assert not any(name.split('.')[0] in "
             "{'boto3', 'botocore', 'cryptography', 'adapters', 'discord_bot', 'composition'} "
@@ -1445,4 +1474,4 @@ class UseCaseDependencyTests(unittest.TestCase):
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_imports_only_inward_dependencies(self):
-        assert_inward_dependencies(self, 'application/usecases/command_worker_usecase.py', {'adapters', 'botocore', 'boto3', 'composition'})
+        assert_inward_dependencies(self, 'application/usecases/command_execution_usecase.py', {'adapters', 'botocore', 'boto3', 'composition'})

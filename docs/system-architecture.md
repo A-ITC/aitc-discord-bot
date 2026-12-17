@@ -3,9 +3,12 @@
 ```mermaid
 flowchart LR
     Discord --> API[API Gateway] --> Intake[受付Lambda]
-    Intake -->|全コマンドの本人向け仮応答| Discord
+    Intake -->|Slash Commandは公開の仮応答| Discord
     Intake --> Object[ObjectTable]
-    Intake --> Queue[SQS] --> Worker[コマンド処理Lambda]
+    Intake -->|共通実行処理で最終返信| Discord
+    Intake --> Master[MasterTable]
+    Intake --> SSM[Parameter Store]
+    Queue[SQS] --> Worker[コマンド処理Lambda]
     EventBridge[EventBridge Scheduler] --> Scheduler[定時起動Lambda]
     Scheduler --> Queue
     Scheduler --> Object
@@ -23,8 +26,8 @@ Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPの `
 
 | Lambda | Handler | 役割 |
 | --- | --- | --- |
-| `InteractionsFunction` | `adapters.inbound.command_intake_handler.lambda_handler` | HTTP署名検証とDiscordコマンド受付 |
-| `GatchaWorkerFunction` | `adapters.inbound.command_worker_handler.lambda_handler` | SQS経由のping・gatcha・自動投稿 |
+| `InteractionsFunction` | `adapters.inbound.command_intake_handler.lambda_handler` | HTTP署名検証・仮応答・コマンド実行・最終返信 |
+| `GatchaWorkerFunction` | `adapters.inbound.command_worker_handler.lambda_handler` | SQS経由の自動投稿・残存commandの互換実行 |
 | `GatchaSchedulerFunction` | `adapters.inbound.gatcha_scheduler_handler.lambda_handler` | 毎正時の対象判定とSQS投入 |
 
 設定・AWSクライアント生成は `adapters/aws_runtime.py` と `composition.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
@@ -45,13 +48,13 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 
 ## 実行時の経路
 
-1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名・許可Guild・共通形式を検証します。全コマンドはAWS SDKの初期化前にCallback APIで「処理中」を通知し、その後履歴保存・SQS投入を行います。元のHTTPリクエストには本文なしの202を返します。
+1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名・許可Guild・共通形式を検証します。全コマンドはAWS SDKの初期化前にCallback APIで「処理中」を通知し、その後履歴保存・共通実行処理・最終返信を行います。元のHTTPリクエストには本文なしの202を返します。
 
-   受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、全コマンドともワーカー処理後に結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
-2. `GatchaQueueConsumer`（Lambdaのイベントソースマッピング）がSQSをポーリングして、`GatchaWorkerFunction` を起動します。図のSQSからワーカーへの矢印は、この連携を示します。受付がDiscordの階層・引数型を検証して名前を平坦化し、末端引数を必須のoptions辞書へ変換します。ワーカーは本文と引数辞書を検証して、名前の完全一致でStrategyを選択し、引数と権限を検証します。pingは本人向け応答をPongへ編集し、drawは元投稿・添付を取得して作品を公開します。
-3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、手動抽選と同じSQSへ投入します。
-4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`GATCHA_HISTORY|...`）を読み書きします。コマンド履歴は別のキー種別（`SLASH_COMMANDS_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取だけ、受付LambdaはSQSへの送信と、SLASH_COMMANDS_HISTORYのPut・Updateを許可しています。
-5. ワーカーは必要なgatcha業務操作でのみParameter Store SecureStringからBot Tokenを復号取得します。ping・入力拒否・通知のみの再試行では取得しません。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。
+   受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、全コマンドとも共通実行処理で結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
+2. 受付はDiscordの階層と引数型を検証して名前を平坦化し、CommandExecutionInputへ変換します。共通のCommandExecutionUseCaseがStrategyの引数・権限検証、claim、操作、通知を調整します。`GatchaQueueConsumer`は引き続きSQSをポーリングし、定時投稿と切替前の残存commandを同じ共通処理へ渡します。
+3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、既存のSQSへ投入します。
+4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`GATCHA_HISTORY|...`）を読み書きします。コマンド履歴は別のキー種別（`SLASH_COMMANDS_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取とSQS送信だけ、受付・ワーカーはObjectTableのGet/Query/Put/Update/Deleteを許可します。受付にはSQS送信権限・キューURLを持たせません。
+5. 受付・ワーカーは必要なgatcha業務操作でのみParameter Store SecureStringからBot Tokenを復号取得します。ping・入力拒否・通知のみの再試行では取得しません。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。
 6. WebメンバーIDの逆引きはBot所有のMasterTableを `MemberMappingRepository` でGetItemして行います。Web APIやWeb側のDynamoDBへはアクセスしません。対応はCSV管理スクリプトで登録します。
 
 関数物理名は `<StackName>-command-intake` / `<StackName>-command-worker` です。論理IDと永続リソースは維持します。[メッセージ・Strategy・段階的な移行仕様](command-execution.md) を参照してください。
@@ -63,13 +66,13 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 | 図の要素 | 主な論理ID | 関係・役割 |
 | --- | --- | --- |
 | HTTP API | `HttpApi`、`Integration`、`InteractionsRoute`、`Stage`、`InvokePermission` | Discordから受付Lambdaを呼び出す。API GatewayからのLambda呼出権限を限定 |
-| 受付Lambda | `InteractionsFunction` | 署名検証、全コマンドの先行Callback応答、コマンド受付、SQS投入。Timeout 25秒（初回Callbackの期限は3秒のまま） |
+| 受付Lambda | `InteractionsFunction` | 署名検証、全コマンドの先行Callback応答、コマンド実行、最終返信。Timeout 25秒（初回Callbackの期限は3秒のまま） |
 | 定時起動 | `GatchaHourlySchedule`、`GatchaScheduleGroup`、`GatchaSchedulerFunction` | 1時間ごとに投稿枠を確認してキューへ投入 |
 | ジョブキュー | `GatchaQueue`、`GatchaQueueConsumer` | 可視性90秒、保持15分、バッチ1件、部分バッチ失敗応答を使用 |
 | 配信ワーカー | `GatchaWorkerFunction` | Discord API／CDN、DynamoDB、Token取得、メンバー逆引きを担当。Timeout 60秒 |
 | 失敗キュー | `GatchaDeadLetterQueue` | 最大受信回数5回のRedrive先。保持14日。両キューはSSE有効 |
 | 作品・設定・履歴 | `ObjectTable` | オンデマンド、暗号化、PITR有効。TTLなし、削除時Retain |
-| メンバー対応表 | `MasterTable` | Discord IDからWebメンバーIDを取得。ワーカーはGetItemのみ。登録・更新・削除は管理スクリプト |
+| メンバー対応表 | `MasterTable` | Discord IDからWebメンバーIDを取得。受付・ワーカーはGetItemのみ。登録・更新・削除は管理スクリプト |
 | ログ | `AccessLogGroup`、`FunctionLogGroup`、`WorkerLogGroup`、`SchedulerLogGroup` | APIアクセスログと3つのLambdaログ。保持30日 |
 
 図中のCloudWatchは4つのロググループをまとめた表現です。IAMアイコンも、実行主体へのロール付与と権限分離を示します。
@@ -78,7 +81,7 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 
 | 論理ID | 実行主体 | 主な許可 |
 | --- | --- | --- |
-| `FunctionRole` | 受付Lambda | 自身のログ、SQSへの送信、コマンド履歴だけのPut・Update |
+| `FunctionRole` | 受付Lambda | 自身のログ、ObjectTableのGet/Query/Put/Update/Delete、MasterTableのDISCORD#読取、対象SSMとSSM経由のKMS復号 |
 | `SchedulerFunctionRole` | 定時起動Lambda | 自身のログ、投稿設定のQuery、SQSへの送信 |
 | `WorkerRole` | 配信ワーカーLambda | 自身のログ、SQS受信・削除、ObjectTable読取・更新、指定SSMパラメーター取得、対応するKMS復号、MasterTableのGetItem |
 | `GatchaScheduleRole` | EventBridge Scheduler | 定時起動Lambdaだけを呼び出す。信頼ポリシーを同じAWSアカウント・ScheduleGroupへ限定 |

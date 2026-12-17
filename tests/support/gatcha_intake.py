@@ -30,7 +30,9 @@ class CallbackIntakeFixture(unittest.TestCase):
         self.aws = self.enter(patch.object(runtime, 'aws', side_effect=self.aws_clients))
         self.enter(patch.object(runtime, 'settings', return_value=(GUILD_ID, 'https://example.com')))
         self.enter(patch.object(runtime.time, 'time', return_value=NOW))
-        self.enter(patch.dict(os.environ, GATCHA_QUEUE_URL='queue'))
+        self.enter(patch.dict(os.environ, GATCHA_QUEUE_URL='queue', ALLOWED_GUILD_IDS=GUILD_ID))
+        self.service, self.discord = self.worker()
+        self.enter(patch('composition.execution_service', return_value=self.service))
         self.queue.send_message.side_effect = lambda **kwargs: self.events.append('queue')
 
     def enter(self, context):
@@ -55,7 +57,7 @@ class CallbackIntakeFixture(unittest.TestCase):
         return self.repositories, self.queue, None
 
     def invoke(self, request=None):
-        response = interactions.lambda_handler(event_for(request or self.request), Mock(aws_request_id='request'))
+        response = interactions.lambda_handler(event_for(request or self.request), None)
         return response
 
     def record(self):

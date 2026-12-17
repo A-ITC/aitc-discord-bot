@@ -122,7 +122,7 @@ class Discord:
                 delay = result.get("retry_after")
                 if type(delay) in (int, float) and 0 <= delay <= 86400 and math.isfinite(delay):
                     diagnostic["retry_after_seconds"] = delay
-            raise Retryable("discord_rate_limit")
+            raise Retryable("discord_rate_limit", retry_after=diagnostic.get("retry_after_seconds", 1))
         if status >= 500:
             raise (UnknownDelivery("discord_write_5xx") if writing else Retryable("discord_read_5xx"))
         if status == 413 or (status == 400 and isinstance(result, dict) and result.get("code") in (40005, 50045)):

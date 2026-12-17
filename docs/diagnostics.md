@@ -6,9 +6,9 @@
 LOGGER = logging.getLogger(__name__)
 
 try:
-    queue.enqueue(job)
+    queue.enqueue(job)  # Scheduler用
 except Exception:
-    LOGGER.exception("Command enqueue failed", extra={"intake_status": "enqueue_unknown"})
+    LOGGER.exception("Scheduled command enqueue failed")
     raise
 ```
 
@@ -69,8 +69,8 @@ fields @timestamp, requestId, sqs_message_id, sqs_body
 | 説明・追加情報 | 確認する内容 |
 | --- | --- |
 | SQS message execution started | 検証済み本文のsqs_bodyと、SQSのsqs_message_idを確認。業務結果は後続ログ・履歴で確認 |
-| Command receipt could not be saved / intake_status=receipt_failed | Callback後の履歴保存失敗。キュー投入は未実行。履歴自体がない場合もある |
-| Command enqueue failed / intake_status=enqueue_unknown | SQS投入結果が不明。投入に成功していた可能性も含めて保存履歴を確認 |
+| Command receipt could not be saved / intake_status=receipt_failed | Callback後の履歴保存失敗。コマンド実行は未開始。履歴自体がない場合もある |
+| Command execution requires manual review / Command remains incomplete; manual recovery is required | HTTP内で回復できない障害。interaction_idと履歴を照合し、操作を自動再適用しない |
 | Command worker initialization failed | AWSクライアント・依存生成・設定の失敗。例外本文のAWSコードやトレースを確認 |
 | Command processing will be retried | 例外本文のdiscord_rate_limit、preparation_budget、guild_busyなどから原因を確認 |
 | Command record processing failed | 不正JSON・形式不正・その他の例外。トレースで発生箇所を確認。該当レコードはSQSで再試行される |
@@ -101,3 +101,21 @@ fields @timestamp, requestId, business_status, reason, retry_required
 5. 完了ログがない場合はLambdaのタイムアウト・強制終了も確認します。細かな段階ログはないため、履歴と実投稿を併せて確認します。
 
 実環境のJSON形式とCloudWatch検索はデプロイ後に確認してください。ローカルテストは標準LogRecordの説明・extra・例外情報と、既存の復旧動作を確認します。
+
+## HTTPコマンドの未完了履歴と手動復旧
+
+新規HTTPコマンドにはSQS再配送・DLQ回収がありません。HTTP 202は処理結果の成功を保証しません。受付ログで次を検索し、Lambdaのタイムアウト・REPORT・実際のDiscord返信と照合します。HandleCommandUseCaseは任意の例外本文を出さずexception_typeを記録します。
+
+```text
+fields @timestamp, requestId, message, interaction_id, attempt, exception_type
+| filter message like /manual review|manual recovery|retry window/ or @message like /Task timed out|Status: timeout/
+| sort @timestamp desc
+```
+
+1. `SLASH_COMMANDS_HISTORY|<実行Guild ID>`をQueryし、対象時刻・Interaction IDの履歴を確認します。QUEUED/RETRY/NOTIFYING、リース期限を過ぎたRUNNING/SENDING、UNKNOWNを調査対象にします。完了ログのない呼び出しは履歴がない場合もあります。定期的な自動検出ジョブは今回追加しません。
+2. drawは対応するGATCHA_HISTORYも確認します。実行中リース（80秒）が残る処理に介入せず、Discordの実返信、作品・設定のrevisionと履歴を突き合わせます。RUNNING中断では管理操作の反映済み／未反映が分からないため、単にリース切れを理由に再適用しません。UNKNOWNやSENDINGの状態を機械的にRETRYへ戻しません。
+3. 同じInteractionを安全に再開できるのは、元入力・返信Tokenを安全に保持しており、期限内で、履歴から再開可能と確認できる場合です。共通のCommandExecutionUseCaseを通し、NOTIFYINGは保存本文の通知だけ、DELIVEREDは確定だけを行います。既存SQSメッセージは同じID・期限・本文で扱い、IDを変更して再投入しません。HTTP再送は回復手段として保証されません。
+4. Tokenは履歴に保存しないため、終了済みHTTP呼び出しのTokenを履歴から復元できません。Tokenがない／通知期限切れなら同じ返信の再編集はできません。管理者が実状態を確認し、必要な未反映操作だけを新しいコマンドで実行します。通知だけの失敗で業務操作をやり直しません。
+5. UNKNOWNは実状態と保存履歴を手動で調査し、成否を確認してから個別に扱います。調査中は履歴の削除・初期化を避けます。手動調査での履歴更新・コマンド再実行は運用者の判断とし、本PRから実行しません。
+
+cold/warmの初回Callbackと最終表示の計測は、[導入手順](command-execution.md#既存環境への段階的な導入)を参照してください。

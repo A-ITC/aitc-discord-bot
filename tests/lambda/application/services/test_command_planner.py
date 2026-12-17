@@ -24,7 +24,7 @@ from adapters.inbound.discord.history import history_job, message_identity
 from adapters.inbound.sqs.messages import prepare
 from adapters.inbound.sqs.worker_input import worker_input
 from adapters.config import Config
-from application.dto.command_worker_dto import CommandContext
+from application.dto.command_execution_dto import CommandContext
 from application.services.command_planner import CommandPlanner
 from domain.strategies.command_dispatcher import CommandDispatcher
 from domain.strategies.ping_strategy import PingStrategy

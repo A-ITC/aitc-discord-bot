@@ -1,32 +1,35 @@
 # 全コマンドの受付・実行と移行
 
-issue #12の実行契約と、issue #19・2026-12-13の設計合意、およびissue #16のzakoを反映した現行仕様です。`/ping`、`/zako`、`/gatcha`、メッセージメニューの `gatcha register/remove` と未対応コマンドを、同じ受付 → SQS → ワーカーの経路で処理します。Discordの疎通用PING（Interaction type 1）だけは受付で即時に `{"type":1}` を返します。
+issue #29により、`/ping`・`/zako`・`/homeru`・全gatchaサブコマンド・メッセージメニューを受付Lambda内で実行します。定時投稿はScheduler → SQS → ワーカーです。切替前のkind=commandもワーカーで受信できます。共通のStrategy・履歴・実行管理・配信・通知を再利用します。
 
 ## 受付と時間制限
 
-`command-intake` は署名、Application ID、許可ギルド、サーバー実行コンテキスト、ID・Token・入力の共通形式に加え、Discord の階層と引数の型タグ・値の整合性を検証し、名前の平坦化と引数の型タグ削除を行います。形式不正は仮応答・履歴保存・SQS 送信前に HTTP 400 で拒否します。管理者ロールやgatchaの曜日・時刻の解釈は行いません。Slash CommandにはCallback APIへ `{"type":5}` を送り、公開の「処理中」表示を開始します。`/ping` と `/gatcha draw/channel/timer` は、成功・業務エラーとも同じ返信を編集して返します。メッセージメニューなどSlash Command以外は `{"type":5,"data":{"flags":64}}` による本人向け応答を維持します。Callback成功後にAWS SDK初期化、SLASH_COMMANDS_HISTORYの受付保存、SQSへの1件の送信を行います。元のHTTPリクエストには空の202を返します。
+署名・Application ID・許可ギルド・共通形式・コマンド階層・引数の型を検証して平坦化します。`HandleCommandUseCase`はCallback APIへtype=5の仮応答を送ってから、遅延解決した履歴へreceiveし、`CommandExecutionUseCase`でStrategyから最終返信まで処理します。HTTPからSQS用worker_inputは呼びません。初回Callback前にAWS SDK・SSM・Bot Token・作品データは取得しません。接続確認のtype=1だけは即時PONGです。
 
-pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要で、初回Callbackの通信タイムアウトは2秒です。Discordは初回応答を3秒以内に要求し、Interaction Tokenは15分有効です。[Discord公式仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)
+Slash Commandは公開返信、メッセージメニューはflags=64の本人限定返信を維持します。仮応答後は同じ元返信を編集し、元のHTTPリクエストには処理終了後に空の202を返します。HTTP応答後のバックグラウンド処理は行いません。
 
-実処理の期限は受付時刻とInteraction生成時刻の早い方から840秒です。通知だけの再試行は同じ基準から890秒までとし、残り10秒を通信・状態保存用に残します。期限後の未実行ジョブは実処理せず、可能なら元の返信に期限切れを通知してEXPIREDへ進みます。通知期限後は通知を打ち切り、保存済みの業務結果（SUCCESS / FAILED / EXPIRED）と `result=notification_expired` を確定します。自動投稿の実行期限は従来どおり予定時刻から300秒です。
+受付Lambdaは25秒、API統合は30秒を維持します。Callbackの通信タイムアウトは2秒です。通常処理と再試行は最大15秒かつLambda残時間から10秒を予約した共通予算を使い、drawの内側の予算もこれを越えません。予約時間では最大5秒・Lambda終了前2秒を確保して安全な失敗通知や通知待ちの再開を試みます。AWS SDKの通信上限・再試行にも時間を使うため、強制終了前の確定は保証できません。
+
+安全に再開できるRetryableだけ通常処理を最大3回試み、待機は0.25秒・0.5秒、429はretry_after以上です。残時間に収まらない429や3回目の429では即時再送せず未完了を記録します。予算・回数切れでは共通履歴を再確認し、未実行・安全なRETRYはFAILEDの案内、NOTIFYINGは保存済み結果の通知だけ、DELIVEREDは履歴確定だけを行います。実行中の別呼び出しや終端状態には介入しません。HTTPの再送を自動復旧として期待しません。
 
 | 障害・拒否 | 表示と履歴 |
 | --- | --- |
-| 共通形式・署名・実行先が不正 | HTTPで拒否。Callback・履歴・SQSへの書き込みなし |
-| Callback失敗・結果不明 | 受付を中止し、履歴・SQSへ進まない |
-| 仮応答後の履歴保存失敗 | 「受付処理に失敗」。可能ならFAILED、投入しない |
-| SQS送信失敗・結果不明 | 「処理が続く可能性」。可能ならRETRY、ワーカーの実行を許容 |
-| ロール・コマンド固有引数が不正 | ワーカーでFAILEDを記録し、元の仮応答を編集。Slash Commandでは公開。業務操作なし |
-| 未対応コマンド | ワーカーでFAILED / unsupported_command、元の返信に利用不可を通知 |
-| 通知結果不明 | NOTIFYINGの保存済み本文で通知だけを再試行。業務操作を再実行しない。zakoのtypeA画像は再抽選 |
+| 署名・共通形式・実行元が不正 | HTTPで拒否、外部I/Oなし |
+| Callback失敗・成否不明 | 履歴保存・業務処理を開始しない |
+| 仮応答後の履歴保存失敗 | 可能ならFAILEDと受付失敗の案内。実行中・完了済みを保護 |
+| コマンド・引数・権限が不正 | 共通実行管理でFAILED、元返信を編集 |
+| 通知失敗・結果不明 | NOTIFYINGと保存済み本文で通知だけを再試行 |
+| 書き込み等の予期しない例外 | HTTPではRUNNINGから可能ならUNKNOWNへ確定し、業務操作を再適用しない |
+| 作品返信の成否不明・SENDING中断 | 既存のUNKNOWN保護で再送を止める |
+| 通知失敗の継続・強制終了 | 未完了履歴と実際の状態を手動調査。自動再配送・DLQ回収はない |
 
-受付エラーの保存はRUNNING・SENDING・NOTIFYING・DELIVERED・終端状態を上書きしません。Callbackと永続化を一括確定することはできないため、その間の強制停止では処理中表示だけが残り得ます。受付のHTTP結果、投入失敗の理由、および履歴を照合します。ワーカーの実行直前には、Tokenを伏せた検証済みSQS本文をINFOで記録します。[検索方法](diagnostics.md#実行するsqs本文を確認する)
+Bot Token・MasterTable・ガチャ用依存は必要時にだけ解決します。ping・zako・homeru・入力拒否には不要です。受付にはObjectTable操作・MasterTableのDISCORD#読み取り・対象ParameterのSSM/KMS権限を付与し、SQS送信権限とキューURLは外します。SQSクライアントも実際の送信まで生成しません。Tokenは履歴・DTOのreprへ保存しません。[未完了履歴と手動復旧](diagnostics.md#httpコマンドの未完了履歴と手動復旧)
 
 ## メッセージの契約
 
 送受信元、全属性、JSON 例、SQS の設定は [SQS メッセージ仕様](message.md) を参照してください。
 
-`adapters/inbound/sqs/messages.py` が抽出・JSON送信用の数値化・受信時検証を担当します。
+`adapters/inbound/discord/command_input.py` が抽出・形式検証・共通DTOへの変換を担当し、SQSのdecoderも再利用します。
 
 | フィールド | 形式 |
 | --- | --- |
@@ -51,6 +54,8 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 | name | Strategy |
 | --- | --- |
 | ping | PingStrategy |
+| zako | ZakoStrategy |
+| homeru | HomeruStrategy |
 | gatcha draw | GatchaDrawStrategy |
 | gatcha channel add | GatchaChannelAddStrategy |
 | gatcha channel remove | GatchaChannelRemoveStrategy |
@@ -59,11 +64,11 @@ pingにも既存と同じSQSの3秒遅延を適用します。Bot Tokenは不要
 | gatcha register | GatchaRegisterStrategy |
 | gatcha remove | GatchaRemoveStrategy |
 
-受付でコマンド名・グループ名・サブコマンド名を空白で結合し、末端引数の型タグを削除して引数辞書とともにSQSへ送ります。受付は選択数・階層・重複引数名・Discordの型タグと値の整合性を確認します。ワーカーの受信境界では平坦な `name` と必須の引数辞書 `options` を検証し、Domain の `Command` を作ります。重複引数を辞書で上書きしたり、空白・大文字小文字を補正して別名を受理したりしません。SQSの重複JSONキーも拒否します。
+受付でコマンド名・グループ名・サブコマンド名を空白で結合し、末端引数の型タグを削除して引数辞書とともに共通実行処理へ渡します。受付は選択数・階層・重複引数名・Discordの型タグと値の整合性を確認します。ワーカーの受信境界では平坦な `name` と必須の引数辞書 `options` を検証し、Domain の `Command` を作ります。重複引数を辞書で上書きしたり、空白・大文字小文字を補正して別名を受理したりしません。SQSの重複JSONキーも拒否します。
 
 値の意味は各 Strategy が検証します。例えば曜日が文字列であっても未対応値なら拒否し、hourは整数の0〜23のみを許可します。boolや文字列から整数への暗黙変換は行いません。メッセージメニューは `target_id` を `options["message_id"]` へ変換し、メニュー由来という情報を安全な実行コンテキストへ渡します。Slash Command からの register/remove は引き続き拒否します。
 
-`CommandDispatcher.select(name)` が完全一致で Strategy を選びます。`CommandPlanner` は `validate` を呼んで `ExecutionPlan` を組み立て、`CommandWorkerUseCase` が一度だけリースを取得して実行します。Strategyは生のDiscordコマンド辞書・Token・Application ID・SQS形式を受け取りません。各 Strategy が自身の具体的な操作を定義し、汎用Leaf/Branchや別のSubcommand実装へ実行関数を注入しません。GatchaDrawStrategyと自動投稿は同じDeliveryServiceを共有します。手動抽選にはApplication側のReplyDeliveryをコマンドごとに生成し、Domainの外で返信情報を配信ジョブに結び付けます。
+`CommandDispatcher.select(name)` が完全一致で Strategy を選びます。`CommandPlanner` は `validate` を呼んで `ExecutionPlan` を組み立て、`CommandExecutionUseCase` が一度だけリースを取得して実行します。Strategyは生のDiscordコマンド辞書・Token・Application ID・SQS形式を受け取りません。各 Strategy が自身の具体的な操作を定義し、汎用Leaf/Branchや別のSubcommand実装へ実行関数を注入しません。GatchaDrawStrategyと自動投稿は同じDeliveryServiceを共有します。手動抽選にはApplication側のReplyDeliveryをコマンドごとに生成し、Domainの外で返信情報を配信ジョブに結び付けます。
 
 pingは管理権限・gatcha設定・SSM・MasterTableを必要とせず、SLASH_COMMANDS_HISTORYだけでQUEUED → RUNNING → NOTIFYING → SUCCESSと進みます。gatchaの入力・権限エラーもコマンド履歴だけを使います。検証済みdrawは従来のGATCHA_HISTORYで配信状態を管理し、結果をコマンド履歴にも反映します。作品を元の公開返信へPATCHした後はSENDING → DELIVERED → SUCCESSと進み、結果リンクの追加通知は行いません。DELIVEREDからの再開では履歴確定だけを再試行します。結果不明時のUNKNOWN、管理・エラー通知だけの再試行は維持します。
 
@@ -71,12 +76,11 @@ zakoもpingと同じ実行状態・公開の元返信を使い、Bot Tokenやガ
 
 ## 既存環境への段階的な導入
 
-通常の `deploy-stateful.ps1` → `deploy.ps1` の手順で導入します。アプリ更新では、受付・Scheduler・ワーカーを現行のメッセージ契約に対応した版で揃えます。受付更新前の配列形式やoptions省略のメッセージは新ワーカーで処理できないため、更新前に旧形式の送信を止め、通常キューの処理を完了させます。DLQの旧形式メッセージも新ワーカーへ再投入しません。旧形式SQSジョブの変換や、旧受付と互換ワーカーを併用する移行経路は提供しません。
-
-公開返信への切り替えでは、旧受付が本人向けに仮応答した処理を完了させてから、受付とワーカーを一緒に更新します。仮応答の公開・本人限定は後から変更できないため、旧受付で作成したジョブを新ワーカーで処理しても公開返信には変わりません。SQSの形式・DynamoDBのキーや既存履歴は変更しません。
-
-関数の論理IDと永続リソースは維持し、物理名は `-command-intake` / `-command-worker` を使用します。HandlerのパスとCodeのZIPは対応させて更新します。FunctionName変更を伴う場合は関数の置換となるため、変更セットでAPI Integration・InvokePermission・GatchaQueueConsumer・IAM・Outputsの参照先を確認します。
+1. 更新前に通常キューの可視・処理中メッセージとDLQのkind=command、ワーカーの実行中処理を確認します。元のテンプレート・ZIPを保持します。
+2. まずアプリスタックを更新します。statefulのSQS・DLQ・テーブルを削除・再作成する必要はありません。変更セットで受付のIAM・MASTER_TABLE_NAMEと、API・Scheduler・SQSトリガーの参照を確認します。
+3. 新規受付は直接実行し、残存commandは既存decoder・共通履歴・claimで重複実行を防いで処理します。通常キュー排出とDLQの対応が完了するまでcommand decoderを削除しません。今回のPRでは削除しません。
+4. 実環境でcold/warmを分けて、初回仮応答（3秒未満、内部目標2.5秒未満）と最終表示までを別々に測定します。軽いコマンドの固定3秒待ちの除去、添付付きdrawの成功／エラー処理を確認し、不足なら時間予算・通信タイムアウトを合わせて見直します。ローカルテストでは実レイテンシーを測定できません。
 
 ## 切り戻し
 
-切り戻し先も、version属性のないcommand・scheduledと、必須のoptions辞書を持つ平坦なコマンドdataに対応している必要があります。旧形式だけを送信する受付への単独切り戻しや、旧SQS形式を受理するワーカーへの依存はサポートしません。実行履歴・通知待ちの状態や永続リソースは、この形式整理のために初期化・削除しません。
+保持した同じメッセージ契約対応のテンプレート・ZIPでアプリ側を戻せます。実行済み・通知待ち・UNKNOWNを含む履歴と永続リソースは維持します。受付の権限・環境変数も旧版と組み合わせて戻し、SQS経由へ復帰した場合もInteraction IDによるclaimで実行済み操作を繰り返しません。本PRの作業範囲は実装・テスト・ビルド・PRまでで、デプロイと実測は別工程です。

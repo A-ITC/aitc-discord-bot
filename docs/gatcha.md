@@ -1,6 +1,6 @@
 # gatcha コマンドと配信基盤
 
-issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に、本書のDynamoDB・SQS・ワーカー・Schedulerを追加します。`/ping` は本人向けに応答し、コマンド履歴を保存します。
+issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に、本書のDynamoDB・SQS・ワーカー・Schedulerを追加します。`/ping` は公開返信し、コマンド履歴を保存します。
 
 ## コマンドと権限
 
@@ -43,15 +43,15 @@ issue #3 の仕様・運用手順です。`design.md` の `/ping` 初期版に�
 
 ## 実行と保存
 
-/pingも共通の公開仮応答・履歴保存・SQS投入を通り、ワーカーのPingStrategyがPongを公開返信します。共通仕様と更新手順は [全コマンドの受付・実行と移行](command-execution.md) を参照してください。
+/pingも共通の公開仮応答・履歴保存を通り、受付内のPingStrategyがPongを公開返信します。共通仕様と更新手順は [全コマンドの受付・実行と移行](command-execution.md) を参照してください。
 
 受付LambdaはDiscordの署名・許可サーバー・共通形式を検証し、全コマンドについてAWS SDKを初期化する前に `POST /interactions/<id>/<token>/callback` で仮応答（type 5）を送信します。`/gatcha draw/channel/timer` と `/ping` は公開の「処理中」表示です。メッセージメニューの `gatcha register/remove` は本人向け応答を維持します。Bot TokenやSSMの取得は不要で、この通信のタイムアウトは2秒です。初回応答はDiscordの3秒制限内に完了する必要があります。
 
-仮応答後にDynamoDBへコマンド履歴を保存し、SQSへ投入します。受信HTTPリクエストには本文なしの202を返します。ワーカーLambdaは手動抽選では `PATCH /webhooks/<application-id>/<token>/messages/@original` で公開の仮応答を作品そのものに置き換えます。本文・メディア・添付・プロフィールを含むComponents V2の返信1通が残ります。自動投稿は `POST /channels/<channel-id>/messages` で新規投稿します。失敗時の案内や管理操作の結果も元の仮応答を編集し、Slash Commandでは公開します。SQSの3秒遅延は維持します。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
+仮応答後にDynamoDBへコマンド履歴を保存し、受付Lambda内で共通実行処理を呼びます。最終返信まで処理してから受信HTTPリクエストに本文なしの202を返します。手動抽選では `PATCH /webhooks/<application-id>/<token>/messages/@original` で公開の仮応答を作品そのものに置き換えます。本文・メディア・添付・プロフィールを含むComponents V2の返信1通が残ります。自動投稿は `POST /channels/<channel-id>/messages` で新規投稿します。失敗時の案内や管理操作の結果も元の仮応答を編集し、Slash Commandでは公開します。HTTP経路ではSQSの3秒遅延・配送待ち・ワーカー起動がなくなります。仮応答後のAWS処理用に受付Lambdaのタイムアウトを25秒、API Gatewayの統合タイムアウトを30秒にしています（[DiscordのCallback API仕様](https://docs.discord.com/developers/interactions/receiving-and-responding#interaction-callback)）。
 
-ロールやコマンド固有の引数はワーカーの各Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、元の仮応答を編集します。Slash Commandでは権限不足・引数不備などのエラーも公開返信です。業務操作には進みません。Callbackの失敗・送信結果不明時もジョブは投入しません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、履歴とワーカーの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
+ロールやコマンド固有の引数は共通実行処理の各Strategyで検証します。不備はコマンド履歴のFAILEDとして保存し、元の仮応答を編集します。Slash Commandでは権限不足・引数不備などのエラーも公開返信です。業務操作には進みません。Callbackの失敗・送信結果不明時も業務処理に進みません。受付失敗の履歴更新は実行中・送信中・通知中の状態を上書きしません。同じInteractionの再受信でDiscordが `40060`（応答済み）を返した場合は、共通履歴とclaimの重複排除を使って受付を再開します。不正なCallback Tokenは共通形式エラーとして外部I/O前にHTTP 400で拒否します。
 
-仮応答後、SQSへの投入前に失敗した場合は受付失敗を表示し、保存可能なら履歴を `FAILED` にします。SQS送信の結果が不明なら履歴を `RETRY` にし、「処理が続く可能性がある」と仮応答を編集します。既に完了済みの履歴を遅れて届いた受付エラーで上書きしません。仮応答とSQS投入は一括確定できず、この間にLambdaが強制終了した場合には仮応答だけが残る可能性があります。受付の例外ログ・完了ログ、コマンド履歴を照合してください。細かな段階ログは出力しません。履歴自体を保存できなかった場合、履歴が存在しないことがあります。
+仮応答後の履歴保存失敗では、可能ならFAILEDを記録して元の返信を編集します。実行中の安全な再試行は同じ呼び出しの残時間内に限定し、通知待ちは保存済み本文だけを再送します。成否不明はUNKNOWN等で保護します。強制終了時には処理中表示・未完了履歴が残る可能性があり、コマンドの自動再配送はありません。[調査・手動復旧](diagnostics.md#httpコマンドの未完了履歴と手動復旧)
 
 共通のEventBridge Schedulerが1時間ごと（JSTの毎正時の枠、柔軟な時間枠OFF）に起動します。設定テーブルから該当するサーバーを選び、配信先ごとのジョブをSQSへ投入します。タイマー設定の世代をジョブに含め、待機中に変更・削除された設定による投稿を止めます。
 
@@ -76,7 +76,7 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 - 配信準備は作品一覧・成功履歴の取得を含む35秒の共通予算で制限し、Lambdaの残り時間から状態保存用の10秒を予約します。HTTPの各読み取りでも残り時間を確認します。
 - キュー可視性90秒、ワーカー上限60秒、ジョブとロックのリース80秒です。最大受信回数5回でDLQへ移します。DLQを再投入する場合も、期限と送信状態を確認してください。`UNKNOWN` を機械的にリセットしないでください。
 
-キューはSSEで暗号化します。Interaction Tokenは短命なキュージョブだけに含め、DynamoDBには保存しません。Bot TokenはワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。受付・定時起動LambdaにはToken取得権限を与えません。ログは標準Loggerで短い説明と例外本文・トレースバックを記録し、JSON整形はLambdaに任せます。Bot Tokenの形式をSSM取得時と通信前に検証し、Discord通信の例外本文・チェーン・注記は秘密情報を含まない固定理由へ変換します。受信イベント・Token・投稿本文・添付・APIパスを追加情報へ一括で渡す処理は設けません。[ログと障害調査手順](diagnostics.md)
+キューはSSEで暗号化します。Interaction Tokenは受付呼び出しのメモリ（既存SQSメッセージではその本文）だけに含め、DynamoDBには保存しません。Bot Tokenは受付・ワーカーがParameter StoreのSecureStringから取得し、Lambda環境変数にはパラメーター名だけを設定します。定時起動LambdaにはToken取得権限を与えません。ログは標準Loggerで短い説明と例外本文・トレースバックを記録し、JSON整形はLambdaに任せます。Bot Tokenの形式をSSM取得時と通信前に検証し、Discord通信の例外本文・チェーン・注記は秘密情報を含まない固定理由へ変換します。受信イベント・Token・投稿本文・添付・APIパスを追加情報へ一括で渡す処理は設けません。[ログと障害調査手順](diagnostics.md)
 
 ### Discord APIの失敗を調べる
 

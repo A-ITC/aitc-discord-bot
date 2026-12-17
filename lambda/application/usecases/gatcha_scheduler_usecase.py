@@ -5,7 +5,7 @@ import hashlib
 import logging
 import time
 
-from application.dto.command_worker_dto import ScheduledMessage
+from application.dto.command_execution_dto import ScheduledMessage
 from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput, GatchaSchedulerOutput
 from domain.value_objects.schedule_slot import ScheduleSlot
 from ports.gatcha_scheduler import ActiveTimers

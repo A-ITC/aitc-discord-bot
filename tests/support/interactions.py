@@ -55,7 +55,10 @@ class HandlerFixture(unittest.TestCase):
         callback = patch("adapters.outbound.discord.transport.Discord.acknowledge", return_value=True)
         self.callback = callback.start()
         self.addCleanup(callback.stop)
-        queue_env = patch.dict(os.environ, GATCHA_QUEUE_URL='test-queue')
+        reply = patch('adapters.outbound.discord.transport.Discord.reply', return_value={})
+        reply.start()
+        self.addCleanup(reply.stop)
+        queue_env = patch.dict(os.environ, GATCHA_QUEUE_URL='test-queue', ALLOWED_GUILD_IDS=GUILD_ID)
         queue_env.start()
         self.addCleanup(queue_env.stop)
 

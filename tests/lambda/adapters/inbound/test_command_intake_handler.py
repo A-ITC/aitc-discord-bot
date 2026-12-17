@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import textwrap
+import time
 import unittest
 from unittest.mock import Mock, patch
 from adapters.outbound.dynamodb import GatchaRepositories
@@ -29,32 +30,33 @@ from adapters.inbound.discord.verification import verify_request
 
 
 class GatchaCommandTests(CommandFixture):
-    def test_signed_http_gatcha_call_reaches_queue(self):
+    def test_signed_http_gatcha_call_never_sends_to_queue(self):
         from tests.support.interactions import interactions, event_for
         queue = Mock()
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
+        request['id'] = str((int(time.time() * 1000) - 1420070400000) << 22)
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(GatchaRepositories(table=MemoryTable()), queue, None)), \
              patch('adapters.outbound.discord.transport.request', return_value=(204, b'')) as network, \
-             patch.dict(os.environ, GATCHA_QUEUE_URL='queue'):
-            response = interactions.lambda_handler(event_for(request), Mock(aws_request_id='request'))
+             patch.dict(os.environ, GATCHA_QUEUE_URL='queue', ALLOWED_GUILD_IDS=SOURCE, GATCHA_SOURCE_GUILD_ID=SOURCE):
+            response = interactions.lambda_handler(event_for(request), None)
         self.assertEqual(response['statusCode'], 202)
         self.assertEqual(response['body'], '')
-        self.assertEqual(network.call_args.args[1:3], ('POST', f"/api/v10/interactions/{request['id']}/{request['token']}/callback"))
-        self.assertEqual(queue.send_message.call_count, 1)
+        self.assertEqual(network.call_args_list[0].args[1:3], ('POST', f"/api/v10/interactions/{request['id']}/{request['token']}/callback"))
+        self.assertEqual(network.call_args.args[1], 'PATCH')
+        queue.send_message.assert_not_called()
 
 
 class CallbackIntakeTests(CallbackIntakeFixture):
     def test_signed_management_call_acknowledges_before_aws_and_finishes_by_editing_original(self):
         response = self.invoke()
         self.assertEqual(response, {'statusCode': 202, 'body': '', 'isBase64Encoded': False})
-        self.assertEqual(self.events, ['callback', 'aws', 'queue'])
+        self.assertEqual(self.events, ['callback', 'aws'])
         payload = json.loads(self.network.call_args.args[4])
         self.assertEqual(payload, {'type': 5})
-        self.assertIs(self.record().status, HistoryStatus.QUEUED)
-        job = json.loads(self.queue.send_message.call_args.kwargs['MessageBody'])
-        service, discord = self.worker()
-        process(service, job)
+        self.assertIs(self.record().status, HistoryStatus.SUCCESS)
+        discord = self.discord
+        self.queue.send_message.assert_not_called()
         self.assertTrue(self.repositories.sources.find_by_id(GUILD_ID, CHANNEL).active)
         self.assertIs(self.record().status, HistoryStatus.SUCCESS)
         discord.reply.assert_called_once()
@@ -68,19 +70,19 @@ class CallbackIntakeTests(CallbackIntakeFixture):
         self.network.assert_not_called()
         self.aws.assert_not_called()
 
-    def test_invalid_management_role_is_deferred_and_rejected_in_worker(self):
+    def test_invalid_management_role_is_rejected_after_acknowledgement(self):
         response = self.invoke({**self.request, 'member': {'roles': []}})
         self.assertEqual(response['statusCode'], 202)
         payload = json.loads(self.network.call_args.args[4])
         self.assertEqual(payload, {'type': 5})
-        self.assertEqual(self.events, ['callback', 'aws', 'queue'])
-        service, discord = self.worker()
-        process(service, json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        self.assertEqual(self.events, ['callback', 'aws'])
+        discord = self.discord
+        self.queue.send_message.assert_not_called()
         self.assertIn('指定管理者ロール', discord.reply.call_args.args[1]['content'])
         discord.channel.assert_not_called()
         self.assertIsNone(self.repositories.sources.find_by_id(GUILD_ID, CHANNEL))
         self.assertEqual(self.record().result, 'invalid_command')
-        self.queue.send_message.assert_called_once()
+        self.queue.send_message.assert_not_called()
 
     def test_discord_option_types_are_checked_before_callback_storage_and_queue(self):
         cases = [(3, 9), (4, '9'), (4, True), (5, 0), (6, 123), (7, 123),
@@ -142,8 +144,7 @@ class CallbackIntakeTests(CallbackIntakeFixture):
         self.assertEqual(response['body'], '')
         self.assertEqual(self.events, ['callback', 'error_reply'])
         self.assertIn('受付処理に失敗', json.loads(self.network.call_args.args[4])['content'])
-        self.assertIn('RuntimeError: private-initialization-details', '\n'.join(logs.output))
-        self.assertTrue(any(r.exc_info for r in logs.records))
+        self.assertTrue(any(getattr(r, 'exception_type', None) == 'RuntimeError' for r in logs.records))
         self.queue.send_message.assert_not_called()
 
     def test_history_failure_does_not_enqueue_and_marks_known_failure(self):
@@ -155,39 +156,32 @@ class CallbackIntakeTests(CallbackIntakeFixture):
         self.queue.send_message.assert_not_called()
         self.assertEqual(self.events, ['callback', 'aws', 'error_reply'])
         failure = next(r for r in captured.records if getattr(r, 'intake_status', None) == 'receipt_failed')
-        self.assertIsNotNone(failure.exc_info)
+        self.assertEqual(failure.exception_type, 'RuntimeError')
 
-    def test_uncertain_queue_send_preserves_retry_and_warns_that_processing_may_continue(self):
-        self.queue.send_message.side_effect = RuntimeError('private-queue-details')
-        with self.assertLogs(level='INFO') as captured:
-            response = self.invoke()
-        self.assertEqual(response['statusCode'], 202)
-        self.assertIs(self.record().status, HistoryStatus.RETRY)
-        self.assertEqual(self.record().result, 'intake_failure')
-        self.assertIn('処理が続く可能性', json.loads(self.network.call_args.args[4])['content'])
-        failure = next(r for r in captured.records if getattr(r, 'intake_status', None) == 'enqueue_unknown')
-        self.assertIn('private-queue-details', str(failure.exc_info[1]))
-
-    def test_worker_success_during_uncertain_send_is_not_overwritten_with_intake_error(self):
-        service, discord = self.worker()
-        def send(**kwargs):
-            process(service, json.loads(kwargs['MessageBody']))
-            raise RuntimeError('Response lost after enqueue')
-        self.queue.send_message.side_effect = send
-        with self.assertLogs(level='INFO'):
+    def test_notification_retry_does_not_repeat_management(self):
+        from domain.errors import Retryable
+        with patch.object(self.repositories.sources, 'save', wraps=self.repositories.sources.save) as save:
+            self.discord.reply.side_effect = [Retryable('notification'), {}]
             self.assertEqual(self.invoke()['statusCode'], 202)
+        save.assert_called_once()
         self.assertIs(self.record().status, HistoryStatus.SUCCESS)
-        self.assertEqual(self.events, ['callback', 'aws'])
-        discord.reply.assert_called_once()
+        self.assertEqual(self.discord.reply.call_count, 2)
+        self.queue.send_message.assert_not_called()
+
+    def test_ambiguous_storage_failure_leaves_unknown_history_for_review(self):
+        with patch.object(self.repositories.sources, 'save', side_effect=RuntimeError('storage outcome unknown')) as save:
+            self.assertEqual(self.invoke()['statusCode'], 202)
+        save.assert_called_once()
+        self.assertIs(self.record().status, HistoryStatus.UNKNOWN)
+        self.discord.reply.assert_not_called()
 
     def test_duplicate_acknowledgement_preserves_completed_command_and_does_not_repeat_management(self):
         self.invoke()
-        service, discord = self.worker()
-        process(service, json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
+        discord = self.discord
+        self.queue.send_message.assert_not_called()
         self.network.side_effect = None
         self.network.return_value = (400, b'{"code":40060}')
         self.assertEqual(self.invoke()['statusCode'], 202)
-        process(service, json.loads(self.queue.send_message.call_args.kwargs['MessageBody']))
         self.assertIs(self.record().status, HistoryStatus.SUCCESS)
         discord.reply.assert_called_once()
 
@@ -197,7 +191,7 @@ class CallbackIntakeTests(CallbackIntakeFixture):
         with self.assertLogs(level='INFO') as logs:
             self.assertEqual(self.invoke()['statusCode'], 202)
         self.assertEqual(self.network.call_count, 2)
-        self.assertTrue(any(r.getMessage() == 'Command intake error notification failed' and r.exc_info for r in logs.records))
+        self.assertTrue(any(r.getMessage() == 'Command intake error notification failed' for r in logs.records))
         self.assertNotIn(self.request['token'], '\n'.join(logs.output))
 
     def test_callback_path_imports_no_aws_sdk_in_a_fresh_process(self):
@@ -236,6 +230,28 @@ class CallbackIntakeTests(CallbackIntakeFixture):
 
 
 class HandlerTests(HandlerFixture):
+    def test_ping_finishes_in_http_invocation_without_queue_token_or_gatcha_dependencies(self):
+        request = COMMAND | {'id': str((int(time.time() * 1000) - 1420070400000) << 22)}
+        with patch.object(runtime, 'settings', side_effect=AssertionError('gatcha settings')), \
+             patch.object(runtime, 'member_mappings', side_effect=AssertionError('master table')), \
+             patch('adapters.outbound.ssm.bot_token_provider.bot_token', side_effect=AssertionError('SSM')), \
+             patch('adapters.outbound.discord.transport.Discord.reply', return_value={}) as reply:
+            self.invoke(event_for(request), 202)
+        reply.assert_called_once()
+        self.assertEqual(reply.call_args.args[1]['content'], 'Pong!')
+        from adapters.inbound.discord.history import history_job
+        self.assertIs(self.repositories.slash_commands_history.find_by_job(history_job(request)).status,
+                      HistoryStatus.SUCCESS)
+        runtime.aws()[1].send_message.assert_not_called()
+
+    def test_lambda_remaining_time_is_passed_to_dependency_composition(self):
+        context = Mock()
+        context.get_remaining_time_in_millis.return_value = 23000
+        with patch.object(interactions, 'interaction_dependencies', return_value=Mock()) as build, \
+             patch.object(interactions, 'dispatch', return_value=None):
+            self.assertEqual(interactions.lambda_handler(event_for(COMMAND), context)['statusCode'], 202)
+        build.assert_called_once_with(remaining_millis=context.get_remaining_time_in_millis)
+
     def test_random_reply_commands_acknowledge_publicly_without_arguments_or_member_roles(self):
         for name in ("zako", "homeru"):
             with self.subTest(name=name):

@@ -22,7 +22,7 @@
 
 ## 実行・再試行
 
-zakoと同じ構成の抽選処理とStrategyを使い、既存の受付 → SQS → ワーカーで実行します。抽選した文を既存の `notification_text` に保存し、共通のテキスト通知処理で公開の「処理中」表示を更新します。履歴は `SLASH_COMMANDS_HISTORY` に `action={"command":"homeru","sub_command":""}` を記録します。
+zakoと同じ構成の抽選処理とStrategyを使い、既存の受付Lambda → 共通実行処理で実行します。抽選した文を既存の `notification_text` に保存し、共通のテキスト通知処理で公開の「処理中」表示を更新します。履歴は `SLASH_COMMANDS_HISTORY` に `action={"command":"homeru","sub_command":""}` を記録します。
 
 通知の再試行では保存済みの同じ文を使い、再抽選しません。完了済みの重複ジョブは再送せず、通知期限は既存と同じ890秒です。Bot Token、ガチャ設定、MasterTableは参照しません。
 

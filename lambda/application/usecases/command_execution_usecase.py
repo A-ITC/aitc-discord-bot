@@ -3,8 +3,8 @@ from collections.abc import Callable
 import logging
 import time
 
-from application.dto.command_worker_dto import (
-    CommandContext, CommandWorkerInput, CommandWorkerOutput, ExecutionPlan,
+from application.dto.command_execution_dto import (
+    CommandContext, CommandExecutionInput, CommandExecutionOutput, ExecutionPlan,
 )
 from application.errors import (
     ExternalOperationRejected, InvalidCommand, Retryable, UnknownDelivery, UnsupportedCommand,
@@ -21,7 +21,7 @@ from domain.errors import RejectionReason
 LOGGER = logging.getLogger(__name__)
 
 
-class CommandWorkerUseCase:
+class CommandExecutionUseCase:
     """入力の形式検証は受信境界、引数・権限の意味の検証はStrategyの責務。"""
 
     def __init__(self, *, execution_for: Callable[[HistoryIdentity], CommandExecution],
@@ -35,7 +35,8 @@ class CommandWorkerUseCase:
         self.command_history = command_history
         self.clock = clock
 
-    def execute(self, request: CommandWorkerInput) -> CommandWorkerOutput:
+    def execute(self, request: CommandExecutionInput, *, exhausted=False,
+                retry_unexpected=True) -> CommandExecutionOutput:
         job = request.job
         if job.get("kind") not in ("command", "scheduled"):
             raise ValueError("Unsupported worker message")
@@ -59,7 +60,8 @@ class CommandWorkerUseCase:
         execution = self.execution_for(history_identity(job))
         retry_required = True
         try:
-            self._process(plan, execution, failure)
+            self._process(plan, execution, failure, exhausted=exhausted,
+                          retry_unexpected=retry_unexpected)
             retry_required = False
         finally:
             if request.job["kind"] == "scheduled":
@@ -74,7 +76,7 @@ class CommandWorkerUseCase:
                         values["result"] = record.result
                     self.command_history.update_pending(execution.identity,
                         after_delivery=isinstance(record, GatchaHistory) and record.posted_message_id is not None, **values)
-        return CommandWorkerOutput(job_id=job["id"])
+        return CommandExecutionOutput(job_id=job["id"])
 
     @staticmethod
     def _log_scheduled_outcome(execution, *, retry_required):
@@ -101,7 +103,8 @@ class CommandWorkerUseCase:
     def _no_operation(execution):
         return None
 
-    def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure):
+    def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure, *,
+                 exhausted=False, retry_unexpected=True):
         job = plan.job
         now = int(self.clock())
         record = execution.read()
@@ -142,6 +145,8 @@ class CommandWorkerUseCase:
                 self.notifier.send(job, execution)
             return
         try:
+            if exhausted:
+                raise InvalidCommand("処理を完了できませんでした。時間をおいて再実行してください。")
             if failure is not None:
                 raise failure
             text = plan.run(execution)
@@ -181,6 +186,8 @@ class CommandWorkerUseCase:
                 execution.fail_automatic()
             else:
                 result = "invalid_command" if isinstance(error, InvalidCommand) else "not_delivered"
+                if exhausted:
+                    result = "retry_exhausted"
                 if isinstance(error, UnsupportedCommand):
                     result = "unsupported_command"
                 execution.begin_notification(text, Status.FAILED, result=result)
@@ -193,7 +200,10 @@ class CommandWorkerUseCase:
                                  extra={"business_status": "UNKNOWN"})
                 return
             if current is not None and current.status == Status.RUNNING:
-                execution.retry()
+                if retry_unexpected:
+                    execution.retry()
+                else:
+                    execution.unknown("operation_or_storage_outcome_unknown")
             raise
 
     def _finish_delivery(self, job, execution: CommandExecution):
