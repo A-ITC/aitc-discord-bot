@@ -1,18 +1,25 @@
 """コマンドの受付から最終返信までを同じ呼び出しで管理する。"""
+from collections.abc import Callable
 import logging
 import time
 
 from application.dto.command_request import CommandRequest, CommandResult
+from application.services.command_executor import CommandExecutor
 from application.support.time_budget import TimeBudget
 from domain.errors import Retryable
+from ports.command_history import CommandHistory
+from ports.interaction_responder import InteractionResponder
 
 LOGGER = logging.getLogger(__name__)
 
 
 class CommandExecutionUseCase:
     """コマンドの仮応答・受付・実行・再試行・最終返信を一括して管理する。"""
-    def __init__(self, *, history, executor, responder, remaining_millis=None,
-                 budget_factory=TimeBudget, sleep=time.sleep):
+    def __init__(self, *, history: Callable[[], CommandHistory], executor: Callable[[], CommandExecutor],
+                 responder: InteractionResponder, remaining_millis: Callable[[], int] | None = None,
+                 budget_factory: Callable[..., TimeBudget] = TimeBudget,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        """履歴・実行処理・応答先と、残時間・時間予算・待機処理を受け取る。"""
         self.history = history
         self.executor = executor
         self.responder = responder

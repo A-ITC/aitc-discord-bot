@@ -1,5 +1,7 @@
 # AITC Discord Bot
 
+`/mail send` でAITCへの問い合わせモーダルを開き、Bot共通の窓口へ送信できます。`/mail config` はAITCの指定管理者が送信先を設定します。結果の案内は本人限定です。[mailの仕様・設定・障害時の扱い](docs/mail.md)を参照してください。以下の公開返信・共通実行処理・コマンド履歴の説明はmail以外のコマンドが対象です。mailは専用の受付・実行処理・送信履歴を使います。
+
 指定したDiscordサーバーの `/ping`、`/zako`、`/homeru`、`/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。Slash Commandは成功・エラーともコマンドへの公開返信で返します。`/ping` は `Pong!`、`/zako` はランダムな文と画像、`/homeru` はランダムなほめ言葉、`/gatcha draw` は選択した登録元の作品を返信に表示します。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
 [設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、仮応答を送ってから履歴保存・共通実行処理・最終返信を行います。Slash Commandは公開の「処理中」表示を結果に置き換え、メッセージメニューの応答は本人向けです。pingのPongも受付Lambda内の共通実行処理で生成します。受付とワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
