@@ -18,11 +18,14 @@ class MailIntakeTests(HandlerFixture):
         super().setUp()
         self.service = Mock()
         self.service.send.return_value = "AITCへ問い合わせを送信しました。"
+        self.command_service = Mock()
+        self.command_service.open_modal.side_effect = modal
         self.responder = Mock()
         self.responder.acknowledge.return_value = True
         self.callback = self.responder.acknowledge
         self.dependencies = InteractionDependencies(
-            IntakeDependencies(Mock(), Mock(), Mock(), self.responder), lambda: self.service)
+            IntakeDependencies(Mock(), Mock(), Mock(), self.responder),
+            mail_command=lambda: self.command_service, send_mail=lambda: self.service)
         dependency = patch("adapters.inbound.command_intake_handler.interaction_dependencies",
                            return_value=self.dependencies)
         dependency.start()
@@ -79,11 +82,12 @@ class MailIntakeTests(HandlerFixture):
         self.assertLessEqual(len(result["data"]["custom_id"]), 100)
         self.assertEqual([value["type"] for value in result["data"]["components"]], [18, 18])
         self.responder.acknowledge.assert_not_called()
-        self.service.destination.assert_called_once()
+        self.command_service.open_modal.assert_called_once_with(USER, GUILD_ID, self.request["channel_id"])
+        self.service.send.assert_not_called()
 
     def test_missing_configuration_is_private(self):
         """未設定ならモーダルを開かず本人へ案内する。"""
-        self.service.destination.side_effect = InvalidCommand("未設定です")
+        self.command_service.open_modal.side_effect = InvalidCommand("未設定です")
         result = self.invoke(event_for(self.request), 200)
         self.assertEqual(result["type"], 4)
         self.assertEqual(result["data"]["flags"], 64)
@@ -93,6 +97,7 @@ class MailIntakeTests(HandlerFixture):
         self.invoke(event_for(self.submission()), 202)
         self.assertEqual(self.responder.acknowledge.call_args.args[1]["data"]["flags"], 64)
         inquiry = self.service.send.call_args.args[0]
+        self.assertEqual(self.command_service.mock_calls, [])
         self.assertEqual((inquiry.body, inquiry.user_id), ("問い合わせ本文", USER))
         self.assertEqual(self.responder.reply.call_args.args[1]["allowed_mentions"], {
             "parse": [],
@@ -160,9 +165,9 @@ class MailIntakeTests(HandlerFixture):
                 },
             ],
         }]
-        self.service.configure.return_value = "問い合わせ先を設定しました。"
+        self.command_service.configure.return_value = "問い合わせ先を設定しました。"
         self.invoke(event_for(self.request), 202)
-        self.service.configure.assert_called_once_with(GUILD_ID, [ADMIN_ROLE_ID],
+        self.command_service.configure.assert_called_once_with(GUILD_ID, [ADMIN_ROLE_ID],
             MailDestination(GUILD_ID, self.request["channel_id"]), self.request["id"])
         self.assertEqual(self.callback.call_args.args[1]["data"]["flags"], 64)
 
@@ -185,3 +190,19 @@ class MailIntakeTests(HandlerFixture):
         history = self.table.get("MAIL_HISTORY", self.request["id"])
         self.assertEqual(history["status"], "SUCCESS")
         self.assertNotIn("問い合わせ本文", str(self.table.items))
+
+    def test_real_composition_opens_modal_without_bot_dependencies(self):
+        """モーダル表示では送信用のBot通信やToken取得を初期化しない。"""
+        from composition import interaction_dependencies
+        from domain.value_objects.mail import MailDestination
+        from tests.support.interactions import interactions
+        self.repositories.mail.configure(MailDestination(GUILD_ID, self.request["channel_id"]),
+                                         "111111111111111111")
+        with patch("adapters.outbound.discord.mail_gateway.DiscordMailGateway") as gateway, \
+             patch("adapters.outbound.ssm.bot_token_provider.bot_token") as token, \
+             patch.object(interactions, "interaction_dependencies", side_effect=interaction_dependencies):
+            result = self.invoke(event_for(self.request), 200)
+        self.assertEqual(result["type"], 9)
+        gateway.assert_not_called()
+        token.assert_not_called()
+        self.assertIsNone(self.table.get("MAIL_HISTORY", self.request["id"]))

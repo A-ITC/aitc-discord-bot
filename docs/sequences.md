@@ -79,21 +79,22 @@ sequenceDiagram
     actor User as 実行者
     participant Discord as Discord
     participant Intake as 受付Lambda
-    participant UseCase as MailUseCase
+    participant UseCase as MailCommandUseCase
     participant Repository as MailRepository
     participant Table as DynamoDB ObjectTable
 
     User->>Discord: /mail send
     Discord->>Intake: APPLICATION_COMMAND（type 2）<br/>POST /interactions
     Intake->>Intake: 署名・Application ID・許可済みサーバーを検証<br/>実行者・実行元・コマンド引数を検証
-    Intake->>UseCase: destination()
+    Intake->>UseCase: open_modal(実行者ID, サーバーID, チャンネルID)
     UseCase->>Repository: destination()
     Repository->>Table: GetItem（強い整合性）<br/>PK=MAIL_CONFIG / SK=DESTINATION
     Table-->>Repository: 共通送信先の設定
     Repository-->>UseCase: MailDestination または未設定
     UseCase->>UseCase: 設定の存在と許可済みサーバーを確認
     alt 有効な送信先が設定済み
-        UseCase-->>Intake: MailDestination
+        UseCase->>UseCase: 注入された表示変換でモーダルを生成
+        UseCase-->>Intake: 初回応答用モーダル
         Intake-->>Discord: HTTP 200 / Callback type 9<br/>タイトル「AITCへの問い合わせ」
         Discord-->>User: カテゴリ選択・本文入力のモーダルを表示
         Note over User,Intake: custom_idに実行者ID・サーバーID・チャンネルIDを含める<br/>送信者情報が問い合わせ先へ共有される旨を表示
@@ -116,7 +117,7 @@ sequenceDiagram
     actor User as 実行者
     participant Discord as Discord
     participant Intake as 受付Lambda
-    participant UseCase as MailUseCase
+    participant UseCase as SendMailUseCase
     participant Repository as MailRepository
     participant Table as DynamoDB ObjectTable
     participant Gateway as DiscordMailGateway

@@ -1,5 +1,7 @@
 # AITCへの問い合わせ
 
+Slash Commandからモーダル表示までは `MailCommandUseCase`、モーダル入力から問い合わせ投稿までは `SendMailUseCase` が担当します。`/mail config` の設定操作はコマンド側で扱います。[処理のシーケンス](sequences.md#mailコマンドのシーケンス)も参照してください。
+
 ## 利用方法
 
 `/mail send` で「AITCへの問い合わせ」モーダルを開きます。Botの許可済みサーバーの全メンバーが利用でき、DMは対象外です。

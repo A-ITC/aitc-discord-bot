@@ -70,7 +70,8 @@ def dispatch(interaction: dict, config: Config, dependencies: InteractionDepende
     if not isinstance(data, dict):
         raise RequestError(400, "invalid_command")
     if kind == InteractionType.MODAL_SUBMIT or data.get("name") == "mail":
-        if dependencies.mail is None:
+        if ((kind == InteractionType.MODAL_SUBMIT and dependencies.send_mail is None)
+                or (kind == InteractionType.APPLICATION_COMMAND and dependencies.mail_command is None)):
             raise RequestError(400, "unsupported_interaction")
         from adapters.inbound.discord.mail import accept_mail
         return accept_mail(interaction, dependencies)

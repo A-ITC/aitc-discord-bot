@@ -16,14 +16,18 @@ LOGGER = logging.getLogger(__name__)
 
 
 class GatchaSchedulerUseCase:
+    """許可されたタイマーの投稿ジョブを定時に投入する。"""
+
     def __init__(self, *, timers: ActiveTimers, queue: JobQueue, guild_ids: frozenset[str],
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time) -> None:
+        """タイマー取得・投入先・許可サーバーと現在時刻の取得処理を受け取る。"""
         self.timers = timers
         self.queue = queue
         self.guild_ids = frozenset(guild_ids)
         self.clock = clock
 
     def execute(self, request: GatchaSchedulerInput) -> GatchaSchedulerOutput:
+        """予定時刻に一致する有効なタイマーを選んで投稿ジョブを投入する。"""
         # 予定時刻から5分以内の実行だけを受け付ける。
         stamp = request.scheduled_at
         scheduled_at = int(stamp.timestamp())

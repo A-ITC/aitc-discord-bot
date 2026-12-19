@@ -1,6 +1,6 @@
 # コードの責務と変更の進め方
 
-mailはモーダルを初回応答で開くため、`adapters/inbound/discord/mail.py` から専用の `MailUseCase` へ接続します。業務処理は `ports/mail.py` の保存・通信契約に依存し、共通窓口と本文を含まない送信履歴を専用Repositoryで扱います。[mailの仕様](mail.md)を参照してください。
+mailは `adapters/inbound/discord/mail.py` から、受信イベントに応じて2つのUseCaseへ接続します。`MailCommandUseCase` はSlash Commandを受けて送信先を確認し、注入された表示変換で初回応答用のモーダルを返します。`/mail config` の管理操作も担当します。`SendMailUseCase` はモーダル入力を受け、最新送信先の確認・重複防止・権限検証・投稿・履歴更新を行います。両者は `application/services/mail_destination.py` の送信先検証と `ports/mail.py` の保存・通信契約を共有し、互いのUseCaseを呼び出しません。共通窓口と本文を含まない送信履歴は専用Repositoryで扱います。[mailの仕様](mail.md)を参照してください。
 
 Discordの入力形式、業務上の操作、実行状態、保存・通信を境界で分けます。AWSクライアントの生成やキャッシュは入口側で行い、処理へ必要な依存を渡します。
 

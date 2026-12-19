@@ -1,11 +1,10 @@
-"""問い合わせの送信・設定・重複防止を検証する。"""
+"""モーダル入力からの問い合わせ送信と重複防止を検証する。"""
 import unittest
 from unittest.mock import Mock
 
 from adapters.outbound.dynamodb.mail_repository import MailRepository
-from application.usecases.mail_usecase import MailUseCase
+from application.usecases.send_mail_usecase import SendMailUseCase
 from domain.errors import ExternalOperationRejected, InvalidCommand, UnknownDelivery
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
 from domain.value_objects.mail import Inquiry, MailCategory, MailDestination
 from tests.support.fake_dynamodb import MemoryTable
 
@@ -13,7 +12,7 @@ GUILD = "222222222222222222"
 CHANNEL = "333333333333333333"
 
 
-class MailUseCaseTests(unittest.TestCase):
+class SendMailUseCaseTests(unittest.TestCase):
     """本文を保持せずに問い合わせを一度だけ送信することを確認する。"""
 
     def setUp(self):
@@ -24,7 +23,7 @@ class MailUseCaseTests(unittest.TestCase):
         self.store.configure(self.destination, "111111111111111111")
         self.gateway = Mock()
         self.gateway.send.return_value = "777777777777777777"
-        self.service = MailUseCase(self.store, self.gateway, lambda: GUILD, [GUILD])
+        self.service = SendMailUseCase(self.store, self.gateway, [GUILD])
         self.inquiry = Inquiry("444444444444444444", "555555555555555555", "送信者", GUILD,
                                CHANNEL, 123456, MailCategory.OTHER, "秘密の問い合わせ本文")
 
@@ -69,21 +68,12 @@ class MailUseCaseTests(unittest.TestCase):
             self.assertIn("送信できません", self.service.send(self.inquiry))
         self.assertEqual(self.store.status(self.inquiry.interaction_id), "FAILED")
 
-    def test_latest_destination_is_used_and_old_config_is_rejected(self):
-        """送信時の最新窓口を使い、古い設定操作で戻らない。"""
+    def test_latest_destination_is_used(self):
+        """モーダル表示時の窓口ではなく、送信時に取得した最新窓口へ送る。"""
         latest = MailDestination(GUILD, "666666666666666666")
-        self.service.configure(GUILD, [ADMIN_ROLE_ID], latest, "333333333333333333")
-        with self.assertRaises(InvalidCommand):
-            self.service.configure(GUILD, [ADMIN_ROLE_ID], self.destination, "222222222222222222")
+        self.store.configure(latest, "333333333333333333")
         self.service.send(self.inquiry)
         self.gateway.send.assert_called_once_with(self.inquiry, latest)
-
-    def test_management_is_limited_to_aitc_role_holder(self):
-        """指定ロールがない場合や別サーバーでは設定を変更できない。"""
-        for guild, roles in [(GUILD, []), (CHANNEL, [ADMIN_ROLE_ID])]:
-            with self.subTest(guild=guild, roles=roles), self.assertRaises(InvalidCommand):
-                self.service.configure(guild, roles, self.destination, "999999999999999999")
-        self.gateway.validate.assert_not_called()
 
     def test_unconfigured_or_disallowed_destination_is_rejected(self):
         """未設定と許可外の窓口を拒否する。"""
@@ -91,7 +81,8 @@ class MailUseCaseTests(unittest.TestCase):
             self.service.store = Mock()
             self.service.store.destination.return_value = destination
             with self.subTest(destination=destination), self.assertRaises(InvalidCommand):
-                self.service.destination()
+                self.service.send(self.inquiry)
+        self.gateway.send.assert_not_called()
 
     def test_body_validation(self):
         """空白だけの本文や上限超過を拒否する。"""

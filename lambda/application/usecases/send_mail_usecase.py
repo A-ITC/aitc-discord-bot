@@ -1,10 +1,11 @@
-"""問い合わせの設定と重複を防いだ送信を行う。"""
+"""モーダルから受け取った問い合わせを重複せずに送信する。"""
 import logging
+from collections.abc import Callable, Iterable
 
 from application.support.time_budget import TimeBudget
-from domain.errors import InvalidCommand, UnknownDelivery
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
-from domain.value_objects.mail import Inquiry, MailDestination
+from application.services.mail_destination import configured_destination
+from domain.errors import UnknownDelivery
+from domain.value_objects.mail import Inquiry
 from ports.mail import MailGateway, MailStore
 
 LOGGER = logging.getLogger(__name__)
@@ -15,41 +16,20 @@ RESULTS = {
 }
 
 
-class MailUseCase:
-    """共通窓口の設定と問い合わせの送信状態を管理する。"""
+class SendMailUseCase:
+    """問い合わせの送信と送信状態の保存を管理する。"""
 
-    def __init__(self, store: MailStore, gateway: MailGateway, source_guild, guild_ids,
-                 *, remaining_millis=None):
+    def __init__(self, store: MailStore, gateway: MailGateway, guild_ids: Iterable[str],
+                 *, remaining_millis: Callable[[], int] | None = None) -> None:
         """保存先・通信先・許可する実行範囲を受け取る。"""
         self.store = store
         self.gateway = gateway
-        self.source_guild = source_guild
         self.guild_ids = frozenset(guild_ids)
         self.remaining_millis = remaining_millis
 
-    def destination(self) -> MailDestination:
-        """未設定や許可外の送信先を拒否する。"""
-        destination = self.store.destination()
-        if destination is None:
-            raise InvalidCommand("問い合わせ先が未設定です。AITCの管理者に連絡してください。")
-        if destination.guild_id not in self.guild_ids:
-            raise InvalidCommand("問い合わせ先の設定が無効です。AITCの管理者に連絡してください。")
-        return destination
-
-    def configure(self, guild_id, roles, destination: MailDestination, revision: str) -> str:
-        """AITCの指定管理者だけが有効な送信先を更新する。"""
-        if guild_id != self.source_guild() or ADMIN_ROLE_ID not in roles:
-            raise InvalidCommand("AITCサーバーの指定管理者ロールが必要です。")
-        if destination.guild_id not in self.guild_ids:
-            raise InvalidCommand("送信先は許可済みサーバーから指定してください。")
-        self.gateway.validate(destination)
-        if not self.store.configure(destination, revision):
-            raise InvalidCommand("より新しい設定が反映済みのため、この操作は適用しませんでした。")
-        return "問い合わせ先を設定しました。"
-
     def send(self, inquiry: Inquiry) -> str:
         """本文を保存せずに処理権を取得し、結果不明時は再送を止める。"""
-        destination = self.destination()
+        destination = configured_destination(self.store, self.guild_ids)
         if not self.store.claim(inquiry, destination):
             return RESULTS.get(self.store.status(inquiry.interaction_id), RESULTS["UNKNOWN"])
         # 読み取り失敗と、投稿開始後に結果を判断できない障害を分ける。

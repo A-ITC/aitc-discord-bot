@@ -3,6 +3,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from ports.command_history import CommandHistory
 from ports.interaction_responder import InteractionResponder
+from application.usecases.mail_command_usecase import MailCommandUseCase
+from application.usecases.send_mail_usecase import SendMailUseCase
 
 
 @dataclass(frozen=True)
@@ -20,7 +22,8 @@ class IntakeDependencies:
 @dataclass(frozen=True)
 class InteractionDependencies:
     """Interactionの振り分けに必要な依存をまとめる。
-    共通コマンドの受付用依存を保持する。
+    共通コマンドとmailのコマンド受付・モーダル送信用依存を保持する。
     ルーターが内部で通信クライアントを生成せずに動作できるようにする。"""
     intake: IntakeDependencies
-    mail: Callable[[], object] | None = None
+    mail_command: Callable[[], MailCommandUseCase] | None = None
+    send_mail: Callable[[], SendMailUseCase] | None = None

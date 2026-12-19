@@ -113,8 +113,7 @@ def accept_mail(interaction, dependencies):
             if command["options"] or "target_id" in command or command["type"] != 1:
                 raise InvalidCommand("mail sendに引数は指定できません。")
             # モーダルは仮応答の後では開けないため、設定の有無だけ先に読む。
-            dependencies.mail().destination()
-            return modal(user_id, guild_id, channel_id)
+            return dependencies.mail_command().open_modal(user_id, guild_id, channel_id)
         if command is not None and (command["name"] != "mail config" or command["type"] != 1):
             raise InvalidCommand("このmailコマンドは利用できません。")
         inquiry = None if command is not None else inquiry_input(interaction, user_id, guild_id, channel_id)
@@ -138,9 +137,8 @@ def accept_mail(interaction, dependencies):
     }):
         return None
     try:
-        service = dependencies.mail()
         if inquiry is not None:
-            result = service.send(inquiry)
+            result = dependencies.send_mail().send(inquiry)
         else:
             options = command["options"]
             if set(options) != {"guild", "channel"} or "target_id" in command:
@@ -151,7 +149,7 @@ def accept_mail(interaction, dependencies):
                 raise InvalidCommand("管理者ロールを確認できませんでした。")
             from application.support.time_budget import TimeBudget
             with TimeBudget(seconds=15, remaining_millis=dependencies.intake.remaining_millis).activate():
-                result = service.configure(guild_id, roles, destination, target["id"])
+                result = dependencies.mail_command().configure(guild_id, roles, destination, target["id"])
     except InvalidCommand as error:
         result = str(error)
     except ValueError:
