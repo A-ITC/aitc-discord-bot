@@ -1,9 +1,17 @@
 """Shared settings and lazy AWS wiring for gatcha intake and background Lambdas."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import os
 import time
 from urllib.parse import urlsplit
 
 from adapters.inbound.discord.snowflake import snowflake
+
+if TYPE_CHECKING:
+    from application.messages.command_message import CommandMessage
+    from application.messages.scheduled_message import ScheduledMessage
+    from botocore.client import BaseClient
 
 _aws_clients = None
 _member_mappings = None
@@ -46,7 +54,7 @@ def member_mappings():
     return _member_mappings
 
 
-def enqueue(job, queue):
+def enqueue(job: CommandMessage | ScheduledMessage, queue: BaseClient):
     """既存の投入窓口から共通のSQS送信アダプターへ委譲する。"""
     from adapters.outbound.sqs.job_queue import SqsJobQueue
     SqsJobQueue(lambda: queue).enqueue(job)

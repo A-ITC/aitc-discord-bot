@@ -17,11 +17,12 @@ class WorkRepository(DynamoRepository[Work]):
     def list_by_channel(self, guild_id: str, channel_id: str) -> list[Work]:
         return self._query(f"WORKS|{guild_id}", prefix=f"{channel_id}|")
 
-    def save(self, guild_id, channel_id, message_id, *, active, revision):
+    def save(self, guild_id: str, channel_id: str, message_id: str, *, active: bool, revision: str):
+        """指定した管理操作を世代付きで保存する。"""
         return self._save_revision(f"WORKS|{guild_id}", f"{channel_id}|{message_id}", revision,
                                    message_id=message_id, channel_id=channel_id, active=active)
 
-    def disable(self, guild_id, channel_id, message_id):
+    def disable(self, guild_id: str, channel_id: str, message_id: str):
         """Retain deleted Discord works without changing the management revision."""
         try:
             self._table.update_item(Key={

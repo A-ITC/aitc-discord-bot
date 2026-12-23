@@ -1,4 +1,7 @@
 """Display one response and thumbnail in a Section inside a Container."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import os
 from pathlib import Path
 import random
@@ -6,8 +9,16 @@ import random
 from adapters.shared.discord.component_type import ComponentType
 from domain.services.zako_rules import TYPE_A_TEXTS, TYPE_B_TEXTS
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
 
-def prepare_zako_reply(text: str, *, image_root=None, choose_image=random.choice) -> tuple[dict, tuple]:
+
+def prepare_zako_reply(
+    text: str,
+    *,
+    image_root: str | os.PathLike[str] | None = None,
+    choose_image: Callable[[Sequence[Path]], Path] = random.choice,
+) -> tuple[dict, tuple]:
     """Use the saved text's category and select an image on each send attempt."""
     task_root = Path(os.environ.get("LAMBDA_TASK_ROOT", Path(__file__).resolve().parents[5]))
     root = Path(image_root) if image_root is not None else task_root / "image" / "zako"

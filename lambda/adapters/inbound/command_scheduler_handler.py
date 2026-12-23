@@ -1,4 +1,7 @@
 """定時コマンドのSchedulerイベントを受け付けるLambda境界。"""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import logging
 import os
 import time
@@ -8,10 +11,13 @@ from adapters.inbound.scheduler.event_mapper import scheduled_timestamp
 from application.dto.command_scheduler_usecase_dto import CommandSchedulerUseCaseInput
 from composition import scheduler_usecase
 
+if TYPE_CHECKING:
+    from typing import Any
+
 LOGGER = logging.getLogger(__name__)
 
 
-def lambda_handler(event, context):
+def lambda_handler(event: dict[str, Any], context: object):
     """Schedulerイベントを解析し、自動投稿ジョブを投入する。"""
     try:
         # 1. 登録元サーバー ID と Web プロフィール URL の設定を検証する。

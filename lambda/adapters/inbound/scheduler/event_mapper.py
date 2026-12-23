@@ -2,7 +2,7 @@
 from datetime import datetime
 from domain.errors import InvalidCommand
 
-def scheduled_timestamp(value):
+def scheduled_timestamp(value: object):
     """予定時刻を日時へ変換し、タイムゾーン付きの毎正時であることを検証する。"""
     if not isinstance(value, str):
         raise InvalidCommand("Missing scheduled_time")

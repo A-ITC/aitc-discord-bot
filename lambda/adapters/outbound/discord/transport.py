@@ -1,4 +1,7 @@
 """Bounded HTTPS requests without redirects."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import json
 import logging
 import math
@@ -14,18 +17,36 @@ from adapters.shared.discord.validation import bot_token
 from domain.errors import Retryable, UnknownDelivery, TooLarge, WorkUnavailable
 from adapters.shared.discord.component_type import ComponentType
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from typing import Any
+    from application.dto.command_request import ReplyTarget
+    from domain.value_objects.original_post import OriginalPost
+
 MAX_UPLOAD = 24 * 1024 * 1024
 
 LOGGER = logging.getLogger(__name__)
 
 
-def _json_default(value):
+def _json_default(value: object):
+    """Discordの部品種別をJSON用の整数へ変換する。"""
     if isinstance(value, ComponentType):
         return value.value
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
-def request(host, method, path, headers, body=None, *, limit=1024 * 1024, writing=False, timeout=5):
+def request(
+    host: str,
+    method: str,
+    path: str,
+    headers: Mapping[str, str],
+    body: bytes | None = None,
+    *,
+    limit: int = 1024 * 1024,
+    writing: bool = False,
+    timeout: float = 5,
+):
+    """時間と容量を制限してHTTPSリクエストを送信する。"""
     connection = HTTPSConnection(host, timeout=bounded_timeout(timeout))
     sent = False
     try:
@@ -62,10 +83,22 @@ class Discord:
     """Discord REST APIの通信を実装する。
     JSON・multipart・応答解析を扱い、再試行可能な障害と送信結果不明を区別する。
     Bot認証とWebhook応答を分け、取得先とデータ容量を制限する。"""
-    def __init__(self, token):
+    def __init__(self, token: str):
+        """処理に必要な依存関係と設定を保持する。"""
         self.token = token
 
-    def call(self, method, path, payload=None, files=(), *, webhook=False, timeout=5, operation="discord_request"):
+    def call(
+        self,
+        method: str,
+        path: str,
+        payload: Mapping[str, Any] | None = None,
+        files: Sequence[dict[str, Any]] = (),
+        *,
+        webhook: bool = False,
+        timeout: float = 5,
+        operation: str = "discord_request",
+    ):
+        """Discord APIを呼び出し、安全化したエラーを記録する。"""
         diagnostic = {"operation": operation, "method": method}
         try:
             return self._call(method, path, payload, files, webhook=webhook, timeout=timeout, diagnostic=diagnostic)
@@ -82,7 +115,18 @@ class Discord:
             LOGGER.log(level, message, exc_info=(type(safe), safe, safe.__traceback__), extra=diagnostic)
             raise safe from safe.__cause__
 
-    def _call(self, method, path, payload, files, *, webhook, timeout, diagnostic):
+    def _call(
+        self,
+        method: str,
+        path: str,
+        payload: Mapping[str, Any] | None,
+        files: Sequence[dict[str, Any]],
+        *,
+        webhook: bool,
+        timeout: float,
+        diagnostic: dict[str, Any],
+    ):
+        """Discord APIへ送信する本文を組み立てて応答を解析する。"""
         writing = method in ("POST", "PATCH")
         headers = {"User-Agent": "DiscordBot (https://github.com/A-ITC/aitc-discord-bot, 2.0)"}
         if not webhook:
@@ -133,13 +177,16 @@ class Discord:
             raise (UnknownDelivery("invalid_write_response") if writing else Retryable("invalid_read_response"))
         return result
 
-    def channel(self, channel_id):
+    def channel(self, channel_id: str):
+        """チャンネルの情報を取得する。"""
         return self.call("GET", f"/channels/{snowflake(channel_id)}", operation="channel_fetch")
 
-    def message(self, channel_id, message_id):
+    def message(self, channel_id: str, message_id: str):
+        """指定した元メッセージを取得する。"""
         return self.call("GET", f"/channels/{snowflake(channel_id)}/messages/{snowflake(message_id)}", operation="source_message_fetch")
 
-    def guild_member(self, guild_id, user_id):
+    def guild_member(self, guild_id: str, user_id: str):
+        """ギルド内のメンバー情報を取得する。"""
         try:
             return self.call("GET", f"/guilds/{snowflake(guild_id)}/members/{snowflake(user_id)}", operation="member_fetch")
         except DiscordError as error:
@@ -148,7 +195,8 @@ class Discord:
                 return None
             raise
 
-    def acknowledge(self, job, payload) -> bool:
+    def acknowledge(self, job: ReplyTarget, payload: dict[str, Any]) -> bool:
+        """Interactionの初回応答を送信する。"""
         try:
             self.call("POST", f"/interactions/{snowflake(job['id'])}/{job['token']}/callback",
                       payload, webhook=True, timeout=2, operation="initial_callback")
@@ -159,7 +207,8 @@ class Discord:
             raise
         return True
 
-    def reply(self, job, payload, files=(), *, timeout=5):
+    def reply(self, job: ReplyTarget, payload: dict[str, Any], files: Sequence[dict[str, Any]] = (), *, timeout: float = 5):
+        """元の応答メッセージを更新する。"""
         if payload.get("flags", 0) & 32768:
             payload = {
                 **payload,
@@ -170,7 +219,8 @@ class Discord:
         return self.call("PATCH", f"/webhooks/{job['application_id']}/{job['token']}/messages/@original",
                          payload, files, webhook=True, timeout=timeout, operation="result_notification")
 
-    def post(self, job, payload, files=()):
+    def post(self, job: Mapping[str, Any], payload: dict[str, Any], files: Sequence[dict[str, Any]] = ()):
+        """準備済みの内容をチャンネルへ投稿する。"""
         return self.call("POST", f"/channels/{snowflake(job['channel_id'])}/messages",
                          {
                              **payload,
@@ -178,7 +228,7 @@ class Discord:
                              "enforce_nonce": True,
                          }, files, operation="public_post")
 
-    def attachments(self, post, per_file_limit=MAX_UPLOAD):
+    def attachments(self, post: OriginalPost, per_file_limit: int = MAX_UPLOAD):
         """Keep image/video URLs; download only files that File components must attach."""
         result, total = [], 0
         for index, attachment in enumerate(post.attachments):

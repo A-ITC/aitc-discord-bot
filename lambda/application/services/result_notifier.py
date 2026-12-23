@@ -1,4 +1,7 @@
 """Retry result notifications independently of already applied business operations."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from domain.errors import Retryable, UnknownDelivery
 import logging
 import time
@@ -7,6 +10,11 @@ from ports.execution import NotificationExecution
 from application.dto.reply_target import reply_target
 from domain.value_objects.history_status import HistoryStatus as Status
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+    from typing import Any
+    from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -14,12 +22,20 @@ class ResultNotifier:
     """保存済みの操作結果をDiscordの元メッセージへ通知する。
     保存済みの本文を使い、必要なコマンドだけ表示変換と画像添付を行う。
     編集結果が不明な場合も通知だけを再試行し、管理操作は再適用しない。"""
-    def __init__(self, responder: InteractionResponder, *, renderers=None, clock=time.time):
+    def __init__(
+        self,
+        responder: InteractionResponder,
+        *,
+        renderers: Mapping[str, Callable[[str], tuple[dict, Sequence[dict[str, Any]]]]] | None = None,
+        clock: Callable[[], float] = time.time,
+    ):
+        """処理に必要な依存関係と設定を保持する。"""
         self.responder = responder
         self.renderers = renderers or {}
         self.clock = clock
 
-    def send(self, job, execution: NotificationExecution):
+    def send(self, job: ExecutionJob | ScheduledMessageBody, execution: NotificationExecution):
+        """保存済みの処理結果を返信先へ通知する。"""
         record = execution.read()
         if record is None or record.notification_text is None or record.completion_status is None:
             raise ValueError("Incomplete notification state")

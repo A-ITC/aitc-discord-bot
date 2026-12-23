@@ -1,10 +1,19 @@
 """Validate timer options and replace the destination's weekly slot."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from dataclasses import dataclass
 from ports.identifier_validator import IdentifierValidator
 from domain.services.command_validation import destination_guild, management, option_names, require_applied, selected_source, source_guild, text_channel
 from domain.services.gatcha_rules import schedule
 from domain.value_objects.command import CommandArguments
 from ports.gatcha import TimerStore, WorkReader
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from typing import Any
+    from domain.value_objects.command import CommandContext
+    from ports.execution import CommandExecution
 
 @dataclass
 class GatchaTimerConfigStrategy:
@@ -15,7 +24,8 @@ class GatchaTimerConfigStrategy:
     identifiers: IdentifierValidator
     posting = False
 
-    def validate(self, options, context):
+    def validate(self, options: Mapping[str, Any], context: CommandContext):
+        """コマンドの引数と実行条件を検証する。"""
         option_names(options, {
             "guild",
             "channel",
@@ -31,7 +41,8 @@ class GatchaTimerConfigStrategy:
             "slots": schedule(options["day"], options["hour"]),
         }, source)
 
-    def execute(self, arguments, context, execution):
+    def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
+        """検証済みの入力に従って処理を実行する。"""
         args = arguments.values
         text_channel(self.reader, args["channel"], args["guild"])
         require_applied(self.timers.save(args["guild"], channel_id=args["channel"],

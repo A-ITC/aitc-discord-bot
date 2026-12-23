@@ -1,10 +1,18 @@
 """Map Discord messages at the external data boundary."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from datetime import datetime
 from domain.errors import TooLarge
 from domain.value_objects.original_post import OriginalPost, OriginalAttachment
 from application.dto.prepared_work import PreparedWork
 
-def original_post(message):
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from typing import Any
+
+def original_post(message: Mapping[str, Any]):
+    """Discordの応答を元投稿の値へ変換する。"""
     author = message["author"]
     posted_at = datetime.fromisoformat(message["timestamp"])
     if posted_at.utcoffset() is None:

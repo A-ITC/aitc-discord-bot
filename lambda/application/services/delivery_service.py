@@ -1,4 +1,7 @@
 """Select, prepare and publish works using independently injected collaborators."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from datetime import datetime, timezone
 import time
 
@@ -11,14 +14,31 @@ from ports.execution import DeliveryExecution
 from application.services.work_preparer import WorkPreparer
 from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Sequence
+    from domain.entities.work import Work
+
 
 class DeliveryService:
     """作品の抽選から公開送信と配信履歴の確定までを調整する。
     候補の除外・設定の再確認・配信ロック・時間予算を管理する。
     投稿内容の準備と状態遷移は、注入された協力オブジェクトへ委ねる。"""
-    def __init__(self, *, sources: SourceStore, works: WorkStore, timers: TimerStore,
-                 history: DeliveryHistory, locks: DeliveryLocks, preparer: WorkPreparer, publisher: WorkPublisher,
-                 guild_ids, clock=time.time, choose_work=choose, budget_factory=TimeBudget):
+    def __init__(
+        self,
+        *,
+        sources: SourceStore,
+        works: WorkStore,
+        timers: TimerStore,
+        history: DeliveryHistory,
+        locks: DeliveryLocks,
+        preparer: WorkPreparer,
+        publisher: WorkPublisher,
+        guild_ids: Collection[str],
+        clock: Callable[[], float] = time.time,
+        choose_work: Callable[[Sequence[Work]], Work] = choose,
+        budget_factory: Callable[[], TimeBudget] = TimeBudget,
+    ):
+        """処理に必要な依存関係と設定を保持する。"""
         self.sources, self.works, self.timers = sources, works, timers
         self.history, self.locks = history, locks
         self.preparer, self.publisher = preparer, publisher

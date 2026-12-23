@@ -1,8 +1,19 @@
 """Discord RESTの辞書とエラーを、内側のPortの契約へ変換する。"""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from domain.errors import ExternalOperationRejected, RejectionReason, WorkUnavailable
 from domain.value_objects.source_info import ChannelInfo, SourceMessage, MemberInfo, PublishedMessage
 from .errors import DiscordError
 from .models import original_post
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+    from typing import Any
+    from adapters.outbound.discord.transport import Discord
+    from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
+    from application.dto.command_request import ReplyTarget
+    from domain.value_objects.original_post import OriginalPost
 
 
 def rejection(error: DiscordError) -> ExternalOperationRejected:
@@ -16,10 +27,12 @@ def rejection(error: DiscordError) -> ExternalOperationRejected:
 
 
 class DiscordWorkReader:
-    def __init__(self, client):
+    def __init__(self, client: Discord):
+        """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 
-    def _read(self, operation, *args, message=False):
+    def _read(self, operation: Callable[..., Any], *args: Any, message: bool = False):
+        """外部データを取得し、拒否された場合は業務例外へ変換する。"""
         try:
             return operation(*args)
         except DiscordError as error:
@@ -47,22 +60,26 @@ class DiscordWorkReader:
             raise rejection(error) from None
         return MemberInfo(data.get("nick")) if data is not None else None
 
-    def attachments(self, post):
+    def attachments(self, post: OriginalPost):
+        """元投稿の再添付ファイルを取得する。"""
         return self._read(self.client.attachments, post)
 
 
 class DiscordWorkPublisher:
-    def __init__(self, client):
+    def __init__(self, client: Discord):
+        """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 
-    def post(self, job, payload, files=()) -> PublishedMessage:
+    def post(self, job: ExecutionJob | ScheduledMessageBody, payload: dict[str, Any], files: Sequence[dict[str, Any]] = ()) -> PublishedMessage:
+        """準備済みの内容をチャンネルへ投稿する。"""
         try:
             data = self.client.post(job, payload, files)
         except DiscordError as error:
             raise rejection(error) from None
         return PublishedMessage(data["id"])
 
-    def reply(self, target, payload, files=()) -> PublishedMessage:
+    def reply(self, target: ReplyTarget, payload: dict[str, Any], files: Sequence[dict[str, Any]] = ()) -> PublishedMessage:
+        """元の応答メッセージを更新する。"""
         try:
             data = self.client.reply(target, payload, files)
         except DiscordError as error:
@@ -71,16 +88,26 @@ class DiscordWorkPublisher:
 
 
 class DiscordInteractionResponder:
-    def __init__(self, client):
+    def __init__(self, client: Discord):
+        """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 
-    def acknowledge(self, target, payload) -> bool:
+    def acknowledge(self, target: ReplyTarget, payload: dict[str, Any]) -> bool:
+        """Interactionの初回応答を送信する。"""
         try:
             return self.client.acknowledge(target, payload)
         except DiscordError as error:
             raise rejection(error) from None
 
-    def reply(self, target, payload, *, files=(), timeout=5) -> dict:
+    def reply(
+        self,
+        target: ReplyTarget,
+        payload: dict[str, Any],
+        *,
+        files: Sequence[dict[str, Any]] = (),
+        timeout: float = 5,
+    ) -> dict:
+        """元の応答メッセージを更新する。"""
         try:
             return self.client.reply(target, payload, files=files, timeout=timeout)
         except DiscordError as error:

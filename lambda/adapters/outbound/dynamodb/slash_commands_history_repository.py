@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from application.mappers.history_identity_mapper import history_identity
 from botocore.exceptions import ClientError
 
@@ -8,6 +11,10 @@ from adapters.outbound.dynamodb.job_history_repository import JobHistoryReposito
 from adapters.outbound.dynamodb.item_converters import slash_commands_history
 from domain.entities.slash_commands_history import SlashCommandsHistory
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
+
 
 class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory]):
     """コマンドの受付と実行結果を実行ギルドごとに保存する。
@@ -15,13 +22,15 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
     受付失敗の記録では、ワーカーが処理中または完了した状態を保護する。"""
     _data = staticmethod(slash_commands_history)
 
-    def _partition(self, job):
+    def _partition(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+        """履歴のパーティションキーを生成する。"""
         identity = history_identity(job)
         if identity.is_posting and identity.mode == "AUTO":
             raise ValueError("Automatic posts are not slash commands")
         return f"SLASH_COMMANDS_HISTORY|{identity.guild_id}"
 
-    def _metadata(self, job):
+    def _metadata(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+        """履歴に保存する識別情報を組み立てる。"""
         identity = history_identity(job)
         metadata = super()._metadata(identity)
         for name in ("target_guild_id", "target_channel_id", "target_message_id"):
@@ -40,7 +49,7 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
             status=HistoryStatus.RETRY if retry else HistoryStatus.FAILED, result=result,
             extra_protected=(HistoryStatus.RUNNING, HistoryStatus.SENDING, HistoryStatus.DETAILS_SENDING, HistoryStatus.NOTIFYING))
 
-    def receive(self, job):
+    def receive(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
         """Persist receipt once without resetting a retried interaction's state."""
         try:
             self._table.put_item(Item={
@@ -53,10 +62,26 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
             if not conditional(error):
                 raise
 
-    def update_pending(self, job, *, status, after_delivery=False, **values) -> bool:
+    def update_pending(
+        self,
+        job: HistoryIdentity | ExecutionJob | ScheduledMessageBody,
+        *,
+        status: HistoryStatus,
+        after_delivery: bool = False,
+        **values: object,
+    ) -> bool:
+        """完了状態を保護して処理中の履歴を更新する。"""
         return self._update_pending(job, status=status, protect_delivered=not after_delivery, **values)
 
-    def _update_pending(self, job, *, status, extra_protected=(), protect_delivered=True, **values) -> bool:
+    def _update_pending(
+        self,
+        job: HistoryIdentity | ExecutionJob | ScheduledMessageBody,
+        *,
+        status: HistoryStatus,
+        extra_protected: Iterable[HistoryStatus] = (),
+        protect_delivered: bool = True,
+        **values: object,
+    ) -> bool:
         """Record a result without regressing an already completed command."""
         if status == HistoryStatus.SUCCESS:
             values.setdefault("result", "completed")

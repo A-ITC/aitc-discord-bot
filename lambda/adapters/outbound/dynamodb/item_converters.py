@@ -49,7 +49,8 @@ def integer(item: Mapping[str, object], name: str, *, optional: bool = False) ->
     raise ValueError(f"Invalid stored {name}: expected an integer")
 
 
-def active(item: Mapping[str, object], *, default=False) -> bool:
+def active(item: Mapping[str, object], *, default: bool = False) -> bool:
+    """保存された有効状態を検証して取得する。"""
     value = item.get("active", default)
     if type(value) is not bool:
         raise ValueError("Invalid stored active: expected a boolean")

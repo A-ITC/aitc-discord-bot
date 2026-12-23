@@ -1,4 +1,7 @@
 """問い合わせ先の権限検証とDiscordへの投稿を行う。"""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from datetime import datetime, timezone
 
 from adapters.inbound.discord.snowflake import snowflake
@@ -6,10 +9,16 @@ from adapters.outbound.discord.errors import DiscordError
 from adapters.outbound.discord.gateway import rejection
 from domain.errors import InvalidCommand, UnknownDelivery
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from typing import Any
+    from adapters.outbound.discord.transport import Discord
+    from domain.value_objects.mail import Inquiry, MailDestination
+
 REQUIRED_PERMISSIONS = (1 << 10) | (1 << 11) | (1 << 14)
 
 
-def can_post(guild, member, channel, user_id):
+def can_post(guild: Mapping[str, Any], member: Mapping[str, Any], channel: Mapping[str, Any], user_id: str):
     """Botのロールとチャンネル上書きから閲覧・送信・埋め込み権限を求める。"""
     role_ids = set(member["roles"]) | {guild["id"]}
     permissions = 0
@@ -37,18 +46,18 @@ def can_post(guild, member, channel, user_id):
 class DiscordMailGateway:
     """Botの権限を確認し、問い合わせを1件の埋め込みとして投稿する。"""
 
-    def __init__(self, client):
+    def __init__(self, client: Discord):
         """既存のDiscord通信クライアントを受け取る。"""
         self.client = client
 
-    def _read(self, path):
+    def _read(self, path: str):
         """Discordの読み取り拒否を安全な業務例外へ変換する。"""
         try:
             return self.client.call("GET", path, operation="mail_context_fetch")
         except DiscordError as error:
             raise rejection(error) from None
 
-    def validate(self, destination):
+    def validate(self, destination: MailDestination):
         """通常テキストチャンネルであることと必要なBot権限を検証する。"""
         guild_id, channel_id = snowflake(destination.guild_id), snowflake(destination.channel_id)
         channel = self._read(f"/channels/{channel_id}")
@@ -64,7 +73,7 @@ class DiscordMailGateway:
         if not can_post(guild, member, channel, bot["id"]):
             raise InvalidCommand("Botに送信先の閲覧・メッセージ送信・埋め込みリンクの権限が必要です。")
 
-    def send(self, inquiry, destination):
+    def send(self, inquiry: Inquiry, destination: MailDestination):
         """送信元の名前を取得し、本文と識別情報を通知なしで一度だけ投稿する。"""
         guild = self._read(f"/guilds/{snowflake(inquiry.guild_id)}")
         channel = self._read(f"/channels/{snowflake(inquiry.channel_id)}")

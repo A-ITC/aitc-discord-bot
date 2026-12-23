@@ -1,4 +1,7 @@
 """SQS entry point for command and scheduled messages."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import logging
 import os
 
@@ -7,14 +10,19 @@ from adapters.inbound.sqs.worker_input import worker_input
 from application.messages.json_body import load_body
 from domain.errors import Retryable
 
+if TYPE_CHECKING:
+    from typing import Any
+    from application.dto.command_execution_dto import ExecutionInputJob
+
 LOGGER = logging.getLogger(__name__)
 
 
-def _redacted_body(job):
+def _redacted_body(job: ExecutionInputJob):
     """Snapshot the validated body, masking the token wherever it is repeated."""
     token = job.get("token")
 
-    def redact(value):
+    def redact(value: object):
+        """入れ子のデータに含まれる返信Tokenを伏せる。"""
         if isinstance(value, str):
             return value.replace(token, "[REDACTED]") if token else value
         if isinstance(value, dict):
@@ -26,7 +34,7 @@ def _redacted_body(job):
     return redact(job)
 
 
-def lambda_handler(event, context):
+def lambda_handler(event: dict[str, Any], context: object):
     """SQSレコードを処理し、再試行が必要なレコードだけを部分失敗として返す。"""
     # 1. SQS イベント全体とレコード一覧の構造、部分失敗の返却に必要なメッセージ ID を確認する。
     if (not isinstance(event, dict) or not isinstance(event.get("Records"), list)
