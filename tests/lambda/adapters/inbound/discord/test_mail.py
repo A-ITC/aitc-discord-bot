@@ -191,6 +191,38 @@ class MailIntakeTests(HandlerFixture):
         self.assertEqual(history["status"], "SUCCESS")
         self.assertNotIn("問い合わせ本文", str(self.table.items))
 
+    def test_invalid_configuration_still_uses_private_deferred_reply(self):
+        """設定引数やロールの不備を仮応答後に通知し、設定を変更しない。"""
+        cases = []
+        missing = copy.deepcopy(self.request)
+        missing["data"]["options"][0]["name"] = "config"
+        cases.append((missing, "送信先のguildとchannelを指定してください。"))
+        for roles, guild, expected in [
+            (None, GUILD_ID, "管理者ロールを確認できませんでした。"),
+            ([], "invalid", "IDは文字列のDiscord IDを指定してください。"),
+        ]:
+            request = copy.deepcopy(missing)
+            request["member"]["roles"] = roles
+            request["data"]["options"][0]["options"] = [
+                {
+                    "type": 3,
+                    "name": "guild",
+                    "value": guild,
+                },
+                {
+                    "type": 3,
+                    "name": "channel",
+                    "value": request["channel_id"],
+                },
+            ]
+            cases.append((request, expected))
+        for request, expected in cases:
+            with self.subTest(expected=expected):
+                self.invoke(event_for(request), 202)
+                self.assertEqual(self.callback.call_args.args[1]["data"]["flags"], 64)
+                self.assertEqual(self.responder.reply.call_args.args[1]["content"], expected)
+        self.command_service.configure.assert_not_called()
+
     def test_real_composition_opens_modal_without_bot_dependencies(self):
         """モーダル表示では送信用のBot通信やToken取得を初期化しない。"""
         from composition import interaction_dependencies

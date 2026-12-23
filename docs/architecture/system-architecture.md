@@ -28,7 +28,7 @@ Lambdaのエントリーポイントは関数ごとに分離し、共通ZIPの `
 | --- | --- | --- |
 | `InteractionsFunction` | `adapters.inbound.command_intake_handler.lambda_handler` | HTTP署名検証・仮応答・コマンド実行・最終返信 |
 | `GatchaWorkerFunction` | `adapters.inbound.command_worker_handler.lambda_handler` | SQS経由の自動投稿・残存commandの互換実行 |
-| `GatchaSchedulerFunction` | `adapters.inbound.gatcha_scheduler_handler.lambda_handler` | 毎正時の対象判定とSQS投入 |
+| `GatchaSchedulerFunction` | `adapters.inbound.command_scheduler_handler.lambda_handler` | 毎正時の対象判定とSQS投入 |
 
 設定・AWSクライアント生成は `adapters/aws_runtime.py` と `composition.py` を共用します。ワーカーと定時起動のモジュール読み込みでは、HTTP受付用の公開鍵初期化を行いません。
 
@@ -44,20 +44,20 @@ HTTP受付では `parse_interaction` が次の数値を `adapters/shared/discord
 
 ObjectTableの6種のデータ操作は `adapters/outbound/dynamodb/` へ集約し、ワーカー処理と定時起動handlerに `GatchaRepositories` を渡します。MasterTableは別の `MemberMappingRepository` が担当します。各Repositoryがキーと条件式を管理し、実行処理はデータのIDと状態を使って操作します。
 
-DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-${Environment}` です。stateful側の `Environment` は `dev` / `prod` を受け取り、既定値は `prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](data-tables.md) を参照してください。
+DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-object-${Environment}` です。stateful側の `Environment` は `dev` / `prod` を受け取り、既定値は `prod` です。キーと保存項目、履歴内の実行状態については [DynamoDBデータ設計](../data-tables.md) を参照してください。
 
 ## 実行時の経路
 
 1. Discordの署名付きInteractionをAPI Gateway HTTP APIの `POST /interactions` が受け、`InteractionsFunction` を呼び出します。受付Lambdaは署名・許可Guild・共通形式を検証します。全コマンドはAWS SDKの初期化前にCallback APIで「処理中」を通知し、その後履歴保存・共通実行処理・最終返信を行います。元のHTTPリクエストには本文なしの202を返します。
 
    受付時に `SLASH_COMMANDS_HISTORY` へ `QUEUED` を記録し、全コマンドとも共通実行処理で結果を更新します。手動抽選の投稿情報は `GATCHA_HISTORY` に分けて保存します。actionはcommand・sub_commandのmapです。
-2. 受付はDiscordの階層と引数型を検証して名前を平坦化し、CommandExecutionInputへ変換します。CommandExecutionUseCaseが仮応答から最終返信までを管理し、共通サービスのCommandExecutorがStrategyの引数・権限検証、claim、操作、通知を担当します。`GatchaQueueConsumer`は引き続きSQSをポーリングし、定時投稿と切替前の残存commandを同じ共通処理へ渡します。
-3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `ObjectTable` の投稿設定を読み、その時刻に該当する配信先ごとのジョブを、既存のSQSへ投入します。
+2. 受付はDiscordの階層と引数型を検証して名前を平坦化し、`DiscordSlashCommandUseCaseInput` へ変換します。`DiscordSlashCommandUseCase` が仮応答から最終返信までを管理し、共通サービスの `CommandExecutor` が `CommandExecutionInput` を受けてStrategyの引数・権限検証、claim、操作、通知を担当します。`GatchaQueueConsumer` は引き続きSQSをポーリングし、定時投稿と切替前の残存commandを同じ共通処理へ渡します。mailコマンドも同じUsecaseで受け付け、モーダル送信は `DiscordModalUseCase`、接続確認は `DiscordPingUseCase` へ振り分けます。[Usecaseごとの責務](../code-structure.md)
+3. `GatchaHourlySchedule`（EventBridge Scheduler）はJSTの毎正時に `GatchaSchedulerFunction` を起動します。定時起動Lambdaは `CommandSchedulerUseCase` へ解析済み日時を渡し、`ObjectTable` の投稿設定からその時刻に該当する配信先ごとのジョブを、既存のSQSへ投入します。
 4. ワーカーは `ObjectTable` に登録元ギルド別の作品と、投稿先・登録元・手動／自動ごとの投稿履歴（`GATCHA_HISTORY|...`）を読み書きします。コマンド履歴は別のキー種別（`SLASH_COMMANDS_HISTORY|...`）とし、ジョブの実行状態はそれぞれの履歴アイテムへ統合します。定時起動Lambdaは投稿設定の読取とSQS送信だけ、受付・ワーカーはObjectTableのGet/Query/Put/Update/Deleteを許可します。受付にはSQS送信権限・キューURLを持たせません。
 5. 受付・ワーカーは必要なgatcha業務操作でのみParameter Store SecureStringからBot Tokenを復号取得します。ping・入力拒否・通知のみの再試行では取得しません。取得先は `BotTokenParameterName` で指定します。Token値をCloudFormationやLambda環境変数へ渡しません。
 6. WebメンバーIDの逆引きはBot所有のMasterTableを `MemberMappingRepository` でGetItemして行います。Web APIやWeb側のDynamoDBへはアクセスしません。対応はCSV管理スクリプトで登録します。
 
-関数物理名は `<StackName>-command-intake` / `<StackName>-command-worker` です。論理IDと永続リソースは維持します。[メッセージ・Strategy・段階的な移行仕様](command-execution.md) を参照してください。
+関数物理名は `<StackName>-command-intake` / `<StackName>-command-worker` です。論理IDと永続リソースは維持します。[メッセージ・Strategy・段階的な移行仕様](../command-execution.md) を参照してください。
 
 ## CloudFormationが管理するリソース
 
@@ -90,7 +90,7 @@ DynamoDBの論理IDは `ObjectTable`、テーブル名は `aitc-discord-bot-obje
 
 SQSの再配信によってワーカーの再試行を行います。自動投稿は予定時刻から5分を期限とし、再試行しても延長しません。送信結果が不明なら `UNKNOWN` にして再送を止めます。成功応答を保存済みの `DELIVERED` は、Discordへ再投稿せず履歴確定だけを再開します。
 
-Schedulerによる起動失敗の再試行と、定時起動Lambdaの非同期再試行は、それぞれ最大2回・イベント期限300秒です。後者は `GatchaSchedulerRetry` で設定します。これらはSQSによる配信ワーカーの再試行とは別の設定です。詳細は [gatchaの実行・保存仕様](gatcha.md#実行と保存) を参照してください。
+Schedulerによる起動失敗の再試行と、定時起動Lambdaの非同期再試行は、それぞれ最大2回・イベント期限300秒です。後者は `GatchaSchedulerRetry` で設定します。これらはSQSによる配信ワーカーの再試行とは別の設定です。詳細は [gatchaの実行・保存仕様](../gatcha.md#実行と保存) を参照してください。
 
 ## 既存リソースと別スタック
 

@@ -1,4 +1,4 @@
-"""モーダルから受け取った問い合わせを重複せずに送信する。"""
+"""問い合わせを重複せずに送信して送信状態を保存する。"""
 import logging
 from collections.abc import Callable, Iterable
 
@@ -16,7 +16,7 @@ RESULTS = {
 }
 
 
-class SendMailUseCase:
+class SendMailService:
     """問い合わせの送信と送信状態の保存を管理する。"""
 
     def __init__(self, store: MailStore, gateway: MailGateway, guild_ids: Iterable[str],

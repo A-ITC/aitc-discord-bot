@@ -1,6 +1,6 @@
 # AITCへの問い合わせ
 
-Slash Commandからモーダル表示までは `MailCommandUseCase`、モーダル入力から問い合わせ投稿までは `SendMailUseCase` が担当します。`/mail config` の設定操作はコマンド側で扱います。[処理のシーケンス](sequences.md#mailコマンドのシーケンス)も参照してください。
+Slash Commandの受付・モーダル表示・`/mail config` の制御は `DiscordSlashCommandUseCase`、モーダル送信の仮応答・問い合わせ投稿・最終返信の制御は `DiscordModalUseCase` が担当します。窓口の確認・設定は `MailCommandService`、投稿と重複防止は `SendMailService` へ委譲します。[処理のシーケンス](sequences/mail_command.md)も参照してください。
 
 ## 利用方法
 

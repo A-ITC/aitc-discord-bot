@@ -1,4 +1,4 @@
-"""有効なタイマーから、毎正時の自動投稿ジョブを生成して投入する。"""
+"""有効なタイマーから定時実行するコマンドのジョブを投入する。"""
 from collections.abc import Callable
 from datetime import timedelta, timezone
 import hashlib
@@ -6,7 +6,7 @@ import logging
 import time
 
 from application.dto.command_execution_dto import ScheduledMessage
-from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput, GatchaSchedulerOutput
+from application.dto.command_scheduler_usecase_dto import CommandSchedulerUseCaseInput, CommandSchedulerUseCaseOutput
 from domain.value_objects.schedule_slot import ScheduleSlot
 from ports.gatcha_scheduler import ActiveTimers
 from ports.job_queue import JobQueue
@@ -15,7 +15,7 @@ JST = timezone(timedelta(hours=9))
 LOGGER = logging.getLogger(__name__)
 
 
-class GatchaSchedulerUseCase:
+class CommandSchedulerUseCase:
     """許可されたタイマーの投稿ジョブを定時に投入する。"""
 
     def __init__(self, *, timers: ActiveTimers, queue: JobQueue, guild_ids: frozenset[str],
@@ -26,7 +26,7 @@ class GatchaSchedulerUseCase:
         self.guild_ids = frozenset(guild_ids)
         self.clock = clock
 
-    def execute(self, request: GatchaSchedulerInput) -> GatchaSchedulerOutput:
+    def execute(self, request: CommandSchedulerUseCaseInput) -> CommandSchedulerUseCaseOutput:
         """予定時刻に一致する有効なタイマーを選んで投稿ジョブを投入する。"""
         # 予定時刻から5分以内の実行だけを受け付ける。
         stamp = request.scheduled_at
@@ -34,8 +34,12 @@ class GatchaSchedulerUseCase:
         now = int(self.clock())
         if now < scheduled_at or now > scheduled_at + 300:
             LOGGER.info("Scheduled posting completed outside the execution window",
-                        extra={"scheduled_at": scheduled_at, "queued_count": 0, "result": "outside_window"})
-            return GatchaSchedulerOutput(queued=0, result="outside_window")
+                        extra={
+                            "scheduled_at": scheduled_at,
+                            "queued_count": 0,
+                            "result": "outside_window",
+                        })
+            return CommandSchedulerUseCaseOutput(queued=0, result="outside_window")
         # 予定時刻をJSTの曜日・時刻枠へ変換する。
         local = stamp.astimezone(JST)
         slot = ScheduleSlot(day=local.weekday(), hour=local.hour)
@@ -51,7 +55,10 @@ class GatchaSchedulerUseCase:
             job: ScheduledMessage = {
                 "kind": "scheduled",
                 "id": job_id,
-                "action": {"command": "gatcha", "sub_command": "auto"},
+                "action": {
+                    "command": "gatcha",
+                    "sub_command": "auto",
+                },
                 "guild_id": timer.guild_id,
                 "channel_id": timer.channel_id,
                 "source_guild_id": timer.source_guild_id,
@@ -65,12 +72,16 @@ class GatchaSchedulerUseCase:
                 self.queue.enqueue(job)
             except Exception:
                 LOGGER.exception("Scheduled command enqueue failed", extra={
-                    "scheduled_at": scheduled_at, "queued_count": queued, "channel_id": timer.channel_id,
+                    "scheduled_at": scheduled_at,
+                    "queued_count": queued,
+                    "channel_id": timer.channel_id,
                 })
                 raise
             queued += 1
         # 投入件数を記録し、対象なしも正常な結果として返す。
         LOGGER.info("Scheduled posting completed", extra={
-            "scheduled_at": scheduled_at, "queued_count": queued, "result": "queued" if queued else "no_targets",
+            "scheduled_at": scheduled_at,
+            "queued_count": queued,
+            "result": "queued" if queued else "no_targets",
         })
-        return GatchaSchedulerOutput(queued=queued)
+        return CommandSchedulerUseCaseOutput(queued=queued)

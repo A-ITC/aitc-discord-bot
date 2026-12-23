@@ -1,5 +1,8 @@
 """Tests for lambda/adapters/inbound/discord/interactions.py."""
+import unittest
 from unittest.mock import Mock, patch
+from application.dto.discord_ping_usecase_dto import DiscordPingUseCaseInput, DiscordPingUseCaseOutput
+from application.dto.discord_slash_command_usecase_dto import DiscordSlashCommandUseCaseInput
 from adapters.config import Config
 from adapters.inbound.discord.interactions import dispatch, parse_interaction
 from adapters.inbound.sqs.messages import prepare
@@ -22,6 +25,58 @@ from tests.support.command_history import (
     CommandHistoryFixture,
 )
 from composition import interaction_dependencies
+
+
+class InteractionRoutingTests(unittest.TestCase):
+    """Interaction TypeごとのUsecase呼び出しと未対応種別の拒否を確認する。"""
+
+    def setUp(self):
+        """外部通信を行わない受付依存と許可済み設定を用意する。"""
+        self.config = Config(APP, b"0" * 32, frozenset({SOURCE}))
+        self.responder, self.history, self.executor = Mock(), Mock(), Mock()
+        self.dependencies = InteractionDependencies(
+            IntakeDependencies(prepare, self.history, self.executor, self.responder))
+
+    def test_ping_invokes_ping_usecase_without_command_dependencies(self):
+        """接続確認を専用DTOでUsecaseへ渡し、PONGをHTTP本文へ変換する。"""
+        with patch("application.usecases.discord_ping_usecase.DiscordPingUseCase.execute",
+                   return_value=DiscordPingUseCaseOutput()) as execute:
+            self.assertEqual(dispatch({"type": 1}, self.config, self.dependencies), {
+                "type": 1,
+            })
+        execute.assert_called_once_with(DiscordPingUseCaseInput())
+        self.history.assert_not_called()
+        self.executor.assert_not_called()
+        self.responder.acknowledge.assert_not_called()
+
+    def test_slash_and_both_context_menus_invoke_same_usecase(self):
+        """3種類のAPPLICATION_COMMANDを同じUsecase入力へ変換する。"""
+        for kind in (ApplicationCommandType.CHAT_INPUT, ApplicationCommandType.USER, ApplicationCommandType.MESSAGE):
+            with self.subTest(kind=kind):
+                incoming = interaction(name="ping")
+                incoming["data"]["type"] = kind.value
+                if kind != ApplicationCommandType.CHAT_INPUT:
+                    incoming["data"]["target_id"] = "555555555555555555"
+                with patch("application.usecases.discord_slash_command_usecase.DiscordSlashCommandUseCase.execute") as execute:
+                    self.assertIsNone(dispatch(incoming, self.config, self.dependencies))
+                execute.assert_called_once()
+                request = execute.call_args.args[0]
+                self.assertIsInstance(request, DiscordSlashCommandUseCaseInput)
+                self.assertEqual(request.command.message["data"]["type"], kind.value)
+                self.assertEqual(request.command.public_reply, kind == ApplicationCommandType.CHAT_INPUT)
+
+    def test_components_and_autocomplete_remain_unsupported(self):
+        """Type 3・4は実行処理へ渡さず、従来どおりHTTP 400にする。"""
+        for kind in (InteractionType.MESSAGE_COMPONENT, InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE):
+            with self.subTest(kind=kind):
+                incoming = interaction(name="ping")
+                incoming["type"] = kind.value
+                with self.assertRaises(RequestError) as caught:
+                    dispatch(incoming, self.config, self.dependencies)
+                self.assertEqual((caught.exception.status, caught.exception.reason), (400, "unsupported_interaction"))
+        self.history.assert_not_called()
+        self.executor.assert_not_called()
+        self.responder.acknowledge.assert_not_called()
 
 
 class ArchitectureRegressionTests(ArchitectureRegressionFixture):

@@ -1,9 +1,9 @@
-"""モーダル入力からの問い合わせ送信と重複防止を検証する。"""
+"""問い合わせ送信サービスの送信と重複防止を検証する。"""
 import unittest
 from unittest.mock import Mock
 
 from adapters.outbound.dynamodb.mail_repository import MailRepository
-from application.usecases.send_mail_usecase import SendMailUseCase
+from application.services.send_mail_service import SendMailService
 from domain.errors import ExternalOperationRejected, InvalidCommand, UnknownDelivery
 from domain.value_objects.mail import Inquiry, MailCategory, MailDestination
 from tests.support.fake_dynamodb import MemoryTable
@@ -12,7 +12,7 @@ GUILD = "222222222222222222"
 CHANNEL = "333333333333333333"
 
 
-class SendMailUseCaseTests(unittest.TestCase):
+class SendMailServiceTests(unittest.TestCase):
     """本文を保持せずに問い合わせを一度だけ送信することを確認する。"""
 
     def setUp(self):
@@ -23,7 +23,7 @@ class SendMailUseCaseTests(unittest.TestCase):
         self.store.configure(self.destination, "111111111111111111")
         self.gateway = Mock()
         self.gateway.send.return_value = "777777777777777777"
-        self.service = SendMailUseCase(self.store, self.gateway, [GUILD])
+        self.service = SendMailService(self.store, self.gateway, [GUILD])
         self.inquiry = Inquiry("444444444444444444", "555555555555555555", "送信者", GUILD,
                                CHANNEL, 123456, MailCategory.OTHER, "秘密の問い合わせ本文")
 

@@ -104,7 +104,7 @@ fields @timestamp, requestId, business_status, reason, retry_required
 
 ## HTTPコマンドの未完了履歴と手動復旧
 
-新規HTTPコマンドにはSQS再配送・DLQ回収がありません。HTTP 202は処理結果の成功を保証しません。受付ログで次を検索し、Lambdaのタイムアウト・REPORT・実際のDiscord返信と照合します。CommandExecutionUseCaseは任意の例外本文を出さずexception_typeを記録します。
+新規HTTPコマンドにはSQS再配送・DLQ回収がありません。HTTP 202は処理結果の成功を保証しません。受付ログで次を検索し、Lambdaのタイムアウト・REPORT・実際のDiscord返信と照合します。DiscordSlashCommandUseCaseは任意の例外本文を出さずexception_typeを記録します。
 
 ```text
 fields @timestamp, requestId, message, interaction_id, attempt, exception_type

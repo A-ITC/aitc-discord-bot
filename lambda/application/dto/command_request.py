@@ -1,4 +1,4 @@
-"""受付ユースケースに渡す検証済みコマンドと、受付結果。"""
+"""通常コマンドの検証済み入力と返信先の共通契約を定義する。"""
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Required, TypedDict
 from domain.value_objects.history_identity import HistoryIdentity
@@ -42,12 +42,3 @@ class CommandRequest:
     identity: HistoryIdentity
     public_reply: bool
     command: "CommandExecutionInput" = field(repr=False)
-
-
-@dataclass(frozen=True, slots=True)
-class CommandResult:
-    """処理終了・履歴保存失敗・手動復旧が必要な未完了を区別する。"""
-
-    job_id: str
-    status: Literal["completed", "receipt_failed", "incomplete"]
-    newly_acknowledged: bool

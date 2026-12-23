@@ -1,9 +1,9 @@
-"""mailコマンドによるモーダル表示と設定を検証する。"""
+"""mailコマンドの共通窓口確認と設定を検証する。"""
 import unittest
 from unittest.mock import Mock
 
 from adapters.outbound.dynamodb.mail_repository import MailRepository
-from application.usecases.mail_command_usecase import MailCommandUseCase
+from application.services.mail_command_service import MailCommandService
 from domain.errors import InvalidCommand
 from domain.services.gatcha_rules import ADMIN_ROLE_ID
 from domain.value_objects.mail import MailDestination
@@ -14,7 +14,7 @@ CHANNEL = "333333333333333333"
 USER = "555555555555555555"
 
 
-class MailCommandUseCaseTests(unittest.TestCase):
+class MailCommandServiceTests(unittest.TestCase):
     """モーダル表示では送信処理や権限取得を行わないことを確認する。"""
 
     def setUp(self):
@@ -25,7 +25,7 @@ class MailCommandUseCaseTests(unittest.TestCase):
         self.store.configure(self.destination, "111111111111111111")
         self.gateway = Mock()
         self.render = Mock()
-        self.service = MailCommandUseCase(self.store, self.gateway, lambda: GUILD, [GUILD],
+        self.service = MailCommandService(self.store, self.gateway, lambda: GUILD, [GUILD],
                                           render_modal=self.render)
 
     def test_open_modal_checks_destination_without_posting_or_history(self):

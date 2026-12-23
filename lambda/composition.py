@@ -28,17 +28,17 @@ def interaction_dependencies(*, remaining_millis=None):
     def mail_command():
         """mailコマンドからモーダル表示と設定へ接続する。"""
         import os
-        from application.usecases.mail_command_usecase import MailCommandUseCase
+        from application.services.mail_command_service import MailCommandService
         from adapters.inbound.discord.mail import modal
         from adapters.inbound.discord.snowflake import snowflake
-        return MailCommandUseCase(infrastructure()[0].mail, LazyDependency(mail_gateway),
+        return MailCommandService(infrastructure()[0].mail, LazyDependency(mail_gateway),
             lambda: snowflake(os.environ.get("GATCHA_SOURCE_GUILD_ID")),
             os.environ["ALLOWED_GUILD_IDS"].split(","), render_modal=modal)
     def send_mail():
         """モーダル入力から問い合わせ送信へ接続する。"""
         import os
-        from application.usecases.send_mail_usecase import SendMailUseCase
-        return SendMailUseCase(infrastructure()[0].mail, LazyDependency(mail_gateway),
+        from application.services.send_mail_service import SendMailService
+        return SendMailService(infrastructure()[0].mail, LazyDependency(mail_gateway),
             os.environ["ALLOWED_GUILD_IDS"].split(","), remaining_millis=remaining_millis)
     return InteractionDependencies(IntakeDependencies(
         prepare=prepare, history=lambda: infrastructure()[0].slash_commands_history,
@@ -47,9 +47,9 @@ def interaction_dependencies(*, remaining_millis=None):
 
 
 def scheduler_usecase(repositories, queue, guild_ids, *, clock=time.time):
-    from application.usecases.gatcha_scheduler_usecase import GatchaSchedulerUseCase
+    from application.usecases.command_scheduler_usecase import CommandSchedulerUseCase
     from adapters.outbound.sqs.job_queue import SqsJobQueue
-    return GatchaSchedulerUseCase(timers=repositories.timers,
+    return CommandSchedulerUseCase(timers=repositories.timers,
         queue=SqsJobQueue(lambda: queue, delay=None), guild_ids=frozenset(guild_ids), clock=clock)
 
 

@@ -325,9 +325,11 @@ SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS �
 | [stateful.template.yaml](../stateful.template.yaml) | 通常キュー・DLQ・保持期間・RedrivePolicy |
 | [template.yaml](../template.yaml) | Lambda・キューのイベントソースマッピング・Scheduler |
 | [command_request.py](../lambda/application/dto/command_request.py) | コマンド本文の型 |
+| [discord_slash_command_usecase_dto.py](../lambda/application/dto/discord_slash_command_usecase_dto.py) | APPLICATION_COMMANDの入力と実行結果 |
+| [command_scheduler_usecase_dto.py](../lambda/application/dto/command_scheduler_usecase_dto.py) | 定時起動の入力日時と投入結果 |
 | [command_execution_dto.py](../lambda/application/dto/command_execution_dto.py) | 自動投稿本文とワーカー入力・内部実行データの型 |
-| [command_execution_usecase.py](../lambda/application/usecases/command_execution_usecase.py) | 受付から仮応答・履歴保存・実行・再試行・最終返信までの管理 |
-| [gatcha_scheduler_usecase.py](../lambda/application/usecases/gatcha_scheduler_usecase.py) | 自動投稿の生成条件と ID・時刻の生成 |
+| [discord_slash_command_usecase.py](../lambda/application/usecases/discord_slash_command_usecase.py) | 受付から仮応答・履歴保存・実行・再試行・最終返信までの管理 |
+| [command_scheduler_usecase.py](../lambda/application/usecases/command_scheduler_usecase.py) | 自動投稿の生成条件と ID・時刻の生成 |
 | [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | JSON 化と SendMessage のパラメーター |
 | [composition.py](../lambda/composition.py) | 送信元ごとの依存生成と送信遅延の指定 |
 | [messages.py](../lambda/adapters/inbound/sqs/messages.py) | コマンド本文の組み立て・平坦な受信形式の検証 |

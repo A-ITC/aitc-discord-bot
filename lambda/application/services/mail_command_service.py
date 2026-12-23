@@ -1,4 +1,4 @@
-"""mailコマンドからモーダル表示と共通窓口の設定を行う。"""
+"""mailコマンドの共通窓口確認と設定を行う。"""
 from collections.abc import Callable, Collection, Iterable
 
 from application.services.mail_destination import configured_destination
@@ -8,7 +8,7 @@ from domain.value_objects.mail import MailDestination
 from ports.mail import MailGateway, MailStore
 
 
-class MailCommandUseCase:
+class MailCommandService:
     """mailコマンドのモーダル表示と管理操作を扱う。"""
 
     def __init__(self, store: MailStore, gateway: MailGateway, source_guild: Callable[[], str],
