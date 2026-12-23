@@ -1,10 +1,10 @@
 """SQS entry point for command and scheduled messages."""
-import json
 import logging
 import os
 
 from adapters import aws_runtime as runtime
 from adapters.inbound.sqs.worker_input import worker_input
+from application.messages.json_body import load_body
 from domain.errors import Retryable
 
 LOGGER = logging.getLogger(__name__)
@@ -51,9 +51,8 @@ def lambda_handler(event, context):
             # 5. 想定した SQS イベントから届いたレコードであることを確認する。
             if record.get("eventSource") != "aws:sqs":
                 raise ValueError("Expected SQS event")
-            from adapters.inbound.discord.interactions import _unique_object, _reject_constant
             # 6. 本文の JSON を復元し、重複キーや NaN・Infinity の指定を拒否する。
-            job = json.loads(record["body"], object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+            job = load_body(record["body"])
             # 7. 形式を検証し、Tokenを伏せた本文を実行直前に記録して共通の実行管理へ渡す。
             request = worker_input(job)
             LOGGER.info("SQS message execution started", extra={

@@ -1,11 +1,10 @@
 """有効なタイマーから定時実行するコマンドのジョブを投入する。"""
 from collections.abc import Callable
 from datetime import timedelta, timezone
-import hashlib
 import logging
 import time
 
-from application.dto.command_execution_dto import ScheduledMessage
+from application.messages.scheduled_message import ScheduledMessage
 from application.dto.command_scheduler_usecase_dto import CommandSchedulerUseCaseInput, CommandSchedulerUseCaseOutput
 from domain.value_objects.schedule_slot import ScheduleSlot
 from ports.gatcha_scheduler import ActiveTimers
@@ -32,7 +31,7 @@ class CommandSchedulerUseCase:
         stamp = request.scheduled_at
         scheduled_at = int(stamp.timestamp())
         now = int(self.clock())
-        if now < scheduled_at or now > scheduled_at + 300:
+        if now < scheduled_at or now > scheduled_at + ScheduledMessage.WINDOW_SECONDS:
             LOGGER.info("Scheduled posting completed outside the execution window",
                         extra={
                             "scheduled_at": scheduled_at,
@@ -51,22 +50,8 @@ class CommandSchedulerUseCase:
             if timer.channel_id is None or timer.source_guild_id is None:
                 raise ValueError("Active timer must have destination and source")
             # 同じ投稿先・予定時刻で重複排除できるジョブを作る。
-            job_id = hashlib.sha256(f"{timer.guild_id}#{scheduled_at}".encode()).hexdigest()[:24]
-            job: ScheduledMessage = {
-                "kind": "scheduled",
-                "id": job_id,
-                "action": {
-                    "command": "gatcha",
-                    "sub_command": "auto",
-                },
-                "guild_id": timer.guild_id,
-                "channel_id": timer.channel_id,
-                "source_guild_id": timer.source_guild_id,
-                "timestamp": scheduled_at * 1000,
-                "created_at": scheduled_at,
-                "deadline": scheduled_at + 300,
-                "timer_version": timer.version,
-            }
+            job = ScheduledMessage.create(guild_id=timer.guild_id, channel_id=timer.channel_id,
+                source_guild_id=timer.source_guild_id, scheduled_at=scheduled_at, timer_version=timer.version)
             try:
                 # SQSへ投入し、失敗時は成功済み件数と対象を記録する。
                 self.queue.enqueue(job)

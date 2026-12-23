@@ -1,6 +1,6 @@
-import json
-from collections.abc import Iterable
 from dataclasses import asdict
+
+from application.messages.json_body import load_body, unique_object as _unique_object, reject_constant as _reject_constant
 
 from adapters.inbound.discord.history import history_job
 from adapters.config import Config
@@ -11,29 +11,11 @@ from adapters.inbound.discord.dependencies import InteractionDependencies
 from adapters.inbound.http.responses import RequestError
 
 
-def _unique_object(pairs: Iterable[tuple[str, object]]):
-    """JSONのキー重複を拒否し、キーと値の組から辞書を作る。"""
-    # 1. 同じキーが複数回現れたら解析を中止し、重複のない辞書だけを組み立てる。
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate_json_key")
-        result[key] = value
-    return result
-
-
-def _reject_constant(_: str):
-    """JSON内のNaNやInfinityなどの非有限値を拒否する。"""
-    # 1. JSONで許可しない非有限値が現れた時点で解析を中止する。
-    raise ValueError("invalid_json_constant")
-
-
 def parse_interaction(body: bytes) -> dict:
     """本文をJSONとして解析し、種別を変換したInteractionを返す。"""
     # 1. UTF-8の本文を解析し、重複キー・非有限値・過剰な入れ子はHTTP 400にする。
     try:
-        interaction = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object,
-                                 parse_constant=_reject_constant)
+        interaction = load_body(body.decode("utf-8"))
     except (ValueError, UnicodeError, RecursionError):
         raise RequestError(400, "invalid_json") from None
     # 2. 解析済みの辞書に含まれる種別をEnumへ変換する。

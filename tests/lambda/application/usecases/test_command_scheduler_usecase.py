@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 from application.dto.command_scheduler_usecase_dto import CommandSchedulerUseCaseInput
 from application.usecases.command_scheduler_usecase import CommandSchedulerUseCase
+from application.messages.scheduled_message import ScheduledMessage
 from domain.entities.timer import Timer
 from tests.support.gatcha import SOURCE, DEST, CHANNEL
 from tests.support.diagnostics import RecoveryLoggingFixture
@@ -23,7 +24,9 @@ class CommandSchedulerUseCaseTests(CommandSchedulerUseCaseFixture):
             replace(self.timer, active=False), replace(self.timer, slots=(ScheduleSlot(day=0, hour=10),))]
         output = self.execute()
         self.assertEqual(output.queued, 1)
-        job = self.queue.enqueue.call_args.args[0]
+        message = self.queue.enqueue.call_args.args[0]
+        self.assertIsInstance(message, ScheduledMessage)
+        job = message.to_mapping()
         self.assertEqual((job["kind"], job["timer_version"]), ("scheduled", "v1"))
         self.assertNotIn("version", job)
         self.assertEqual(job["timestamp"], int(self.now) * 1000)
@@ -33,9 +36,9 @@ class CommandSchedulerUseCaseTests(CommandSchedulerUseCaseFixture):
 
     def test_same_event_generates_same_job_id(self):
         self.execute()
-        first = self.queue.enqueue.call_args.args[0]["id"]
+        first = self.queue.enqueue.call_args.args[0].id
         self.execute()
-        self.assertEqual(self.queue.enqueue.call_args.args[0]["id"], first)
+        self.assertEqual(self.queue.enqueue.call_args.args[0].id, first)
         self.assertEqual(len(first), 24)
 
     def test_outside_window_never_reads_timers_or_queues(self):

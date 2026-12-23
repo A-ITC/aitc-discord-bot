@@ -1,7 +1,7 @@
 """Safe, stable metadata for every accepted application command."""
 from typing import Any
 
-from application.dto.command_request import CommandMessage
+from application.dto.command_request import CommandMessageBody
 from adapters.inbound.discord.snowflake import is_snowflake, timestamp_ms
 from adapters.inbound.http.responses import RequestError
 from adapters.inbound.discord.command_mapper import command_action as mapped_action, flatten_command_data
@@ -21,7 +21,7 @@ def command_action(data: object):
     }
 
 
-def message_identity(message: CommandMessage):
+def message_identity(message: CommandMessageBody):
     """受信境界で、検証済みメッセージから資格情報を持たない識別情報を作る。"""
     # 1. 実行メッセージと監査用操作情報から、返信資格情報を除いた履歴識別子を作る。
     from application.mappers.history_identity_mapper import execution_job, history_identity

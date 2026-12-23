@@ -1,8 +1,8 @@
 """Normalize Discord commands at intake and map flat commands in the worker."""
-import math
 from dataclasses import dataclass, field
 
 from application.dto.command_request import CommandData
+from application.messages.command_message import CommandMessage
 from adapters.inbound.discord.interaction_types import command_data
 from adapters.shared.discord.application_command_type import ApplicationCommandType as Type
 from adapters.shared.discord.command_option_type import CommandOptionType as Option
@@ -13,11 +13,7 @@ from domain.value_objects.command_action import CommandAction
 
 def _segment(name: object):
     """名前が空白を含まない1〜32文字の文字列であることを検証する。"""
-    # 1. コマンドの各階層や引数名に使えない型・長さ・空白を拒否する。
-    if (not isinstance(name, str) or not 1 <= len(name) <= 32
-            or any(character.isspace() for character in name)):
-        raise InvalidCommand("コマンドの階層が不正です。")
-    return name
+    return CommandMessage.validate_segment(name)
 
 
 def _option_list(options: object):
@@ -30,11 +26,7 @@ def _option_list(options: object):
 
 def _option_value(value: object):
     """引数値が有限のJSONスカラーであることを検証し、そのまま返す。"""
-    # 1. JSONの基本型以外の値や非有限の数値を拒否する。
-    if (type(value) not in (str, int, float, bool)
-            or (type(value) is float and not math.isfinite(value))):
-        raise InvalidCommand("引数の型が不正です。")
-    return value
+    return CommandMessage.validate_option_value(value)
 
 
 def flatten_command_data(value: object):
@@ -101,40 +93,7 @@ def flatten_command_data(value: object):
 
 def flat_command_data(value: object):
     """平坦なSQSコマンドの形式を検証し、データのコピーを返す。"""
-    # 1. 必須属性の存在と余分な属性の不在を確認し、種別の型を検証する。
-    if not isinstance(value, dict) or not {
-        "type",
-        "name",
-        "options",
-    } <= set(value):
-        raise ValueError("Invalid command data")
-    if set(value) - {
-        "type",
-        "name",
-        "options",
-        "target_id",
-    } or type(value["type"]) is not int:
-        raise ValueError("Unexpected command data")
-    # 2. コマンド種別に応じて、平坦な階層名またはメニュー名を検証する。
-    kind, name = Type(value["type"]), value["name"]
-    if kind == Type.CHAT_INPUT:
-        if not isinstance(name, str) or not 1 <= len(name.split(" ")) <= 3:
-            raise ValueError("Invalid command name")
-        for segment in name.split(" "):
-            _segment(segment)
-    elif not isinstance(name, str) or not 1 <= len(name) <= 32:
-        raise ValueError("Invalid command name")
-    # 3. 引数辞書の件数と、各引数の名前・値の形式を確認する。
-    options = value["options"]
-    if not isinstance(options, dict) or len(options) > 25:
-        raise ValueError("Invalid command options")
-    for name, argument in options.items():
-        _segment(name)
-        _option_value(argument)
-    # 4. 対象IDの形式を確認し、入力を変更せずにコピーを返す。
-    if "target_id" in value and not isinstance(value["target_id"], str):
-        raise ValueError("Invalid target ID")
-    return dict(value)
+    return CommandMessage.validate_data(value)
 
 
 @dataclass(frozen=True)

@@ -9,7 +9,7 @@ from ports.gatcha import SourceStore, WorkStore, TimerStore, WorkPublisher
 from ports.delivery import DeliveryHistory, DeliveryLocks
 from ports.execution import DeliveryExecution
 from application.services.work_preparer import WorkPreparer
-from application.dto.command_execution_dto import ExecutionJob, ScheduledMessage
+from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
 
 
 class DeliveryService:
@@ -25,12 +25,12 @@ class DeliveryService:
         self.guild_ids, self.clock = guild_ids, clock
         self.choose_work, self.budget_factory = choose_work, budget_factory
 
-    def timer_matches(self, job: ScheduledMessage):
+    def timer_matches(self, job: ScheduledMessageBody):
         timer = self.timers.find_by_guild(job["guild_id"])
         return (timer is not None and timer.active and timer.version == job["timer_version"]
                 and timer.channel_id == job["channel_id"] and timer.source_guild_id == job["source_guild_id"])
 
-    def deliver(self, job: ExecutionJob | ScheduledMessage, execution: DeliveryExecution):
+    def deliver(self, job: ExecutionJob | ScheduledMessageBody, execution: DeliveryExecution):
         automatic = job["action"]["sub_command"] == "auto"
         mode = "AUTO" if automatic else "MANUAL"
         guild, source, job_id = job["guild_id"], job["source_guild_id"], job["id"]

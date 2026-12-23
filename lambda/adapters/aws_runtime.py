@@ -1,5 +1,4 @@
 """Shared settings and lazy AWS wiring for gatcha intake and background Lambdas."""
-import json
 import os
 import time
 from urllib.parse import urlsplit
@@ -48,5 +47,6 @@ def member_mappings():
 
 
 def enqueue(job, queue):
-    # Keep the existing delay for workers and ambiguous send-result notifications.
-    queue.send_message(QueueUrl=os.environ["GATCHA_QUEUE_URL"], MessageBody=json.dumps(job), DelaySeconds=3)
+    """既存の投入窓口から共通のSQS送信アダプターへ委譲する。"""
+    from adapters.outbound.sqs.job_queue import SqsJobQueue
+    SqsJobQueue(lambda: queue).enqueue(job)
