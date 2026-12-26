@@ -1,4 +1,7 @@
 """Lambda entry point for signed Discord HTTP interactions."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import logging
 import time
 
@@ -10,13 +13,16 @@ from adapters.inbound.discord.interactions import dispatch, parse_interaction
 from adapters.inbound.http.responses import RequestError, http_response
 from adapters.inbound.discord.verification import raw_body, verify_request
 
+if TYPE_CHECKING:
+    from typing import Any
+
 CONFIG = Config.from_environment()
 VERIFY_KEY = Ed25519PublicKey.from_public_bytes(CONFIG.public_key)
 LOGGER = logging.getLogger(__name__)
 _cold_start = True
 
 
-def lambda_handler(event, context):
+def lambda_handler(event: dict[str, Any], context: object):
     """HTTP入力と署名を検証し、Interactionを処理してHTTP応答を返す。"""
     global _cold_start
     # 1. 処理時間の計測を開始し、今回のコールドスタート状態を保存して次回用に更新する。

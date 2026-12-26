@@ -16,7 +16,8 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
                              identifiers=SnowflakeValidator())
 
     @staticmethod
-    def _key(discord_id):
+    def _key(discord_id: str):
+        """対象データの保存キーを生成する。"""
         return {
             "PK": f"DISCORD#{validate_discord_id(discord_id)}",
             "SK": "-",
@@ -42,5 +43,6 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
             "memberId": mapping.member_id,
         })
 
-    def delete(self, discord_id):
+    def delete(self, discord_id: str):
+        """指定した対応表のデータを削除する。"""
         self._table.delete_item(Key=self._key(discord_id))

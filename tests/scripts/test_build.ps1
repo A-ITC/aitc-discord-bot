@@ -46,7 +46,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($artifact)
     try {
         $names = @($archive.Entries | ForEach-Object FullName)
-        foreach ($required in 'composition.py','adapters/inbound/command_intake_handler.py','adapters/inbound/command_worker_handler.py','adapters/inbound/gatcha_scheduler_handler.py','domain/strategies/command_dispatcher.py','dependency.so','image/zako/typeA/one.png','image/zako/typeA/two.PNG','image/zako/typeB/thumbnail.png') {
+        foreach ($required in 'composition.py','adapters/inbound/command_intake_handler.py','adapters/inbound/command_worker_handler.py','adapters/inbound/command_scheduler_handler.py','domain/strategies/command_dispatcher.py','dependency.so','image/zako/typeA/one.png','image/zako/typeA/two.PNG','image/zako/typeB/thumbnail.png') {
             if ($required -cnotin $names) { throw "Missing ZIP entry: $required" }
         }
         $sourceRoot = Join-Path $root 'lambda'

@@ -1,0 +1,33 @@
+{
+  "name": "mail",
+  "type": 1,
+  "description": "AITCへの問い合わせを送信・設定します",
+  "default_member_permissions": null,
+  "nsfw": false,
+  "options": [
+    {
+      "type": 1,
+      "name": "send",
+      "description": "AITCへの問い合わせフォームを開きます"
+    },
+    {
+      "type": 1,
+      "name": "config",
+      "description": "問い合わせの共通送信先を設定します（AITC指定管理者のみ）",
+      "options": [
+        {
+          "type": 3,
+          "name": "guild",
+          "description": "送信先サーバーID",
+          "required": true
+        },
+        {
+          "type": 3,
+          "name": "channel",
+          "description": "送信先の通常テキストチャンネルID",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

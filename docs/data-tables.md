@@ -1,5 +1,7 @@
 # DynamoDBデータ設計
 
+mailは同じObjectTableに `MAIL_CONFIG` / `MAIL_HISTORY` を追加します。キー・属性・本文を保存しない方針・処理状態は [mailの保存仕様](mail.md#保存と障害時の扱い) を参照してください。
+
 ## テーブルと共通ルール
 
 CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc-discord-bot-object-${Environment}` です。`stateful.template.yaml` の `Environment` パラメーターは `dev` / `prod` を受け取り、既定値は `prod` です。通常キュー・DLQと同じ独立スタックで管理します。アプリの `template.yaml` はstatefulスタック出力 `GatchaTableName` / `GatchaTableArn` をパラメーターで受け取り、Lambda環境変数 `GATCHA_TABLE_NAME` とIAM権限に使用します。アプリ側の同名出力 `GatchaTableName` もこの値を返します。

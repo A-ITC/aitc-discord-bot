@@ -1,7 +1,7 @@
-"""Tests for lambda/adapters/inbound/gatcha_scheduler_handler.py."""
+"""定時コマンドのLambdaハンドラーの入力と依存解決を検証する。"""
 from unittest.mock import patch, Mock
 from adapters import aws_runtime as runtime
-from adapters.inbound import gatcha_scheduler_handler
+from adapters.inbound import command_scheduler_handler
 from tests.support.diagnostics import RecoveryLoggingFixture
 from datetime import datetime, timezone
 import json
@@ -21,7 +21,7 @@ class RecoveryLoggingTests(RecoveryLoggingFixture):
         error = RuntimeError("example scheduler initialization failure")
         with patch.object(runtime, "settings", side_effect=error), self.assertLogs(level="ERROR") as captured:
             with self.assertRaises(RuntimeError) as caught:
-                gatcha_scheduler_handler.lambda_handler({}, None)
+                command_scheduler_handler.lambda_handler({}, None)
         self.assertIs(caught.exception, error)
         self.assertIn("example scheduler initialization failure", captured.output[0])
 
@@ -36,10 +36,10 @@ class GatchaProtocolTests(unittest.TestCase):
         store.put('TIMERS', f'GUILD#{SOURCE}', guild_id=SOURCE, active=False, version='stopped')
         with patch.object(runtime, 'settings', return_value=(SOURCE, 'https://a-i-t-c.com')), \
              patch.object(runtime, 'aws', return_value=(repositories, queue, None)), \
-             patch.object(gatcha_scheduler_handler.time, 'time', return_value=stamp.timestamp() + 30), \
+             patch.object(command_scheduler_handler.time, 'time', return_value=stamp.timestamp() + 30), \
              patch.dict(os.environ, ALLOWED_GUILD_IDS=f'{SOURCE},{DEST}', GATCHA_QUEUE_URL='queue'):
             for _ in range(2):
-                self.assertEqual(gatcha_scheduler_handler.lambda_handler({'scheduled_time': stamp.isoformat()}, None)['queued'], 1)
+                self.assertEqual(command_scheduler_handler.lambda_handler({'scheduled_time': stamp.isoformat()}, None)['queued'], 1)
         jobs = [json.loads(call.kwargs['MessageBody']) for call in queue.send_message.call_args_list]
         self.assertEqual(jobs[0]['id'], jobs[1]['id'])
         self.assertEqual(jobs[0]['deadline'], int(stamp.timestamp()) + 300)
@@ -49,7 +49,7 @@ class GatchaProtocolTests(unittest.TestCase):
 
 class HandlerImportTests(unittest.TestCase):
     def test_import_has_no_network_calls(self):
-        module = 'adapters.inbound.gatcha_scheduler_handler'
+        module = 'adapters.inbound.command_scheduler_handler'
         code = ("import socket, importlib, sys; "
                 "socket.socket=lambda *a,**k:(_ for _ in ()).throw(AssertionError('network')); "
                 f"handler=importlib.import_module({module!r}); "

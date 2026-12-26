@@ -4,15 +4,16 @@ from datetime import datetime, timezone
 import unittest
 from unittest.mock import Mock
 from application.dto.command_request import CommandRequest
+from application.dto.discord_slash_command_usecase_dto import DiscordSlashCommandUseCaseInput
 from application.dto.command_execution_dto import CommandExecutionInput, ExecutionPlan
 from adapters.inbound.discord.command_mapper import to_command
 from adapters.inbound.discord.history import message_identity
 from domain.value_objects.command_action import CommandAction
-from application.dto.gatcha_scheduler_dto import GatchaSchedulerInput
+from application.dto.command_scheduler_usecase_dto import CommandSchedulerUseCaseInput
 from application.mappers.history_identity_mapper import execution_job, history_identity
-from application.usecases.command_execution_usecase import CommandExecutionUseCase
+from application.usecases.discord_slash_command_usecase import DiscordSlashCommandUseCase
 from application.services.command_executor import CommandExecutor
-from application.usecases.gatcha_scheduler_usecase import GatchaSchedulerUseCase
+from application.usecases.command_scheduler_usecase import CommandSchedulerUseCase
 from domain.entities.gatcha_history import GatchaHistory
 from domain.value_objects.history_status import HistoryStatus as Status
 from domain.value_objects.schedule_slot import ScheduleSlot
@@ -77,7 +78,7 @@ class MemoryExecution:
         self.record = replace(self.record, status=Status.FAILED, result=result)
 
 
-class CommandExecutionUseCaseFixture(unittest.TestCase):
+class DiscordSlashCommandUseCaseFixture(unittest.TestCase):
     def setUp(self):
         self.events = []
         self.history, self.service, self.responder = Mock(), Mock(), Mock()
@@ -85,11 +86,13 @@ class CommandExecutionUseCaseFixture(unittest.TestCase):
         self.history.receive.side_effect = lambda *_: self.events.append("receive")
         self.service.execute.side_effect = lambda *_, **__: self.events.append("execute")
         self.factory = Mock(side_effect=lambda: self.events.append("history") or self.history)
-        self.usecase = CommandExecutionUseCase(history=self.factory, executor=lambda: self.service, responder=self.responder, sleep=lambda _: None)
-        self.request = CommandRequest(message(), message_identity(message()), public_reply=True, command=CommandExecutionInput(message(), to_command(message()["data"]), action=CommandAction("ping", "")))
+        self.usecase = DiscordSlashCommandUseCase(history=self.factory, executor=lambda: self.service, responder=self.responder, sleep=lambda _: None)
+        self.request = DiscordSlashCommandUseCaseInput(CommandRequest(message(), message_identity(message()),
+            public_reply=True, command=CommandExecutionInput(message(), to_command(message()["data"]),
+                action=CommandAction("ping", ""))))
 
     def execute_with_failure(self):
-        with self.assertLogs("application.usecases.command_execution_usecase", "ERROR"):
+        with self.assertLogs("application.usecases.discord_slash_command_usecase", "ERROR"):
             return self.usecase.execute(self.request)
 
 
@@ -121,7 +124,7 @@ class CommandExecutorFixture(unittest.TestCase):
         return self.usecase.execute(CommandExecutionInput(value, command, action=action))
 
 
-class GatchaSchedulerUseCaseFixture(unittest.TestCase):
+class CommandSchedulerUseCaseFixture(unittest.TestCase):
     def setUp(self):
         self.stamp = datetime(2026, 12, 7, 0, tzinfo=timezone.utc)  # Monday 09:00 JST.
         self.now = self.stamp.timestamp()
@@ -129,8 +132,8 @@ class GatchaSchedulerUseCaseFixture(unittest.TestCase):
                            source_guild_id=GUILD, slots=(ScheduleSlot(day=0, hour=9),))
         self.timers, self.queue = Mock(), Mock()
         self.timers.list_active.return_value = [self.timer]
-        self.usecase = GatchaSchedulerUseCase(timers=self.timers, queue=self.queue,
+        self.usecase = CommandSchedulerUseCase(timers=self.timers, queue=self.queue,
             guild_ids=frozenset({GUILD}), clock=lambda: self.now)
 
     def execute(self):
-        return self.usecase.execute(GatchaSchedulerInput(self.stamp))
+        return self.usecase.execute(CommandSchedulerUseCaseInput(self.stamp))

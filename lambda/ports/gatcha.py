@@ -1,4 +1,7 @@
 """Small contracts at application boundaries; implementations are wired by bootstrap."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from typing import Protocol
 
 from domain.value_objects.original_post import OriginalPost
@@ -6,6 +9,10 @@ from domain.value_objects.source_info import ChannelInfo, SourceMessage, MemberI
 from domain.entities.source_channel import SourceChannel
 from domain.entities.work import Work
 from domain.entities.timer import Timer
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from typing import Any
 
 
 class SourceStore(Protocol):
@@ -32,7 +39,7 @@ class TimerStore(Protocol):
     現在設定の取得・世代付きの置換・停止を定義する。
     設定変更と配信直前の世代確認で同じ保存インターフェースを使う。"""
     def find_by_guild(self, guild_id: str) -> Timer | None: ...
-    def save(self, guild_id: str, *, channel_id: str, source_guild_id: str, slots, revision: str) -> bool: ...
+    def save(self, guild_id: str, *, channel_id: str, source_guild_id: str, slots: list[dict[str, int]], revision: str) -> bool: ...
     def stop(self, guild_id: str, *, revision: str) -> bool: ...
 
 
@@ -57,5 +64,5 @@ class WorkPublisher(Protocol):
     """準備済みの作品をDiscordへ公開するための依存契約。
     手動抽選は元の返信を編集し、自動投稿は新規投稿で公開する。
     再添付するファイルを受け取り、配信処理から通信実装を切り離す。"""
-    def post(self, job, payload: dict, files=()) -> PublishedMessage: ...
-    def reply(self, target, payload: dict, files=()) -> PublishedMessage: ...
+    def post(self, job: Mapping[str, Any], payload: dict, files: Sequence[dict[str, Any]] = ()) -> PublishedMessage: ...
+    def reply(self, target: Mapping[str, Any], payload: dict, files: Sequence[dict[str, Any]] = ()) -> PublishedMessage: ...

@@ -332,7 +332,7 @@ Resources:
       FunctionName: !Sub '${AWS::StackName}-gatcha-scheduler'
       Runtime: python3.13
       Architectures: [arm64]
-      Handler: adapters.inbound.gatcha_scheduler_handler.lambda_handler
+      Handler: adapters.inbound.command_scheduler_handler.lambda_handler
       MemorySize: 256
       Timeout: 30
       Role: !GetAtt SchedulerFunctionRole.Arn

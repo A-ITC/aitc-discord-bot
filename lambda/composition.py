@@ -1,10 +1,26 @@
 """Composition root: lazy infrastructure and concrete use-case dependencies."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import time
 from functools import cache
 from adapters import aws_runtime as runtime
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Sequence
+    from typing import Any
+    from adapters.outbound.dynamodb import GatchaRepositories
+    from adapters.outbound.discord.transport import Discord
+    from boto3.session import Session
+    from botocore.client import BaseClient
+    from domain.entities.work import Work
+    from domain.value_objects.history_identity import HistoryIdentity
+    from ports.gatcha import MemberLookup
+    from ports.work_delivery import WorkDelivery
 
-def interaction_dependencies(*, remaining_millis=None):
+
+def interaction_dependencies(*, remaining_millis: Callable[[], int] | None = None):
+    """Interaction処理の依存関係を遅延解決で組み立てる。"""
     from adapters.inbound.discord.dependencies import IntakeDependencies, InteractionDependencies
     from adapters.inbound.discord.command_input import prepare
     from adapters.outbound.discord.transport import Discord
@@ -17,21 +33,62 @@ def interaction_dependencies(*, remaining_millis=None):
         repositories, _, session = infrastructure()
         return execution_service(repositories, session, set(os.environ["ALLOWED_GUILD_IDS"].split(",")),
                               remaining_millis=remaining_millis)
+    @cache
+    def mail_gateway():
+        """問い合わせ用のBot通信を必要になった時点で組み立てる。"""
+        from adapters.outbound.discord.mail_gateway import DiscordMailGateway
+        from adapters.outbound.ssm.bot_token_provider import bot_token
+        _, _, session = infrastructure()
+        discord = LazyDependency(lambda: Discord(bot_token(session)))
+        return DiscordMailGateway(discord)
+    def mail_command():
+        """mailコマンドからモーダル表示と設定へ接続する。"""
+        import os
+        from application.services.mail_command_service import MailCommandService
+        from adapters.inbound.discord.mail import modal
+        from adapters.inbound.discord.snowflake import snowflake
+        return MailCommandService(infrastructure()[0].mail, LazyDependency(mail_gateway),
+            lambda: snowflake(os.environ.get("GATCHA_SOURCE_GUILD_ID")),
+            os.environ["ALLOWED_GUILD_IDS"].split(","), render_modal=modal)
+    def send_mail():
+        """モーダル入力から問い合わせ送信へ接続する。"""
+        import os
+        from application.services.send_mail_service import SendMailService
+        return SendMailService(infrastructure()[0].mail, LazyDependency(mail_gateway),
+            os.environ["ALLOWED_GUILD_IDS"].split(","), remaining_millis=remaining_millis)
     return InteractionDependencies(IntakeDependencies(
         prepare=prepare, history=lambda: infrastructure()[0].slash_commands_history,
         executor=executor, responder=DiscordInteractionResponder(Discord("")),
-        remaining_millis=remaining_millis))
+        remaining_millis=remaining_millis), mail_command=mail_command, send_mail=send_mail)
 
 
-def scheduler_usecase(repositories, queue, guild_ids, *, clock=time.time):
-    from application.usecases.gatcha_scheduler_usecase import GatchaSchedulerUseCase
+def scheduler_usecase(
+    repositories: GatchaRepositories,
+    queue: BaseClient,
+    guild_ids: Collection[str],
+    *,
+    clock: Callable[[], float] = time.time,
+):
+    """定時投稿のユースケースを組み立てる。"""
+    from application.usecases.command_scheduler_usecase import CommandSchedulerUseCase
     from adapters.outbound.sqs.job_queue import SqsJobQueue
-    return GatchaSchedulerUseCase(timers=repositories.timers,
+    return CommandSchedulerUseCase(timers=repositories.timers,
         queue=SqsJobQueue(lambda: queue, delay=None), guild_ids=frozenset(guild_ids), clock=clock)
 
 
-def build_service(repositories, discord, lookup, source_guild, guild_ids, profile_base, *,
-                  clock=time.time, choose_work=None, remaining_millis=None):
+def build_service(
+    repositories: GatchaRepositories,
+    discord: Discord,
+    lookup: MemberLookup,
+    source_guild: str | Callable[[], str],
+    guild_ids: Collection[str],
+    profile_base: str,
+    *,
+    clock: Callable[[], float] = time.time,
+    choose_work: Callable[[Sequence[Work]], Work] | None = None,
+    remaining_millis: Callable[[], int] | None = None,
+):
+    """コマンドの実行と通知の依存関係を組み立てる。"""
     from application.services.execution import Execution
     from application.services.result_notifier import ResultNotifier
     from application.services.command_executor import CommandExecutor as Service
@@ -42,7 +99,8 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
 
     delivery = build_delivery(repositories, discord, lookup, guild_ids, profile_base,
         clock=clock, choose_work=choose_work, remaining_millis=remaining_millis)
-    def execution_for(identity):
+    def execution_for(identity: HistoryIdentity):
+        """履歴識別情報に対応する実行状態を生成する。"""
         return Execution(repositories.history_for(identity), identity)
     return Service(execution_for=execution_for, delivery=delivery,
                    dispatcher=CommandPlanner(lambda target: command_dispatcher(
@@ -52,8 +110,18 @@ def build_service(repositories, discord, lookup, source_guild, guild_ids, profil
                    command_history=repositories.slash_commands_history, clock=clock)
 
 
-def build_delivery(repositories, discord, lookup, guild_ids, profile_base, *,
-                   clock=time.time, choose_work=None, remaining_millis=None):
+def build_delivery(
+    repositories: GatchaRepositories,
+    discord: Discord,
+    lookup: MemberLookup,
+    guild_ids: Collection[str],
+    profile_base: str,
+    *,
+    clock: Callable[[], float] = time.time,
+    choose_work: Callable[[Sequence[Work]], Work] | None = None,
+    remaining_millis: Callable[[], int] | None = None,
+):
+    """作品の準備と公開送信の依存関係を組み立てる。"""
     from application.support.time_budget import TimeBudget
     from application.services.delivery_service import DeliveryService
     from domain.services.gatcha_rules import choose
@@ -71,14 +139,23 @@ def build_delivery(repositories, discord, lookup, guild_ids, profile_base, *,
 
 class LazyDependency:
     """Resolve an infrastructure dependency on first use, not strategy registration."""
-    def __init__(self, factory):
+    def __init__(self, factory: Callable[[], Any]):
+        """処理に必要な依存関係と設定を保持する。"""
         self.factory = cache(factory)
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str):
+        """解決した依存先の属性を取得する。"""
         return getattr(self.factory(), name)
 
 
-def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids):
+def command_dispatcher(
+    repositories: GatchaRepositories,
+    discord: Discord,
+    delivery: WorkDelivery,
+    source_guild: str | Callable[[], str],
+    guild_ids: Collection[str],
+):
+    """コマンド名に対応するStrategyを組み立てる。"""
     from adapters.outbound.discord.gateway import DiscordWorkReader
     from adapters.inbound.discord.snowflake import SnowflakeValidator
     from domain.strategies.command_dispatcher import CommandDispatcher
@@ -113,7 +190,14 @@ def command_dispatcher(repositories, discord, delivery, source_guild, guild_ids)
     })
 
 
-def execution_service(repositories, session, guild_ids, *, remaining_millis=None, clock=time.time):
+def execution_service(
+    repositories: GatchaRepositories,
+    session: Session,
+    guild_ids: Collection[str],
+    *,
+    remaining_millis: Callable[[], int] | None = None,
+    clock: Callable[[], float] = time.time,
+):
     """Build shared execution without fetching tokens, mappings or gatcha settings for ping."""
     import os
     from application.services.execution import Execution

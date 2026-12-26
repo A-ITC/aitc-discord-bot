@@ -1,20 +1,28 @@
 """SQS entry point for command and scheduled messages."""
-import json
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import logging
 import os
 
 from adapters import aws_runtime as runtime
 from adapters.inbound.sqs.worker_input import worker_input
+from application.messages.json_body import load_body
 from domain.errors import Retryable
+
+if TYPE_CHECKING:
+    from typing import Any
+    from application.dto.command_execution_dto import ExecutionInputJob
 
 LOGGER = logging.getLogger(__name__)
 
 
-def _redacted_body(job):
+def _redacted_body(job: ExecutionInputJob):
     """Snapshot the validated body, masking the token wherever it is repeated."""
     token = job.get("token")
 
-    def redact(value):
+    def redact(value: object):
+        """入れ子のデータに含まれる返信Tokenを伏せる。"""
         if isinstance(value, str):
             return value.replace(token, "[REDACTED]") if token else value
         if isinstance(value, dict):
@@ -26,7 +34,7 @@ def _redacted_body(job):
     return redact(job)
 
 
-def lambda_handler(event, context):
+def lambda_handler(event: dict[str, Any], context: object):
     """SQSレコードを処理し、再試行が必要なレコードだけを部分失敗として返す。"""
     # 1. SQS イベント全体とレコード一覧の構造、部分失敗の返却に必要なメッセージ ID を確認する。
     if (not isinstance(event, dict) or not isinstance(event.get("Records"), list)
@@ -51,9 +59,8 @@ def lambda_handler(event, context):
             # 5. 想定した SQS イベントから届いたレコードであることを確認する。
             if record.get("eventSource") != "aws:sqs":
                 raise ValueError("Expected SQS event")
-            from adapters.inbound.discord.interactions import _unique_object, _reject_constant
             # 6. 本文の JSON を復元し、重複キーや NaN・Infinity の指定を拒否する。
-            job = json.loads(record["body"], object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+            job = load_body(record["body"])
             # 7. 形式を検証し、Tokenを伏せた本文を実行直前に記録して共通の実行管理へ渡す。
             request = worker_input(job)
             LOGGER.info("SQS message execution started", extra={

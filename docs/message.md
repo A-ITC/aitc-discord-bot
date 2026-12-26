@@ -4,6 +4,10 @@
 
 受け付ける本文は、`kind: "command"` または `kind: "scheduled"` の JSON オブジェクトです。両方ともメッセージの `version` は持ちません。`kind` で種別を判定し、それぞれの本文形式を検証します。旧形式の識別・互換変換は設けません。
 
+本文の属性定義・生成・形式検証・辞書／JSON変換は、`application/messages/`の不変クラス`CommandMessage`と`ScheduledMessage`に集約します。`create()`がID・時刻・期限を含むメッセージを生成し、`from_mapping()`／`from_json()`で既存本文を復元します。どの生成経路でも属性を検証し、`to_mapping()`は独立した辞書、`to_json()`はSQSへ送るJSON文字列を返します。
+
+HTTP受付の抽出・階層の平坦化と、SQSのキューURL・遅延・送信APIは各アダプターが担当します。ワーカーは共通の厳密なJSON解析で`kind`を判定して各クラスへ渡し、実行サービスには従来どおり検証済みの辞書を渡します。通常コマンドのHTTP受付でも同じ`CommandMessage`を使用し、SQSを通さず実行する経路を維持します。
+
 ## 1. 送受信の経路
 
 ```mermaid
@@ -324,15 +328,20 @@ SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS �
 | --- | --- |
 | [stateful.template.yaml](../stateful.template.yaml) | 通常キュー・DLQ・保持期間・RedrivePolicy |
 | [template.yaml](../template.yaml) | Lambda・キューのイベントソースマッピング・Scheduler |
-| [command_request.py](../lambda/application/dto/command_request.py) | コマンド本文の型 |
-| [command_execution_dto.py](../lambda/application/dto/command_execution_dto.py) | 自動投稿本文とワーカー入力・内部実行データの型 |
-| [command_execution_usecase.py](../lambda/application/usecases/command_execution_usecase.py) | 受付から仮応答・履歴保存・実行・再試行・最終返信までの管理 |
-| [gatcha_scheduler_usecase.py](../lambda/application/usecases/gatcha_scheduler_usecase.py) | 自動投稿の生成条件と ID・時刻の生成 |
-| [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | JSON 化と SendMessage のパラメーター |
+| [command_message.py](../lambda/application/messages/command_message.py) | 通常コマンドの属性・生成・検証・辞書／JSON変換 |
+| [scheduled_message.py](../lambda/application/messages/scheduled_message.py) | 自動投稿の属性・ID・時刻の生成・検証・辞書／JSON変換 |
+| [json_body.py](../lambda/application/messages/json_body.py) | HTTP・SQS共通の重複キー・非有限値を拒否するJSON解析 |
+| [command_request.py](../lambda/application/dto/command_request.py) | 実行処理に渡すコマンド要求と辞書の型 |
+| [discord_slash_command_usecase_dto.py](../lambda/application/dto/discord_slash_command_usecase_dto.py) | APPLICATION_COMMANDの入力と実行結果 |
+| [command_scheduler_usecase_dto.py](../lambda/application/dto/command_scheduler_usecase_dto.py) | 定時起動の入力日時と投入結果 |
+| [command_execution_dto.py](../lambda/application/dto/command_execution_dto.py) | ワーカー入力・内部実行データの型 |
+| [discord_slash_command_usecase.py](../lambda/application/usecases/discord_slash_command_usecase.py) | 受付から仮応答・履歴保存・実行・再試行・最終返信までの管理 |
+| [command_scheduler_usecase.py](../lambda/application/usecases/command_scheduler_usecase.py) | 対象タイマーの選択と自動投稿メッセージの投入 |
+| [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | メッセージのJSON本文を使ったSendMessageの呼び出し |
 | [composition.py](../lambda/composition.py) | 送信元ごとの依存生成と送信遅延の指定 |
 | [messages.py](../lambda/adapters/inbound/sqs/messages.py) | コマンド本文の組み立て・平坦な受信形式の検証 |
 | [snowflake.py](../lambda/adapters/inbound/discord/snowflake.py) | ID の形式検証と Interaction ID からの生成時刻の抽出 |
-| [scheduled_message.py](../lambda/adapters/inbound/sqs/scheduled_message.py) | 自動投稿本文の形式検証 |
+| [scheduled_message.py](../lambda/adapters/inbound/sqs/scheduled_message.py) | 自動投稿メッセージの検証をクラスへ委譲する互換窓口 |
 | [worker_input.py](../lambda/adapters/inbound/sqs/worker_input.py) | メッセージ種別の選択とワーカー入力への変換 |
 | [command_mapper.py](../lambda/adapters/inbound/discord/command_mapper.py) | 受付での階層・型検証と平坦化、ワーカーでの Domain の name・options への変換 |
 | [command_worker_handler.py](../lambda/adapters/inbound/command_worker_handler.py) | SQS イベントの受信と部分失敗応答 |
