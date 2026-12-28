@@ -3,7 +3,7 @@ from collections.abc import Callable, Collection, Iterable
 
 from application.services.mail_destination import configured_destination
 from domain.errors import InvalidCommand
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import require_management
 from domain.value_objects.mail import MailDestination
 from ports.mail import MailGateway, MailStore
 
@@ -28,8 +28,11 @@ class MailCommandService:
     def configure(self, guild_id: str, roles: Collection[str], destination: MailDestination,
                   revision: str) -> str:
         """AITCの指定管理者だけが有効な送信先を更新する。"""
-        if guild_id != self.source_guild() or ADMIN_ROLE_ID not in roles:
-            raise InvalidCommand("AITCサーバーの指定管理者ロールが必要です。")
+        require_management(
+            guild_id=guild_id,
+            roles=roles,
+            management_guild_id=self.source_guild(),
+        )
         if destination.guild_id not in self.guild_ids:
             raise InvalidCommand("送信先は許可済みサーバーから指定してください。")
         self.gateway.validate(destination)

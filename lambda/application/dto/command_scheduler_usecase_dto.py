@@ -6,16 +6,9 @@ from typing import Literal
 
 @dataclass(frozen=True, slots=True)
 class CommandSchedulerUseCaseInput:
-    """外部イベントの文字列を解析済みの、タイムゾーン付き毎正時。"""
+    """外部イベントから解析した予定日時を保持する。"""
 
     scheduled_at: datetime
-
-    def __post_init__(self):
-        """予定日時がタイムゾーン付きの毎正時であることを検証する。"""
-        value = self.scheduled_at
-        if (not isinstance(value, datetime) or value.utcoffset() is None
-                or value.minute or value.second or value.microsecond):
-            raise ValueError("scheduled_at must be a timezone-aware hourly datetime")
 
 
 @dataclass(frozen=True, slots=True)

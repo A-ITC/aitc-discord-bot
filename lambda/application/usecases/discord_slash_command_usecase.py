@@ -21,8 +21,11 @@ LOGGER = logging.getLogger(__name__)
 
 class DiscordSlashCommandUseCase:
     """通常コマンドとmailの受付・実行・返信を管理する。"""
-    def __init__(self, *, history: Callable[[], CommandHistory], executor: Callable[[], CommandExecutor],
-                 responder: InteractionResponder, remaining_millis: Callable[[], int] | None = None,
+    def __init__(self, *, 
+                 history: Callable[[], CommandHistory], 
+                 executor: Callable[[], CommandExecutor],
+                 responder: InteractionResponder, 
+                 remaining_millis: Callable[[], int] | None = None,
                  budget_factory: Callable[..., TimeBudget] = TimeBudget,
                  sleep: Callable[[float], None] = time.sleep,
                  mail_command: Callable[[], MailCommandService] | None = None) -> None:

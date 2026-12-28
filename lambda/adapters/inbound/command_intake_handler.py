@@ -1,9 +1,9 @@
 """Lambda entry point for signed Discord HTTP interactions."""
 from __future__ import annotations
-from typing import TYPE_CHECKING
 
 import logging
 import time
+from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -12,9 +12,6 @@ from composition import interaction_dependencies
 from adapters.inbound.discord.interactions import dispatch, parse_interaction
 from adapters.inbound.http.responses import RequestError, http_response
 from adapters.inbound.discord.verification import raw_body, verify_request
-
-if TYPE_CHECKING:
-    from typing import Any
 
 CONFIG = Config.from_environment()
 VERIFY_KEY = Ed25519PublicKey.from_public_bytes(CONFIG.public_key)

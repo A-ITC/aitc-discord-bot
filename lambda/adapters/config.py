@@ -18,6 +18,13 @@ class Config:
 
     @classmethod
     def from_environment(cls, env: Mapping[str, str] | None = None) -> "Config":
+        """環境変数から設定を生成する。
+        
+        Args:
+            env: 環境変数の辞書。Noneならos.environを使う。
+        Returns:
+            Config: 生成された設定。
+        """
         env = os.environ if env is None else env
         application_id = env.get("DISCORD_APPLICATION_ID", "")
         public_key = env.get("DISCORD_PUBLIC_KEY", "")
@@ -29,4 +36,8 @@ class Config:
         guild_ids = [item.strip() for item in guild_ids]
         if not all(is_snowflake(item) for item in guild_ids):
             raise ValueError("Invalid ALLOWED_GUILD_IDS")
-        return cls(application_id, bytes.fromhex(public_key), frozenset(guild_ids))
+        return cls(
+            application_id, 
+            bytes.fromhex(public_key), 
+            frozenset(guild_ids)
+        )

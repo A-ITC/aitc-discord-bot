@@ -31,7 +31,9 @@ def message_identity(message: CommandMessageBody):
 def history_job(interaction: dict[str, Any]):
     """実行元のIDを検証し、操作名と生成時刻を含む履歴用データを作る。"""
     # 1. Interaction・サーバー・チャンネルの各IDがDiscordの形式に従うことを確認する。
-    values = {name: interaction.get(name) for name in ("id", "guild_id", "channel_id")}
+    values = {
+        name: interaction.get(name) for name in ("id", "guild_id", "channel_id")
+    }
     if any(not is_snowflake(value) for value in values.values()):
         raise RequestError(400, "invalid_command_context")
     # 2. 操作名とID由来の生成時刻を加え、引数値を保存しない履歴用データを返す。

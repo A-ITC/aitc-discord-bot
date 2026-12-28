@@ -2,6 +2,7 @@
 from unittest.mock import patch, Mock
 from adapters import aws_runtime as runtime
 from adapters.inbound import command_scheduler_handler
+from domain.errors import InvalidCommand
 from tests.support.diagnostics import RecoveryLoggingFixture
 from datetime import datetime, timezone
 import json
@@ -27,6 +28,17 @@ class RecoveryLoggingTests(RecoveryLoggingFixture):
 
 
 class GatchaProtocolTests(unittest.TestCase):
+    def test_scheduler_rejects_non_hourly_event_before_aws_initialization(self):
+        """正時以外のイベントはAWS依存を初期化せずに拒否する。"""
+        event = {
+            "scheduled_time": "2026-11-22T15:01:00Z",
+        }
+        with patch.object(runtime, "settings"), patch.object(runtime, "aws") as aws, \
+             patch.dict(os.environ, ALLOWED_GUILD_IDS=DEST), self.assertLogs(level="ERROR"):
+            with self.assertRaisesRegex(InvalidCommand, "Expected an hourly scheduled_time"):
+                command_scheduler_handler.lambda_handler(event, None)
+        aws.assert_not_called()
+
     def test_scheduler_uses_jst_and_deterministic_job_ids(self):
         stamp = datetime(2026, 11, 22, 15, tzinfo=timezone.utc)
         store, queue = MemoryTable(), Mock()

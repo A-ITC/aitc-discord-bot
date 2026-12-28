@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from adapters.outbound.dynamodb import GatchaRepositories
     from adapters.outbound.discord.transport import Discord
     from boto3.session import Session
-    from botocore.client import BaseClient
     from domain.entities.work import Work
     from domain.value_objects.history_identity import HistoryIdentity
     from ports.gatcha import MemberLookup
@@ -63,8 +62,6 @@ def interaction_dependencies(*, remaining_millis: Callable[[], int] | None = Non
 
 
 def scheduler_usecase(
-    repositories: GatchaRepositories,
-    queue: BaseClient,
     guild_ids: Collection[str],
     *,
     clock: Callable[[], float] = time.time,
@@ -72,8 +69,18 @@ def scheduler_usecase(
     """定時投稿のユースケースを組み立てる。"""
     from application.usecases.command_scheduler_usecase import CommandSchedulerUseCase
     from adapters.outbound.sqs.job_queue import SqsJobQueue
-    return CommandSchedulerUseCase(timers=repositories.timers,
-        queue=SqsJobQueue(lambda: queue, delay=None), guild_ids=frozenset(guild_ids), clock=clock)
+    # 正時と実行窓の確認後、タイマーの取得時にAWS依存を初期化する。
+    @cache
+    def infrastructure():
+        """タイマー取得とキュー送信で同じAWS依存を共有する。"""
+        return runtime.aws()
+
+    return CommandSchedulerUseCase(
+        timers=LazyDependency(lambda: infrastructure()[0].timers),
+        queue=SqsJobQueue(lambda: infrastructure()[1], delay=None),
+        guild_ids=frozenset(guild_ids),
+        clock=clock,
+    )
 
 
 def build_service(

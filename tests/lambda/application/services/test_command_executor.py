@@ -68,7 +68,8 @@ from tests.support.command_history import (
 )
 from composition import interaction_dependencies, build_service as Service
 from adapters import aws_runtime as runtime
-from domain.services.gatcha_rules import ADMIN_ROLE_ID, source_url
+from domain.services.gatcha_rules import source_url
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from tests.support.command_strategies import CommandStrategyFixture
 from adapters.inbound import command_worker_handler
 from adapters.outbound.discord import transport

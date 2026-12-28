@@ -15,11 +15,11 @@ if TYPE_CHECKING:
 
 
 class CommandPlanner:
-    def __init__(self, dispatcher_for: Callable[[ReplyTarget], CommandDispatcher]):
+    def __init__(self, dispatcher_for: Callable[[ReplyTarget], CommandDispatcher]) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self.dispatcher_for = dispatcher_for
 
-    def execute(self, request: ApplicationCommandContext):
+    def execute(self, request: ApplicationCommandContext) -> ExecutionPlan:
         """検証済みの入力に従って処理を実行する。"""
         job = execution_job(request.message, request.action)
         context = CommandContext(

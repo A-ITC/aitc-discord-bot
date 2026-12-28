@@ -3,7 +3,7 @@ from enum import Enum, EnumType
 
 
 class _IntegerTypeMeta(EnumType):
-    """整数と同じEnum型だけを受け付ける。"""
+    """整数または変換先のEnumのメンバーだけを受け付ける。"""
 
     def __call__(cls, value: object):
         """boolやfloatによる種別の暗黙変換を拒否する。"""
@@ -13,4 +13,4 @@ class _IntegerTypeMeta(EnumType):
 
 
 class IntegerType(Enum, metaclass=_IntegerTypeMeta):
-    """整数の型を厳密に検証するEnumの基底型。"""
+    """Discordのコマンドやコンポーネントの種別を整数から変換するEnumの基底型。"""

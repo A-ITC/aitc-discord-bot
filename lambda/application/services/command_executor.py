@@ -30,10 +30,14 @@ LOGGER = logging.getLogger(__name__)
 class CommandExecutor:
     """受付ユースケースとSQSワーカーで共有する、履歴・実行・通知の調整処理。"""
 
-    def __init__(self, *, execution_for: Callable[[HistoryIdentity], CommandExecution],
-                 delivery: WorkDelivery, dispatcher: CommandDispatcher,
-                 notifier: ResultNotifier, command_history: CommandHistory,
-                 clock: Callable[[], float] = time.time):
+    def __init__(self, *, 
+                 execution_for: Callable[[HistoryIdentity], CommandExecution],
+                 delivery: WorkDelivery, 
+                 dispatcher: CommandDispatcher,
+                 notifier: ResultNotifier, 
+                 command_history: CommandHistory,
+                 clock: Callable[[], float] = time.time) -> None:
+        """コマンド実行に必要な依存関係を保持する。"""
         self.execution_for = execution_for
         self.delivery = delivery
         self.dispatcher = dispatcher
@@ -58,8 +62,13 @@ class CommandExecutor:
             plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
         elif job.get("kind") == "command":
             try:
-                plan = self.dispatcher.execute(CommandContext(job, request.command, request.action,
-                                                             message_menu=request.message_menu))
+                plan = self.dispatcher.execute(
+                    CommandContext(
+                        job, 
+                        request.command, 
+                        request.action,
+                        message_menu=request.message_menu
+                    ))
             except InvalidCommand as error:
                 failure = error
                 plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
@@ -90,7 +99,7 @@ class CommandExecutor:
         return CommandExecutionOutput(job_id=job["id"])
 
     @staticmethod
-    def _log_scheduled_outcome(execution: CommandExecution, *, retry_required: bool):
+    def _log_scheduled_outcome(execution: CommandExecution, *, retry_required: bool) -> None:
         # 結果の観測失敗で、元の処理結果や再試行判断を変えない。
         """定時投稿の保存済み結果と再試行要否を記録する。"""
         try:
@@ -113,13 +122,13 @@ class CommandExecutor:
         })
 
     @staticmethod
-    def _no_operation(execution: CommandExecution):
+    def _no_operation(execution: CommandExecution) -> None:
         # 入力拒否の計画では、業務操作を行わず失敗通知へ進む。
         """入力拒否時に業務操作を行わず終了する。"""
         return None
 
     def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure: InvalidCommand | None, *,
-                 exhausted: bool = False, retry_unexpected: bool = True):
+                 exhausted: bool = False, retry_unexpected: bool = True) -> None:
         # 現在の履歴を読み、再開または新規実行の可否を判定する。
         """履歴状態に応じて操作と通知を実行する。"""
         job = plan.job
@@ -236,7 +245,7 @@ class CommandExecutor:
                     execution.unknown("operation_or_storage_outcome_unknown")
             raise
 
-    def _finish_delivery(self, job: ExecutionJob | ScheduledMessageBody, execution: CommandExecution):
+    def _finish_delivery(self, job: ExecutionJob | ScheduledMessageBody, execution: CommandExecution) -> None:
         # 自動投稿は配信完了をそのまま確定する。
         """配信済みの内容を確認して履歴を確定する。"""
         if job["action"]["sub_command"] == "auto":

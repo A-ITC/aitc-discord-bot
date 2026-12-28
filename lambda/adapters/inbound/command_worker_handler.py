@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 import logging
 import os
+from typing import Any
 
 from adapters import aws_runtime as runtime
 from adapters.inbound.sqs.worker_input import worker_input
@@ -11,7 +12,6 @@ from application.messages.json_body import load_body
 from domain.errors import Retryable
 
 if TYPE_CHECKING:
-    from typing import Any
     from application.dto.command_execution_dto import ExecutionInputJob
 
 LOGGER = logging.getLogger(__name__)

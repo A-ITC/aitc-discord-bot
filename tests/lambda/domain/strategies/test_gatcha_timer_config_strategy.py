@@ -3,7 +3,7 @@ from unittest.mock import Mock
 from domain.errors import InvalidCommand
 from domain.strategies.gatcha_timer_config_strategy import GatchaTimerConfigStrategy
 from domain.value_objects.command import CommandContext
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from adapters.inbound.discord.snowflake import SnowflakeValidator
 from tests.support.flat_commands import SOURCE, CHANNEL, FlatCommandFixture
 from tests.support.dependency_rules import assert_inward_dependencies

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 from adapters.outbound.dynamodb.mail_repository import MailRepository
 from application.services.mail_command_service import MailCommandService
 from domain.errors import InvalidCommand
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from domain.value_objects.mail import MailDestination
 from tests.support.fake_dynamodb import MemoryTable
 
@@ -52,6 +52,18 @@ class MailCommandServiceTests(unittest.TestCase):
             with self.subTest(guild=guild, roles=roles), self.assertRaises(InvalidCommand):
                 self.service.configure(guild, roles, self.destination, "999999999999999999")
         self.gateway.validate.assert_not_called()
+        self.assertEqual(self.store.destination(), self.destination)
+
+    def test_management_can_configure_another_allowed_guild(self):
+        """AITCの管理者が別の許可済みサーバーを送信先に設定できる。"""
+        destination = MailDestination("444444444444444444", CHANNEL)
+        service = MailCommandService(
+            self.store, self.gateway, lambda: GUILD, [GUILD, destination.guild_id],
+            render_modal=self.render,
+        )
+        service.configure(GUILD, [ADMIN_ROLE_ID], destination, "333333333333333333")
+        self.gateway.validate.assert_called_once_with(destination)
+        self.assertEqual(self.store.destination(), destination)
 
     def test_configuration_validates_destination_and_rejects_older_revision(self):
         """検証済みの最新設定を保存し、古い操作による巻き戻しを拒否する。"""

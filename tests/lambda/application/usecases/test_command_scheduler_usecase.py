@@ -1,6 +1,6 @@
 """タイマーに基づくコマンドの定時投入を検証する。"""
 from dataclasses import replace
-from domain.errors import Retryable
+from domain.errors import InvalidCommand, Retryable
 from domain.value_objects.schedule_slot import ScheduleSlot
 from tests.support.application_usecases import CommandSchedulerUseCaseFixture
 from datetime import datetime, timezone
@@ -19,6 +19,21 @@ from tests.support.dependency_rules import assert_inward_dependencies
 
 
 class CommandSchedulerUseCaseTests(CommandSchedulerUseCaseFixture):
+    def test_rejects_naive_or_non_hourly_input_before_reading_timers(self):
+        """時差情報のない日時や正時以外の日時を処理開始前に拒否する。"""
+        for value in (
+            self.stamp.replace(tzinfo=None),
+            self.stamp.replace(minute=1),
+            self.stamp.replace(second=1),
+            self.stamp.replace(microsecond=1),
+        ):
+            with self.subTest(stamp=value):
+                request = CommandSchedulerUseCaseInput(value)
+                with self.assertRaisesRegex(InvalidCommand, "Expected an hourly scheduled_time"):
+                    self.usecase.execute(request)
+        self.timers.list_active.assert_not_called()
+        self.queue.enqueue.assert_not_called()
+
     def test_only_allowed_active_timers_for_jst_slot_are_queued(self):
         self.timers.list_active.return_value += [replace(self.timer, guild_id="other"),
             replace(self.timer, active=False), replace(self.timer, slots=(ScheduleSlot(day=0, hour=10),))]

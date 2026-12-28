@@ -6,14 +6,12 @@ from tests.support.dependency_rules import assert_inward_dependencies
 
 
 class CommandSchedulerUseCaseDtoTests(unittest.TestCase):
-    """定時コマンドの入力日時の制約を確認する。"""
+    """定時コマンドの入力日時を確認する。"""
 
-    def test_rejects_naive_or_non_hourly_input(self):
-        stamp = datetime(2026, 12, 7, tzinfo=timezone.utc)
-        for value in (stamp.replace(tzinfo=None), stamp.replace(minute=1),
-                      stamp.replace(second=1), stamp.replace(microsecond=1)):
-            with self.subTest(stamp=value), self.assertRaises(ValueError):
-                CommandSchedulerUseCaseInput(value)
+    def test_preserves_parsed_timestamp_for_usecase(self):
+        """正時以外の日時もそのままUseCaseへ渡す。"""
+        stamp = datetime(2026, 12, 7, 0, 15, tzinfo=timezone.utc)
+        self.assertEqual(CommandSchedulerUseCaseInput(stamp).scheduled_at, stamp)
 
 
 class DependencyDirectionTests(unittest.TestCase):

@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import os
-import time
 from urllib.parse import urlsplit
 
 from adapters.inbound.discord.snowflake import snowflake

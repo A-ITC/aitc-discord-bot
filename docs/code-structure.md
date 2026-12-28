@@ -26,12 +26,20 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | adapters/inbound/discord/snowflake.py | Snowflake の形式検証、生成時刻の抽出、既定アバター番号の計算 |
 | adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
 | application/usecases/ | Interaction Typeごとの受付から最終返信、定時コマンドの起動 |
+| adapters/inbound/scheduler/event_mapper.py | Schedulerの予定時刻を日時へ変換 |
+| domain/services/gatcha_rules.py | `scheduled_slot` が予定日時のタイムゾーンと正時を確認し、JSTの投稿枠を返す |
+| application/usecases/command_scheduler_usecase.py | `scheduled_slot` と実行窓の確認後にタイマーを取得し、該当する投稿ジョブを投入 |
 | application/dto/ | UsecaseごとのInput・Outputと、共通実行入力・実行計画・返信先・描画済みデータの契約 |
 | application/services/mail_command_service.py・send_mail_service.py | 問い合わせ先の確認・設定、問い合わせの重複防止・送信・履歴更新 |
 | application/services/command_executor.py | 受付ユースケースとSQSワーカーが共有する履歴・実行権・Strategy・通知の調整 |
 | application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
 | application/services/execution.py・result_notifier.py | リース、状態遷移、操作結果の通知と通知だけの再試行 |
-| application/services/delivery_service.py・work_preparer.py | 抽選・作品準備・公開送信の調整 |
+| application/services/delivery_service.py | 配信ロック・時間予算・送信直前の再確認・公開送信と実行状態の調整 |
+| application/services/work_selection_service.py | 配信ごとに `WorkSelection` を作り、候補の取得・選択・除外を行う。削除が確認できた作品だけ登録を無効化する |
+| application/services/work_preparer.py | 選んだ作品の元投稿・添付・投稿者情報を取得し、公開内容を準備する |
+| domain/services/management_authorization.py | gatchaの管理操作と `/mail config` で共有する実行元サーバーと指定管理者ロールの確認 |
+| domain/services/source_channel_service.py | 登録元チャンネルの確認と世代付きの追加・解除 |
+| domain/services/work_registration_service.py | 作品の登録・解除に必要な対象確認と世代付き保存 |
 | domain/strategies/ | 全コマンドを同じ階層に配置。各 Strategy が引数・権限を検証し、具体的な操作を定義 |
 | domain/strategies/command_dispatcher.py | name の完全一致で一つの Strategy を選ぶ |
 | domain/entities/ | 作品・登録元・タイマー・実行履歴 |
@@ -81,7 +89,7 @@ HTTPのDiscordSlashCommandUseCaseは最大15秒のTimeBudgetを管理操作・�
 
 DynamoDBのキーは維持します。受付・Scheduler・ワーカーには同じ現行メッセージ契約に対応した版を組み合わせます。[更新時の契約](command-execution.md#既存環境への段階的な導入) を参照してください。
 
-Strategy の対応表は `composition.command_dispatcher` が生成します。`CommandPlanner` は選択と検証を行い、Application 内の `ExecutionPlan` に接続します。コールバックは共通実行管理の内部接続であり、Strategy の振る舞いを外から指定するものではありません。各 Strategy の具体的な操作は自身の `execute` に定義します。登録だけで AWS・SSM へのアクセスは発生しません。
+Strategy の対応表は `composition.command_dispatcher` が生成します。`CommandPlanner` は選択と検証を行い、Application 内の `ExecutionPlan` に接続します。コールバックは共通実行管理の内部接続であり、Strategy の振る舞いを外から指定するものではありません。各 Strategy が `execute` で操作を選び、登録元チャンネルの追加・解除と作品の登録・解除は対応するDomain Serviceの関数を直接呼びます。登録だけで AWS・SSM へのアクセスは発生しません。
 
 ## テストの書き方
 

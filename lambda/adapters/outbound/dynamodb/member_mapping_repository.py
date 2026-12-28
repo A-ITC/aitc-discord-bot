@@ -12,8 +12,10 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
     未登録と不正データ・保存先の障害を区別し、Web APIへは依存しない。"""
     @staticmethod
     def _data(item: Mapping[str, object]) -> MemberMapping:
-        return MemberMapping(discord_id=string(item, "discordId"), member_id=string(item, "memberId"),
-                             identifiers=SnowflakeValidator())
+        return MemberMapping(
+            discord_id=string(item, "discordId"), 
+            member_id=string(item, "memberId"),
+            identifiers=SnowflakeValidator())
 
     @staticmethod
     def _key(discord_id: str):

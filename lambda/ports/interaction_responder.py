@@ -12,5 +12,12 @@ if TYPE_CHECKING:
 
 
 class InteractionResponder(Protocol):
-    def acknowledge(self, target: ReplyTarget, payload: dict) -> bool: ...
-    def reply(self, target: ReplyTarget, payload: dict, *, files: Sequence[dict[str, Any]] = (), timeout: float = 5) -> dict: ...
+    """Discordのインタラクションに初回応答を送り、元の応答を編集する。"""
+
+    def acknowledge(self, target: ReplyTarget, payload: dict) -> bool:
+        """初回応答を送信し、新たに応答した場合はTrue、応答済みの場合はFalseを返す。"""
+        ...
+
+    def reply(self, target: ReplyTarget, payload: dict, *, files: Sequence[dict[str, Any]] = (), timeout: float = 5) -> dict:
+        """元の応答メッセージを指定した内容と添付ファイルで更新し、更新結果を返す。"""
+        ...

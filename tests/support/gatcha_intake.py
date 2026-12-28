@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 from adapters import aws_runtime as runtime
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from adapters.outbound.dynamodb import GatchaRepositories
 from composition import build_service as Service
 from adapters.inbound.discord.history import history_job

@@ -4,7 +4,7 @@ from unittest.mock import Mock
 from tests.support.worker_helpers import ExecutionFixture
 from adapters.config import Config
 from adapters.inbound.http.responses import RequestError
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from domain.errors import InvalidCommand
 from composition import build_service as Service
 from adapters.outbound.dynamodb import GatchaRepositories

@@ -28,13 +28,13 @@ class ResultNotifier:
         *,
         renderers: Mapping[str, Callable[[str], tuple[dict, Sequence[dict[str, Any]]]]] | None = None,
         clock: Callable[[], float] = time.time,
-    ):
+    ) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self.responder = responder
         self.renderers = renderers or {}
         self.clock = clock
 
-    def send(self, job: ExecutionJob | ScheduledMessageBody, execution: NotificationExecution):
+    def send(self, job: ExecutionJob | ScheduledMessageBody, execution: NotificationExecution) -> None:
         """保存済みの処理結果を返信先へ通知する。"""
         record = execution.read()
         if record is None or record.notification_text is None or record.completion_status is None:

@@ -6,4 +6,8 @@ from domain.entities.timer import Timer
 
 
 class ActiveTimers(Protocol):
-    def list_active(self) -> Sequence[Timer]: ...
+    """定時投稿の対象を判定するために有効なタイマーを取得する。"""
+
+    def list_active(self) -> Sequence[Timer]:
+        """有効な自動投稿タイマーを一覧で取得する。"""
+        ...

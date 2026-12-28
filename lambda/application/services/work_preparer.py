@@ -20,13 +20,13 @@ class WorkPreparer:
     元投稿・投稿者情報・添付・Webメンバー対応を取得し、1投稿分の表示を組み立てる。
     取得済みの情報はPortの型で受け取り、実行状態の管理は行わない。"""
     def __init__(self, reader: WorkReader, lookup: MemberLookup, profile_base: str, *, renderer: Callable[..., dict],
-                 identifiers: IdentifierValidator):
+                 identifiers: IdentifierValidator) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self.reader, self.lookup, self.profile_base = reader, lookup, profile_base
         self.renderer = renderer
         self.identifiers = identifiers
 
-    def prepare(self, work: Work, source_guild: str, budget: TimeBudget):
+    def prepare(self, work: Work, source_guild: str, budget: TimeBudget) -> PreparedWork | None:
         """元投稿と表示用情報を取得して公開内容を準備する。"""
         budget.check()
         text_channel(self.reader, work.channel_id, source_guild)

@@ -1,23 +1,24 @@
 """有効なタイマーから定時実行するコマンドのジョブを投入する。"""
 from collections.abc import Callable
-from datetime import timedelta, timezone
 import logging
 import time
 
 from application.messages.scheduled_message import ScheduledMessage
 from application.dto.command_scheduler_usecase_dto import CommandSchedulerUseCaseInput, CommandSchedulerUseCaseOutput
-from domain.value_objects.schedule_slot import ScheduleSlot
+from domain.services.gatcha_rules import scheduled_slot
 from ports.gatcha_scheduler import ActiveTimers
 from ports.job_queue import JobQueue
 
-JST = timezone(timedelta(hours=9))
 LOGGER = logging.getLogger(__name__)
 
 
 class CommandSchedulerUseCase:
     """許可されたタイマーの投稿ジョブを定時に投入する。"""
 
-    def __init__(self, *, timers: ActiveTimers, queue: JobQueue, guild_ids: frozenset[str],
+    def __init__(self, *, 
+                 timers: ActiveTimers, 
+                 queue: JobQueue, 
+                 guild_ids: frozenset[str],
                  clock: Callable[[], float] = time.time) -> None:
         """タイマー取得・投入先・許可サーバーと現在時刻の取得処理を受け取る。"""
         self.timers = timers
@@ -27,9 +28,11 @@ class CommandSchedulerUseCase:
 
     def execute(self, request: CommandSchedulerUseCaseInput) -> CommandSchedulerUseCaseOutput:
         """予定時刻に一致する有効なタイマーを選んで投稿ジョブを投入する。"""
+        # 予定日時が正時であることを確認し、JSTの投稿枠を決める。
+        slot = scheduled_slot(request.scheduled_at)
+
         # 予定時刻から5分以内の実行だけを受け付ける。
-        stamp = request.scheduled_at
-        scheduled_at = int(stamp.timestamp())
+        scheduled_at = int(request.scheduled_at.timestamp())
         now = int(self.clock())
         if now < scheduled_at or now > scheduled_at + ScheduledMessage.WINDOW_SECONDS:
             LOGGER.info("Scheduled posting completed outside the execution window",
@@ -39,9 +42,8 @@ class CommandSchedulerUseCase:
                             "result": "outside_window",
                         })
             return CommandSchedulerUseCaseOutput(queued=0, result="outside_window")
-        # 予定時刻をJSTの曜日・時刻枠へ変換する。
-        local = stamp.astimezone(JST)
-        slot = ScheduleSlot(day=local.weekday(), hour=local.hour)
+
+        # 対象のタイマーを取得し、投稿ジョブを投入する。
         queued = 0
         for timer in self.timers.list_active():
             # 許可ギルドかつ対象枠に一致する有効なタイマーを選ぶ。

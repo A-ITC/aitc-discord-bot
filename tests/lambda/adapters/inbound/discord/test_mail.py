@@ -146,7 +146,7 @@ class MailIntakeTests(HandlerFixture):
 
     def test_config_is_private_and_receives_destination_ids(self):
         """設定コマンドの引数と権限情報を渡し、本人限定で応答する。"""
-        from domain.services.gatcha_rules import ADMIN_ROLE_ID
+        from domain.services.management_authorization import ADMIN_ROLE_ID
         from domain.value_objects.mail import MailDestination
         self.request["member"]["roles"] = [ADMIN_ROLE_ID]
         self.request["data"]["options"] = [{

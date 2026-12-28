@@ -4,7 +4,8 @@ from typing import TYPE_CHECKING
 
 from dataclasses import dataclass
 from ports.identifier_validator import IdentifierValidator
-from domain.services.command_validation import destination_guild, management, option_names, require_applied, source_guild
+from domain.services.command_validation import destination_guild, option_names, require_applied, source_guild
+from domain.services.management_authorization import require_management
 from domain.value_objects.command import CommandArguments
 from ports.gatcha import TimerStore
 
@@ -26,7 +27,11 @@ class GatchaTimerRemoveStrategy:
         """コマンドの引数と実行条件を検証する。"""
         option_names(options, {"guild"})
         source = source_guild(self.source, self.identifiers)
-        management(context, source)
+        require_management(
+            guild_id=context.guild_id,
+            roles=context.roles,
+            management_guild_id=source,
+        )
         return CommandArguments({"guild": destination_guild(options["guild"], self.guild_ids, self.identifiers)}, source)
 
     def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):

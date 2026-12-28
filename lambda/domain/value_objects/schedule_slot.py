@@ -10,6 +10,7 @@ class ScheduleSlot:
     hour: int
 
     def __post_init__(self):
+        """投稿枠の曜日と時刻が整数で指定範囲内にあることを確認する。"""
         if type(self.day) is not int or not 0 <= self.day <= 6:
             raise ValueError("day must be an integer from 0 to 6")
         if type(self.hour) is not int or not 0 <= self.hour <= 23:

@@ -7,7 +7,7 @@ from adapters.config import Config
 from adapters.inbound.discord.interactions import dispatch as _dispatch
 from composition import interaction_dependencies, build_service as Service
 from adapters import aws_runtime as runtime
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from adapters.outbound.dynamodb import GatchaRepositories
 from tests.support.fake_dynamodb import MemoryTable
 

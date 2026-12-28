@@ -10,11 +10,12 @@ AITCの指定管理者がBot共通の送信先を設定します。Slash Command
 
 ```mermaid
 sequenceDiagram
-    actor User as AITCの指定管理者
+    actor User as 実行者
     participant Discord as Discord
     participant Intake as command_intake_handler
     participant Command as DiscordSlashCommandUseCase
     participant Service as MailCommandService
+    participant Auth as ManagementAuthorization
     participant Gateway as DiscordMailGateway
     participant Repository as MailRepository
     participant SSM as Parameter Store
@@ -25,18 +26,29 @@ sequenceDiagram
     Command->>Discord: Callback type 5 / flags=64
     Discord-->>Command: 初回応答の受付結果
     alt 新しく受付済み
-        Command->>Service: 遅延取得してconfigure
-        Service->>Service: 実行元・指定管理者ロール・許可済み送信先を検証
-        Service->>Gateway: validate(destination)
-        opt Bot通信が未初期化
-            Gateway->>SSM: Bot Tokenを遅延取得
-            SSM-->>Gateway: Bot Token
+        alt 設定引数が有効
+            Command->>Service: 遅延取得してconfigure
+            Service->>Auth: require_management（実行元・ロール一覧・管理対象サーバー）
+            alt AITCサーバーの指定管理者
+                Auth-->>Service: 権限確認成功
+                Service->>Service: 送信先が許可済みサーバーか確認
+                Service->>Gateway: validate(destination)
+                opt Bot通信が未初期化
+                    Gateway->>SSM: Bot Tokenを遅延取得
+                    SSM-->>Gateway: Bot Token
+                end
+                Gateway->>Discord: チャンネル・所属・Botの権限を照会
+                Gateway-->>Service: 検証成功
+                Service->>Repository: configure(destination, revision=Interaction ID)
+                Repository-->>Service: 保存結果（古いrevisionは拒否）
+                Service-->>Command: 設定結果またはエラー
+            else 管理権限なし
+                Auth-->>Service: InvalidCommand
+                Service-->>Command: 権限エラー
+            end
+        else 設定引数の不備
+            Command->>Command: 入力変換時のエラーを案内文にする
         end
-        Gateway->>Discord: チャンネル・所属・Botの権限を照会
-        Gateway-->>Service: 検証成功
-        Service->>Repository: configure(destination, revision=Interaction ID)
-        Repository-->>Service: 保存結果（古いrevisionは拒否）
-        Service-->>Command: 設定結果またはエラー
         Command->>Discord: 元返信をPATCH（本人限定・メンションなし）
         Discord-->>User: 設定結果を表示
     else 初回応答済み
@@ -197,5 +209,6 @@ sequenceDiagram
 - [受付ユースケース](../../lambda/application/usecases/discord_slash_command_usecase.py)
 - [モーダルユースケース](../../lambda/application/usecases/discord_modal_usecase.py)
 - [窓口確認・設定](../../lambda/application/services/mail_command_service.py)
+- [管理権限の確認](../../lambda/domain/services/management_authorization.py)
 - [問い合わせ送信](../../lambda/application/services/send_mail_service.py)
 - [mailの入力変換](../../lambda/adapters/inbound/discord/mail.py)
