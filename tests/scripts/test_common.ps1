@@ -212,7 +212,7 @@ $ErrorActionPreference = 'Stop'
     $config = @{
         DiscordApplicationId='111111111111111111'
         AllowedGuildIds=@('222222222222222222','222222222222222223')
-        GatchaSourceGuildId='222222222222222222'
+        AITCGuildId='222222222222222222'
         WebProfileBaseUrl='https://a-i-t-c.com'
     }
     $script:gatchaRequests = @()
@@ -290,7 +290,7 @@ $ErrorActionPreference = 'Stop'
         }
         if (-not $caught) { throw 'Meaningful option differences must still be rejected' }
     }
-    $config.GatchaSourceGuildId = '999999999999999999'
+    $config.AITCGuildId = '999999999999999999'
     $caught = $false
     try { Assert-GatchaConfig $config } catch { $caught = $true }
     if (-not $caught) { throw 'Source guild must be an allowed guild' }

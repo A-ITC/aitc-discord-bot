@@ -30,6 +30,8 @@ class CommandContext:
     roles: tuple[str, ...] = ()
     # 作品の登録・解除はメッセージメニューからの実行に限る。
     message_menu: bool = False
+    # Scheduler以外の入口では、実行者の権限を検証する。
+    scheduled: bool = False
 
 
 @dataclass(frozen=True, slots=True)

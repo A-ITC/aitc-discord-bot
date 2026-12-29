@@ -1,11 +1,48 @@
 """Tests for template.yaml."""
 
 import ast
+import json
 from tests.support.paths import ROOT
 from tests.support.infrastructure import InfrastructureFixture
 
 
 class InfrastructureTests(InfrastructureFixture):
+    def test_announcements_share_the_scheduler_and_depend_on_channel_configuration(
+        self,
+    ) -> None:
+        """2本のスケジュールのJST時刻、起動先、設定による有効化を確認する。"""
+        resources = self.application["Resources"]
+        self.assertEqual(
+            self.application["Parameters"]["AnnouncementChannelId"]["Default"], ""
+        )
+        self.assertEqual(
+            resources["GatchaSchedulerFunction"]["Properties"]["Environment"][
+                "Variables"
+            ]["ANNOUNCEMENT_CHANNEL_ID"],
+            {
+                "Ref": "AnnouncementChannelId",
+            },
+        )
+        for name, cron, kind in (
+            ("MonthlyAnnouncementSchedule", "cron(0 0 1 * ? *)", "monthly"),
+            ("AnniversaryAnnouncementSchedule", "cron(0 0 9 5 ? *)", "anniversary"),
+        ):
+            with self.subTest(name=name):
+                resource = resources[name]
+                schedule = resource["Properties"]
+                self.assertEqual(resource["Condition"], "AnnouncementsEnabled")
+                self.assertEqual(schedule["ScheduleExpressionTimezone"], "Asia/Tokyo")
+                self.assertEqual(schedule["ScheduleExpression"], cron)
+                self.assertEqual(
+                    schedule["Target"]["Arn"],
+                    {
+                        "Fn::GetAtt": ["GatchaSchedulerFunction", "Arn"],
+                    },
+                )
+                self.assertEqual(
+                    json.loads(schedule["Target"]["Input"])["announcement"], kind
+                )
+
     def test_all_lambdas_use_native_json_logging_at_info_level(self):
         for name, resource in self.application["Resources"].items():
             if resource["Type"] == "AWS::Lambda::Function":

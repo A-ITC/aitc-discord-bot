@@ -78,6 +78,16 @@ class Execution:
         """次の作品を準備するために実行中へ戻す。"""
         self._change((Status.SENDING,), Status.RUNNING)
 
+    def start_announcement(self) -> None:
+        """お知らせを送信中にする。"""
+        self._change((Status.RUNNING,), Status.SENDING)
+
+    def announcement_delivered(self, posted_message_id: str) -> None:
+        """お知らせのメッセージIDを記録し、配信済みにする。"""
+        self._change(
+            (Status.SENDING,), Status.DELIVERED, posted_message_id=posted_message_id
+        )
+
     def delivered(
         self, *, posted_message_id: str, posted_timestamp_ms: int, posted_at: str
     ) -> None:
@@ -96,7 +106,12 @@ class Execution:
 
     def begin_notification(self, text: str, status: Status, *, result: str) -> None:
         """処理結果を保存して通知待ちにする。"""
-        if status not in (Status.SUCCESS, Status.FAILED, Status.EXPIRED):
+        if status not in (
+            Status.SUCCESS,
+            Status.FAILED,
+            Status.EXPIRED,
+            Status.UNKNOWN,
+        ):
             raise ValueError("Invalid notification completion state")
         self._change(
             (Status.RUNNING, Status.SENDING, Status.DELIVERED),

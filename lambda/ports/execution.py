@@ -64,6 +64,14 @@ class CommandExecution(NotificationExecution, DeliveryExecution, Protocol):
         """ジョブを再試行待ちに戻す。"""
         ...
 
+    def start_announcement(self) -> None:
+        """お知らせの送信を開始する。"""
+        ...
+
+    def announcement_delivered(self, posted_message_id: str) -> None:
+        """お知らせのDiscordメッセージIDを記録する。"""
+        ...
+
     def unknown(self, reason: str) -> None:
         """送信結果が不明であることとその理由を履歴に記録する。"""
         ...

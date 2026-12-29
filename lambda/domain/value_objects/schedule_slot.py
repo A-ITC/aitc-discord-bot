@@ -1,4 +1,7 @@
 from dataclasses import dataclass
+from datetime import timedelta, timezone
+
+JST = timezone(timedelta(hours=9))
 
 
 @dataclass(frozen=True, slots=True)

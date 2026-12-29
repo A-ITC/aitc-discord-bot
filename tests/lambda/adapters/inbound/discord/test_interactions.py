@@ -158,7 +158,7 @@ class GatchaCommandTests(CommandFixture):
                 os.environ,
                 GATCHA_QUEUE_URL="queue",
                 ALLOWED_GUILD_IDS=SOURCE,
-                GATCHA_SOURCE_GUILD_ID=SOURCE,
+                AITC_GUILD_ID=SOURCE,
             ),
         ):
             result = dispatch(

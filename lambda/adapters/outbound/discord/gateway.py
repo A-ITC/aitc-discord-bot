@@ -3,7 +3,13 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-from domain.errors import ExternalOperationRejected, RejectionReason, WorkUnavailable
+from domain.errors import (
+    ExternalOperationRejected,
+    RejectionReason,
+    UnknownDelivery,
+    WorkUnavailable,
+)
+from domain.value_objects.discord_id import DiscordId
 from domain.value_objects.source_info import (
     ChannelInfo,
     SourceMessage,
@@ -142,3 +148,40 @@ class DiscordInteractionResponder:
             return self.client.reply(target, payload, files=files, timeout=timeout)
         except DiscordError as error:
             raise rejection(error) from None
+
+
+class DiscordAnnouncementPublisher:
+    """Discordでお知らせの投稿先を確認し、本文を送信する。"""
+
+    def __init__(self, client: Discord) -> None:
+        """Discordクライアントを受け取る。"""
+        self.client = client
+
+    def channel_guild(self, channel_id: str) -> str | None:
+        """Discordから投稿先の所属サーバーIDを取得する。"""
+        try:
+            return self.client.channel(channel_id).get("guild_id")
+        except DiscordError as error:
+            raise rejection(error) from None
+
+    def publish(self, *, job_id: str, channel_id: str, content: str) -> str:
+        """本文を投稿し、Discordが返すメッセージIDを検証する。"""
+        try:
+            data = self.client.post(
+                {
+                    "id": job_id,
+                    "channel_id": channel_id,
+                },
+                {
+                    "content": content,
+                    "allowed_mentions": {
+                        "parse": [],
+                    },
+                },
+            )
+        except DiscordError as error:
+            raise rejection(error) from None
+        try:
+            return DiscordId(data.get("id")).value
+        except ValueError:
+            raise UnknownDelivery("invalid_announcement_message_id") from None

@@ -26,7 +26,7 @@ class MemberMappingTests(unittest.TestCase):
     def test_runtime_settings_no_longer_require_lookup_api_configuration(self):
         with patch.dict(
             "os.environ",
-            GATCHA_SOURCE_GUILD_ID=DISCORD_ID,
+            AITC_GUILD_ID=DISCORD_ID,
             WEB_PROFILE_BASE_URL="https://a-i-t-c.com",
             clear=True,
         ):

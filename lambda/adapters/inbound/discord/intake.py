@@ -17,6 +17,7 @@ from application.mappers.history_identity_mapper import history_identity
 from adapters.inbound.discord.command_input import command_input
 from adapters.inbound.http.responses import RequestError
 from domain.value_objects.application_command_type import ApplicationCommandType
+from domain.value_objects.announcement_type import SCHEDULED_POST
 
 
 def accept(
@@ -35,7 +36,10 @@ def accept(
     request = CommandRequest(
         message,
         history_identity(receipt),
-        public_reply=message["data"]["type"] == ApplicationCommandType.CHAT_INPUT.value,
+        public_reply=(
+            message["data"]["type"] == ApplicationCommandType.CHAT_INPUT.value
+            and message["data"]["name"] != SCHEDULED_POST
+        ),
         command=command_input(message),
     )
     # 3. 専用DTOでUsecaseへ渡し、Callback経由で応答するため同期応答の本文は返さない。

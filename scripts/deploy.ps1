@@ -18,7 +18,8 @@ if (-not $Stateful) {
     $expected.DiscordApplicationId = $config.DiscordApplicationId
     $expected.DiscordPublicKey = $config.DiscordPublicKey
     $expected.AllowedGuildIds = $config.AllowedGuildIds -join ','
-    foreach ($name in 'GatchaSourceGuildId','BotTokenParameterName','WebProfileBaseUrl') { $expected[$name] = $config[$name] }
+    foreach ($name in 'AITCGuildId','BotTokenParameterName','WebProfileBaseUrl') { $expected[$name] = $config[$name] }
+    $expected.AnnouncementChannelId = $config['AnnouncementChannelId'] ?? ''
 }
 $identity = Invoke-AwsJson $config @('sts','get-caller-identity')
 Write-Host "Account=$($identity.Account) Region=$($config.AwsRegion) Stack=$stackName Template=$templateName"

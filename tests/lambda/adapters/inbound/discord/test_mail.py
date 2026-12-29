@@ -213,7 +213,7 @@ class MailIntakeTests(HandlerFixture):
             MailDestination(GUILD_ID, self.request["channel_id"]), "111111111111111111"
         )
         with (
-            patch.dict(os.environ, GATCHA_SOURCE_GUILD_ID=GUILD_ID),
+            patch.dict(os.environ, AITC_GUILD_ID=GUILD_ID),
             patch(
                 "adapters.outbound.discord.mail_gateway.DiscordMailGateway"
             ) as gateway,

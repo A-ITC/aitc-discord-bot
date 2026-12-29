@@ -63,20 +63,3 @@ class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
             latest=limit,
             status=HistoryStatus.SUCCESS.value,
         )
-
-    def complete_delivery(
-        self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody
-    ) -> None:
-        # Metadata and execution state share an item; a single update is atomic.
-        """配信済みの履歴を成功状態へ確定する。"""
-        self._table.update_item(
-            Key=self._key(job),
-            UpdateExpression="SET #s = :done, #result = :result",
-            ConditionExpression="#s = :delivered OR #s = :done",
-            ExpressionAttributeNames={"#s": "status", "#result": "result"},
-            ExpressionAttributeValues={
-                ":done": HistoryStatus.SUCCESS.value,
-                ":delivered": HistoryStatus.DELIVERED.value,
-                ":result": "completed",
-            },
-        )

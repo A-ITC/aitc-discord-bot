@@ -64,7 +64,7 @@ def interaction_dependencies(*, remaining_millis: Callable[[], int] | None = Non
         return MailCommandService(
             infrastructure()[0].mail,
             LazyDependency(mail_gateway),
-            lambda: DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value,
+            lambda: DiscordId(os.environ.get("AITC_GUILD_ID")).value,
             os.environ["ALLOWED_GUILD_IDS"].split(","),
             render_modal=modal,
         )
@@ -160,9 +160,10 @@ def build_service(
             lambda target: command_dispatcher(
                 repositories,
                 discord,
-                ReplyDelivery(delivery, target),
+                delivery if target is None else ReplyDelivery(delivery, target),
                 source_guild,
                 guild_ids,
+                clock=clock,
             )
         ),
         notifier=ResultNotifier(
@@ -237,9 +238,14 @@ def command_dispatcher(
     delivery: WorkDelivery,
     source_guild: str | Callable[[], str],
     guild_ids: Collection[str],
+    *,
+    clock: Callable[[], float] = time.time,
 ):
     """コマンド名に対応するStrategyを組み立てる。"""
-    from adapters.outbound.discord.gateway import DiscordWorkReader
+    from adapters.outbound.discord.gateway import (
+        DiscordAnnouncementPublisher,
+        DiscordWorkReader,
+    )
     from domain.strategies.command_dispatcher import CommandDispatcher
     from domain.strategies.ping_strategy import PingStrategy
     from domain.strategies.zako_strategy import ZakoStrategy
@@ -253,6 +259,8 @@ def command_dispatcher(
     from domain.strategies.gatcha_timer_remove_strategy import GatchaTimerRemoveStrategy
     from domain.strategies.gatcha_register_strategy import GatchaRegisterStrategy
     from domain.strategies.gatcha_remove_strategy import GatchaRemoveStrategy
+    from domain.strategies.scheduled_post_strategy import ScheduledPostStrategy
+    from domain.value_objects.announcement_type import SCHEDULED_POST
 
     # Resolving repositories is deferred, including during ping-only execution.
     sources = LazyDependency(lambda: repositories.sources)
@@ -264,6 +272,9 @@ def command_dispatcher(
             "ping": PingStrategy(),
             "zako": ZakoStrategy(),
             "homeru": HomeruStrategy(),
+            SCHEDULED_POST: ScheduledPostStrategy(
+                DiscordAnnouncementPublisher(discord), source_guild, clock
+            ),
             "gatcha draw": GatchaDrawStrategy(delivery, source_guild),
             "gatcha channel add": GatchaChannelAddStrategy(
                 sources, reader, source_guild
@@ -313,7 +324,7 @@ def execution_service(
 
     def source() -> str:
         """抽選元サーバーのIDを取得する。"""
-        return DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value
+        return DiscordId(os.environ.get("AITC_GUILD_ID")).value
 
     def delivery_service():
         _, profile = runtime.settings()
@@ -337,9 +348,10 @@ def execution_service(
             lambda target: command_dispatcher(
                 repositories,
                 discord,
-                ReplyDelivery(delivery, target),
+                delivery if target is None else ReplyDelivery(delivery, target),
                 source,
                 guild_ids,
+                clock=clock,
             )
         ),
         notifier=ResultNotifier(

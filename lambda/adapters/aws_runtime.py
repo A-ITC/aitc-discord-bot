@@ -25,7 +25,7 @@ _member_mappings = None
 
 def settings() -> tuple[str, str]:
     """登録元サーバーIDとWebプロフィールのベースURLを検証して返す。"""
-    source = DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value
+    source = DiscordId(os.environ.get("AITC_GUILD_ID")).value
     profile = os.environ.get("WEB_PROFILE_BASE_URL", "")
     url = urlsplit(profile)
     if (

@@ -15,6 +15,7 @@ class CommandStrategyTests(CommandStrategyFixture):
             "zako": "ZakoStrategy",
             "gatcha draw": "GatchaDrawStrategy",
             "homeru": "HomeruStrategy",
+            "scheduled_post": "ScheduledPostStrategy",
             "gatcha channel add": "GatchaChannelAddStrategy",
             "gatcha channel remove": "GatchaChannelRemoveStrategy",
             "gatcha timer config": "GatchaTimerConfigStrategy",

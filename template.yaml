@@ -38,9 +38,13 @@ Parameters:
   AllowedGuildIds:
     Type: CommaDelimitedList
     AllowedPattern: '^[0-9]{17,20}$'
-  GatchaSourceGuildId:
+  AITCGuildId:
     Type: String
     AllowedPattern: '^[0-9]{17,20}$'
+  AnnouncementChannelId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([0-9]{17,20})?$'
   BotTokenParameterName:
     Type: String
     AllowedPattern: '^/[A-Za-z0-9_./-]+$'
@@ -56,6 +60,9 @@ Parameters:
     Type: Number
     Default: 10
     MinValue: 1
+
+Conditions:
+  AnnouncementsEnabled: !Not [!Equals [!Ref AnnouncementChannelId, '']]
 
 Resources:
   HttpApi:
@@ -160,7 +167,7 @@ Resources:
           DISCORD_APPLICATION_ID: !Ref DiscordApplicationId
           DISCORD_PUBLIC_KEY: !Ref DiscordPublicKey
           ALLOWED_GUILD_IDS: !Join [',', !Ref AllowedGuildIds]
-          GATCHA_SOURCE_GUILD_ID: !Ref GatchaSourceGuildId
+          AITC_GUILD_ID: !Ref AITCGuildId
           GATCHA_TABLE_NAME: !Ref GatchaTableName
           MASTER_TABLE_NAME: !Ref MasterTableName
           BOT_TOKEN_PARAMETER_NAME: !Ref BotTokenParameterName
@@ -312,7 +319,7 @@ Resources:
           DISCORD_APPLICATION_ID: !Ref DiscordApplicationId
           DISCORD_PUBLIC_KEY: !Ref DiscordPublicKey
           ALLOWED_GUILD_IDS: !Join [',', !Ref AllowedGuildIds]
-          GATCHA_SOURCE_GUILD_ID: !Ref GatchaSourceGuildId
+          AITC_GUILD_ID: !Ref AITCGuildId
           GATCHA_TABLE_NAME: !Ref GatchaTableName
           MASTER_TABLE_NAME: !Ref MasterTableName
           GATCHA_QUEUE_URL: !Ref GatchaQueueUrl
@@ -348,7 +355,8 @@ Resources:
           DISCORD_APPLICATION_ID: !Ref DiscordApplicationId
           DISCORD_PUBLIC_KEY: !Ref DiscordPublicKey
           ALLOWED_GUILD_IDS: !Join [',', !Ref AllowedGuildIds]
-          GATCHA_SOURCE_GUILD_ID: !Ref GatchaSourceGuildId
+          AITC_GUILD_ID: !Ref AITCGuildId
+          ANNOUNCEMENT_CHANNEL_ID: !Ref AnnouncementChannelId
           GATCHA_TABLE_NAME: !Ref GatchaTableName
           GATCHA_QUEUE_URL: !Ref GatchaQueueUrl
           BOT_TOKEN_PARAMETER_NAME: !Ref BotTokenParameterName
@@ -400,6 +408,40 @@ Resources:
         Arn: !GetAtt GatchaSchedulerFunction.Arn
         RoleArn: !GetAtt GatchaScheduleRole.Arn
         Input: '{"scheduled_time":"<aws.scheduler.scheduled-time>"}'
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 300
+          MaximumRetryAttempts: 2
+
+  MonthlyAnnouncementSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: AnnouncementsEnabled
+    Properties:
+      GroupName: !Ref GatchaScheduleGroup
+      ScheduleExpression: 'cron(0 0 1 * ? *)'
+      ScheduleExpressionTimezone: Asia/Tokyo
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !GetAtt GatchaSchedulerFunction.Arn
+        RoleArn: !GetAtt GatchaScheduleRole.Arn
+        Input: '{"scheduled_time":"<aws.scheduler.scheduled-time>","announcement":"monthly"}'
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 300
+          MaximumRetryAttempts: 2
+
+  AnniversaryAnnouncementSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: AnnouncementsEnabled
+    Properties:
+      GroupName: !Ref GatchaScheduleGroup
+      ScheduleExpression: 'cron(0 0 9 5 ? *)'
+      ScheduleExpressionTimezone: Asia/Tokyo
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !GetAtt GatchaSchedulerFunction.Arn
+        RoleArn: !GetAtt GatchaScheduleRole.Arn
+        Input: '{"scheduled_time":"<aws.scheduler.scheduled-time>","announcement":"anniversary"}'
         RetryPolicy:
           MaximumEventAgeInSeconds: 300
           MaximumRetryAttempts: 2

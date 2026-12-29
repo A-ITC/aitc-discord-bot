@@ -24,6 +24,7 @@ function Read-BotConfig {
     if (-not $config.ContainsKey('StatefulStackName')) { $config.StatefulStackName = "$($config.StackName)-stateful" }
     if ($config.StatefulStackName -isnot [string] -or $config.StatefulStackName -cnotmatch '^[A-Za-z][A-Za-z0-9-]{0,127}$' -or $config.StatefulStackName -ceq $config.StackName) { throw 'StatefulStackName must be a valid stack name different from StackName' }
     if ($config.BotTokenParameterName -notmatch '^/[A-Za-z0-9_./-]+$') { throw 'Invalid BotTokenParameterName' }
+    if ($config.ContainsKey('AnnouncementChannelId') -and ($config.AnnouncementChannelId -isnot [string] -or $config.AnnouncementChannelId -cnotmatch '^([0-9]{17,20})?$')) { throw 'Invalid AnnouncementChannelId' }
     return $config
 }
 
@@ -245,8 +246,8 @@ function Assert-CommandDefinition {
 }
 
 function Sync-GuildCommand {
-    param([hashtable]$Config, [hashtable]$Session, [hashtable]$Definition)
-    foreach ($guildId in $Config.AllowedGuildIds) {
+    param([hashtable]$Config, [hashtable]$Session, [hashtable]$Definition, [string[]]$GuildIds = $Config.AllowedGuildIds)
+    foreach ($guildId in $GuildIds) {
         $path = "/applications/$($Config.DiscordApplicationId)/guilds/$guildId/commands"
         $registered = Invoke-Discord $Session POST $path $Definition
         $actual = Invoke-Discord $Session GET "$path/$($registered.id)"
@@ -402,7 +403,7 @@ function Restore-CommandSnapshot {
 
 function Assert-GatchaConfig {
     param([hashtable]$Config)
-    if ($Config['GatchaSourceGuildId'] -isnot [string] -or $Config.GatchaSourceGuildId -cnotmatch '^[0-9]{17,20}$' -or $Config.GatchaSourceGuildId -cnotin $Config.AllowedGuildIds) { throw 'GatchaSourceGuildId must be an allowed guild ID string' }
+    if ($Config['AITCGuildId'] -isnot [string] -or $Config.AITCGuildId -cnotmatch '^[0-9]{17,20}$' -or $Config.AITCGuildId -cnotin $Config.AllowedGuildIds) { throw 'AITCGuildId must be an allowed guild ID string' }
     if ($Config['WebProfileBaseUrl'] -isnot [string] -or $Config.WebProfileBaseUrl -cnotmatch '^https://[A-Za-z0-9.-]+/?$') { throw 'Invalid WebProfileBaseUrl' }
 }
 
@@ -410,10 +411,10 @@ function Sync-GatchaCommands {
     param([hashtable]$Config, [hashtable]$Session, [string]$DefinitionsPath)
     Assert-GatchaConfig $Config
     foreach ($guildId in $Config.AllowedGuildIds) {
-        $names = if ($guildId -ceq $Config.GatchaSourceGuildId) { @('gatcha','gatcha-register','gatcha-remove') } else { @('gatcha') }
+        $names = if ($guildId -ceq $Config.AITCGuildId) { @('gatcha','gatcha-register','gatcha-remove') } else { @('gatcha') }
         foreach ($name in $names) {
             $definition = Get-Content -LiteralPath (Join-Path $DefinitionsPath "$name.json") -Raw | ConvertFrom-Json -AsHashtable
-            if ($name -eq 'gatcha' -and $guildId -cne $Config.GatchaSourceGuildId) { $definition.options = @($definition.options | Where-Object name -CEQ 'draw') }
+            if ($name -eq 'gatcha' -and $guildId -cne $Config.AITCGuildId) { $definition.options = @($definition.options | Where-Object name -CEQ 'draw') }
             $path = "/applications/$($Config.DiscordApplicationId)/guilds/$guildId/commands"
             $registered = Invoke-Discord $Session POST $path $definition
             $actual = Invoke-Discord $Session GET "$path/$($registered.id)"

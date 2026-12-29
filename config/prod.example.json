@@ -11,6 +11,7 @@
     "222222222222222222"
   ],
   "BotTokenParameterName": "/aitc-discord-bot/prod/bot-token",
-  "GatchaSourceGuildId": "222222222222222222",
+  "AITCGuildId": "222222222222222222",
+  "AnnouncementChannelId": "",
   "WebProfileBaseUrl": "https://a-i-t-c.com"
 }

@@ -35,6 +35,10 @@ try {
     $global:aitcDeployTestState.FailExecute = $false
     $fixtureScripts = New-DeploymentProject
     foreach ($existing in $false,$true) {
+        if ($existing) {
+            $config.AnnouncementChannelId = '333333333333333333'
+            [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
+        }
         $global:aitcDeployTestState.Existing = $existing
         $global:aitcDeployTestState.Requests = @()
         & (Join-Path $fixtureScripts 'deploy.ps1') -ConfigPath $configPath
@@ -43,6 +47,8 @@ try {
             $parameter = @($prepared | Where-Object ParameterKey -CEQ $name)
             if ($parameter.Count -ne 1 -or $parameter[0].ParameterValue -cne $global:aitcDeployTestState.StatefulOutputs[$name]) { throw "Application preparation lost stateful output: $name" }
         }
+        $announcement = @($prepared | Where-Object ParameterKey -CEQ 'AnnouncementChannelId')
+        if ($announcement.Count -ne 1 -or $announcement[0].ParameterValue -cne ($config['AnnouncementChannelId'] ?? '')) { throw 'Application preparation lost the announcement channel setting' }
         $arguments = $global:aitcDeployTestState.CreatedArguments
         $expectedType = if ($existing) { 'UPDATE' } else { 'CREATE' }
         if ($arguments[[Array]::IndexOf($arguments, '--change-set-type') + 1] -ne $expectedType -or $arguments[3] -ne 'bot-prod' -or 'CAPABILITY_IAM' -notin $arguments) { throw 'Application change set has wrong type, stack or capabilities' }
