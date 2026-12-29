@@ -83,3 +83,4 @@ class ExecutionPlan:
     job: ExecutionJob | ScheduledMessageBody = field(repr=False)
     run: Callable[[CommandExecution], str | None] = field(repr=False)
     posting: bool = False
+    automatic: bool = False

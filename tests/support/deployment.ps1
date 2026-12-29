@@ -5,7 +5,7 @@ $deploymentFixtureRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 $temporaryDirectory = Join-Path $deploymentFixtureRoot ('tmp-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null
 $config = @{AwsProfile='test';AwsRegion='ap-northeast-1';StackName='bot-prod';ArtifactBucket='bucket';BotTokenParameterName='/bot/token';DiscordApplicationId='111111111111111111';DiscordPublicKey=('a'*64);AllowedGuildIds=@('222222222222222222')}
-$config.GatchaSourceGuildId = '222222222222222222'
+$config.AITCGuildId = '222222222222222222'
 $config.WebProfileBaseUrl = 'https://a-i-t-c.com'
 $configPath = Join-Path $temporaryDirectory 'config.json'
 [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
@@ -38,7 +38,8 @@ function aws {
                 @{ParameterKey='DiscordApplicationId';ParameterValue=$(if ($state.WrongApplication) {'999999999999999999'} else {'111111111111111111'})},
                 @{ParameterKey='DiscordPublicKey';ParameterValue=('a'*64)},
                 @{ParameterKey='AllowedGuildIds';ParameterValue='222222222222222222'},
-                @{ParameterKey='GatchaSourceGuildId';ParameterValue='222222222222222222'},
+                @{ParameterKey='AITCGuildId';ParameterValue='222222222222222222'},
+                @{ParameterKey='AnnouncementChannelId';ParameterValue=''},
                 @{ParameterKey='BotTokenParameterName';ParameterValue='/bot/token'},
                 @{ParameterKey='WebProfileBaseUrl';ParameterValue='https://a-i-t-c.com'}
             ) + @($state.StatefulOutputs.GetEnumerator() | ForEach-Object {

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from domain.value_objects.command_action import CommandAction
+from domain.value_objects.announcement_type import SCHEDULED_POST, AnnouncementType
 from domain.value_objects.history_identity import HistoryIdentity
 from domain.value_objects.schedule_slot import ScheduleSlot
 
@@ -56,4 +57,8 @@ def history_identity(
         target_channel_id=args.get("channel"),
         target_message_id=args.get("message_id"),
         target_slots=tuple(ScheduleSlot(**slot) for slot in args.get("slots", [])),
+        announcement_type=AnnouncementType(args["type"])
+        if action["command"] == SCHEDULED_POST and "type" in args
+        else None,
+        announcement_scheduled=job.get("kind") == "announcement",
     )

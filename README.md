@@ -4,6 +4,8 @@
 
 指定したDiscordサーバーの `/ping`、`/zako`、`/homeru`、`/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。Slash Commandは成功・エラーともコマンドへの公開返信で返します。`/ping` は `Pong!`、`/zako` はランダムな文と画像、`/homeru` はランダムなほめ言葉、`/gatcha draw` は選択した登録元の作品を返信に表示します。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
+AITCサーバーでは月替わりと周年を自動投稿できます。`/scheduled_post` は指定管理者向けの確認用コマンドで、実行したチャンネルに投稿し、結果を実行者に案内します。[月替わり・周年投稿の設定と確認](docs/commands/scheduled_post.md)
+
 [設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、仮応答を送ってから履歴保存・共通実行処理・最終返信を行います。Slash Commandは公開の「処理中」表示を結果に置き換え、メッセージメニューの応答は本人向けです。pingのPongも受付Lambda内の共通実行処理で生成します。受付とワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
 
 [gatchaの仕様・コマンド・導入手順](docs/gatcha.md) に、管理者ロール、登録元チャンネル、JSTの投稿枠、Bot所有のメンバー対応表、失敗時の扱いをまとめています。

@@ -2,6 +2,7 @@
 
 from typing import Protocol
 
+from application.messages.announcement_message import AnnouncementMessage
 from application.messages.command_message import CommandMessage
 from application.messages.scheduled_message import ScheduledMessage
 
@@ -9,6 +10,8 @@ from application.messages.scheduled_message import ScheduledMessage
 class JobQueue(Protocol):
     """検証済みメッセージの投入先を表す。"""
 
-    def enqueue(self, job: CommandMessage | ScheduledMessage) -> None:
+    def enqueue(
+        self, job: CommandMessage | ScheduledMessage | AnnouncementMessage
+    ) -> None:
         """メッセージを送信先へ投入する。"""
         ...

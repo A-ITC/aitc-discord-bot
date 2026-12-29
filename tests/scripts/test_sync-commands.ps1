@@ -35,14 +35,14 @@ try {
         AwsProfile='test';AwsRegion='ap-northeast-1';StackName='bot-prod';ArtifactBucket='bucket'
         BotTokenParameterName='/bot/token';DiscordApplicationId='111111111111111111';DiscordPublicKey=('a'*64)
         AllowedGuildIds=@('222222222222222222','222222222222222223')
-        GatchaSourceGuildId='222222222222222222';WebProfileBaseUrl='https://a-i-t-c.com'
+        AITCGuildId='222222222222222222';WebProfileBaseUrl='https://a-i-t-c.com'
     }
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json))
     & (Join-Path $root 'scripts/sync-commands.ps1') -ConfigPath $configPath -WhatIf
     if ($global:aitcSyncCommandTestState.Requests.Count -or $global:aitcSyncCommandTestState.AwsCalls) { throw 'WhatIf must not contact AWS or Discord' }
     & (Join-Path $root 'scripts/sync-commands.ps1') -ConfigPath $configPath -Confirm:$false
     $posts = @($global:aitcSyncCommandTestState.Requests | Where-Object Method -CEQ 'POST')
-    if ($posts.Count -ne 12) { throw 'Must upsert ping/zako/homeru/mail in both guilds and preserve gatcha registration' }
+    if ($posts.Count -ne 13) { throw 'Must preserve existing registrations and add scheduled_post in AITC' }
     foreach ($guild in $config.AllowedGuildIds) {
         $definitions = @($global:aitcSyncCommandTestState.Definitions.GetEnumerator() | Where-Object { $_.Key -like "*/guilds/$guild/commands/*" })
         foreach ($name in 'zako','homeru','mail') {
@@ -53,9 +53,12 @@ try {
                 if (($command[0].Value[$key] | ConvertTo-Json -Depth 100 -Compress) -cne ($expected[$key] | ConvertTo-Json -Depth 100 -Compress)) { throw "Incorrect $name command field: $key" }
             }
         }
+        $scheduledPosts = @($definitions | Where-Object { $_.Value.name -ceq 'scheduled_post' })
+        $expectedCount = if ($guild -ceq $config.AITCGuildId) { 1 } else { 0 }
+        if ($scheduledPosts.Count -ne $expectedCount) { throw 'scheduled_post must register only in AITC' }
     }
-    if (@($global:aitcSyncCommandTestState.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/commands/' }).Count -ne 12) { throw 'Every upsert must be verified' }
-    Write-Host 'Command sync tests passed: WhatIf, zako/homeru registration and verification in all allowed guilds'
+    if (@($global:aitcSyncCommandTestState.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/commands/' }).Count -ne 13) { throw 'Every upsert must be verified' }
+    Write-Host 'Command sync tests passed: WhatIf, allowed guild registrations, and AITC-only scheduled_post'
 } finally {
     Remove-Variable -Name aitcSyncCommandTestState -Scope Global -ErrorAction SilentlyContinue
     $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)

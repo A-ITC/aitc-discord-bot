@@ -137,6 +137,25 @@ class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
                 raise
             return False
 
+    def complete_delivery(
+        self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody
+    ) -> None:
+        """投稿済みの履歴を条件付きで成功に確定する。"""
+        self._table.update_item(
+            Key=self._key(job),
+            UpdateExpression="SET #s = :done, #result = :result",
+            ConditionExpression="#s = :delivered OR #s = :done",
+            ExpressionAttributeNames={
+                "#s": "status",
+                "#result": "result",
+            },
+            ExpressionAttributeValues={
+                ":done": HistoryStatus.SUCCESS.value,
+                ":delivered": HistoryStatus.DELIVERED.value,
+                ":result": "completed",
+            },
+        )
+
     def claim(
         self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody, now: int
     ) -> T | None:

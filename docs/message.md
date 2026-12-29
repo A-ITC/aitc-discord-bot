@@ -2,9 +2,9 @@
 
 新規の利用者コマンドは受付Lambda内で実行します。`GatchaQueue` は自動投稿と、切替前に投入されたcommandの互換処理に使用します。この文書は、リポジトリのコードと CloudFormation 定義に基づく送受信の契約です。
 
-受け付ける本文は、`kind: "command"` または `kind: "scheduled"` の JSON オブジェクトです。両方ともメッセージの `version` は持ちません。`kind` で種別を判定し、それぞれの本文形式を検証します。旧形式の識別・互換変換は設けません。
+受け付ける本文は、`kind` が `"command"`、`"scheduled"`（ガチャ）、`"announcement"`（月替わり・周年）のいずれかのJSONオブジェクトです。`kind` で種別を判定し、それぞれの本文形式を検証します。
 
-本文の属性定義・生成・形式検証・辞書／JSON変換は、`application/messages/`の不変クラス`CommandMessage`と`ScheduledMessage`に集約します。`create()`がID・時刻・期限を含むメッセージを生成し、`from_mapping()`／`from_json()`で既存本文を復元します。どの生成経路でも属性を検証し、`to_mapping()`は独立した辞書、`to_json()`はSQSへ送るJSON文字列を返します。
+本文の定義・検証・JSON変換は、`application/messages/` の不変クラス `CommandMessage`、`ScheduledMessage`、`AnnouncementMessage` に集約します。各クラスの `from_mapping()` で受信した本文を検証し、`to_json()` でSQSへ送るJSON文字列を生成します。
 
 HTTP受付の抽出・階層の平坦化と、SQSのキューURL・遅延・送信APIは各アダプターが担当します。ワーカーは共通の厳密なJSON解析で`kind`を判定して各クラスへ渡し、実行サービスには従来どおり検証済みの辞書を渡します。通常コマンドのHTTP受付でも同じ`CommandMessage`を使用し、SQSを通さず実行する経路を維持します。
 
@@ -17,7 +17,7 @@ flowchart LR
     Intake -->|直接実行| Result[Discord 結果通知・公開投稿]
     Legacy[切替前のcommand] -.-> Queue[GatchaQueue]
     EventBridge[EventBridge Scheduler] --> Scheduler[定時起動 Lambda]
-    Scheduler -->|scheduled| Queue
+    Scheduler -->|scheduled / announcement| Queue
     Queue -->|イベントソースマッピング| Worker[コマンド処理 Lambda]
     Worker --> History[DynamoDB 実行履歴]
     Worker --> Result[Discord 結果通知・公開投稿]
@@ -29,8 +29,8 @@ SQS から見た送信元・受信先は次のとおりです。`<StackName>` �
 | 役割 | Lambda 物理名 | メッセージ種別・処理 |
 | --- | --- | --- |
 | 旧送信元 | `<StackName>-command-intake` | issue #29以前の残存commandのみ。現在の受付は送信しない |
-| 送信元 | `<StackName>-gatcha-scheduler` | 毎正時の対象タイマーを確認し、`scheduled` を送信 |
-| 受信先 | `<StackName>-command-worker` | 両種別を受信し、コマンド実行または自動投稿を処理 |
+| 送信元 | `<StackName>-gatcha-scheduler` | ガチャは `scheduled`、月替わり・周年は `announcement` を送信 |
+| 受信先 | `<StackName>-command-worker` | 3種別を受信し、コマンド実行または自動投稿を処理 |
 
 ### コマンドの互換受信
 
@@ -41,6 +41,8 @@ SQS から見た送信元・受信先は次のとおりです。`<StackName>` �
 EventBridge Scheduler は JST の毎正時に定時起動 Lambda を呼びます。入力は `scheduled_time` を持つイベントで、この時刻の文字列は定時起動 Lambda で解析します。SQS 本文には、以下で定義する数値の時刻を格納します。
 
 定時起動 Lambda は、許可済みサーバーの有効なタイマーから、曜日・時刻が一致する投稿先ごとに 1 件を送ります。起動時刻が予定時刻より前、または予定時刻から 300 秒を超えている場合は投入しません。
+
+月替わり・周年用のスケジュールは `scheduled_time` と `announcement`（`monthly` または `anniversary`）を渡します。定時起動Lambdaは同じ実行窓で `AnnouncementMessage` を1件送信します。本文は `kind`、`guild_id`、`channel_id`、`scheduled_at`（予定時刻のepoch秒）、`type`（`JAN`〜`DEC` または `ANNUAL`）です。ワーカーは検証済みの値からジョブIDと予定時刻から300秒の期限を生成します。
 
 ## 2. SQS の設定と送信 API
 
@@ -67,14 +69,14 @@ EventBridge Scheduler は JST の毎正時に定時起動 Lambda を呼びます
 | --- | --- |
 | `QueueUrl` | `GATCHA_QUEUE_URL` |
 | `MessageBody` | 本文オブジェクトを `json.dumps()` した JSON 文字列 |
-| `DelaySeconds` | `command` は `3`。`scheduled` は指定しない |
+| `DelaySeconds` | `command` は `3`。`scheduled` と `announcement` は指定しない |
 | `MessageAttributes` | アプリ独自の SQS メッセージ属性は設定しない |
 
 以下の `kind`・`id` などはすべて **`MessageBody` 内の JSON 属性**です。SQS 独自のメッセージ属性やメタデータとは区別します。遅延を指定しない場合も、Lambda の実行開始時刻を保証するものではありません。
 
 ## 3. 本文に共通する属性
 
-両種別に必要な属性です。ID は JSON の文字列、時刻は JSON の整数で送ります。
+`command` とガチャの `scheduled` に共通する属性です。ID は JSON の文字列、時刻は JSON の整数で送ります。
 
 | 属性 | 型 | `command` | `scheduled` |
 | --- | --- | --- | --- |

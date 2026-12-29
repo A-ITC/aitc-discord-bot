@@ -9,6 +9,8 @@ from application.messages.json_body import load_body
 from domain.value_objects.command_action import CommandAction
 from domain.value_objects.discord_id import DiscordId
 
+SCHEDULE_WINDOW_SECONDS = 300
+
 
 @dataclass(frozen=True, slots=True)
 class ScheduledMessage:
@@ -16,7 +18,7 @@ class ScheduledMessage:
 
     kind: ClassVar[str] = "scheduled"
     action: ClassVar[CommandAction] = CommandAction("gatcha", "auto")
-    WINDOW_SECONDS: ClassVar[int] = 300
+    WINDOW_SECONDS: ClassVar[int] = SCHEDULE_WINDOW_SECONDS
 
     id: str
     guild_id: str

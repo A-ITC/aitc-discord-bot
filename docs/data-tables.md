@@ -18,7 +18,7 @@ CloudFormationの論理IDは `ObjectTable`、DynamoDBのテーブル名は `aitc
 | TTL | 未設定。履歴は全状態を期限なしで保持 |
 | スタック削除・テーブル置換 | `DeletionPolicy`、`UpdateReplacePolicy` ともに `Retain` |
 
-複数種類のアイテムを1つのテーブルに格納し、キーの接頭辞で識別します。登録元と作品は登録元ギルドごと、投稿履歴は投稿先ギルド・登録元ギルド・手動／自動ごとに分けます。作品の投稿履歴は `GATCHA_HISTORY`、全コマンドの受付・実行履歴は `SLASH_COMMANDS_HISTORY` に保存します。登録元の選択リストは現在 `AITC`（値 `aitc`）のみで、その実IDは `GatchaSourceGuildId` から解決します。
+複数種類のアイテムを1つのテーブルに格納し、キーの接頭辞で識別します。登録元と作品は登録元ギルドごと、投稿履歴は投稿先ギルド・登録元ギルド・手動／自動ごとに分けます。作品の投稿履歴は `GATCHA_HISTORY`、全コマンドの受付・実行履歴は `SLASH_COMMANDS_HISTORY` に保存します。登録元の選択リストは現在 `AITC`（値 `aitc`）のみで、その実IDは `AITCGuildId` から解決します。
 
 DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX時刻のミリ秒、`leaseUntil` と `until` は秒です。以下のJSON例はDynamoDBの型付き形式ではなく、通常のJSONで表します。
 
@@ -32,6 +32,7 @@ DiscordのIDは文字列です。`timestamp` と `posted_timestamp_ms` はUNIX�
 | 登録作品 | `WORKS\|<source-guild-id>` | `<channel-id>\|<message-id>` | 作品1件。手動・自動共用 |
 | 自動投稿設定 | `TIMERS` | `GUILD#<destination-guild-id>` | 投稿先ギルドごとに1設定 |
 | 投稿履歴・実行状態 | `GATCHA_HISTORY\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | 投稿先・登録元・手動／自動 |
+| 月替わり・周年投稿履歴 | `ANNOUNCEMENT_HISTORY\|<guild-id>\|<category>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | AITCサーバー・月替わり（monthly）／周年（anniversary） |
 | コマンド履歴・実行状態 | `SLASH_COMMANDS_HISTORY\|<execution-guild-id>` | `<timestampの16桁ゼロ埋め>\|<job-id>` | コマンドを実行したギルド |
 | 配信ロック | `LOCK\|<destination-guild-id>\|<source-guild-id>\|<mode>` | `STATE` | 投稿履歴と同じ単位 |
 
@@ -323,7 +324,7 @@ TTLや定期削除はありません。登録元・作品の解除は無効化�
 | 配信ロック | `DeliveryLockRepository` | `acquire`、`release` |
 | メンバー対応表（MasterTable） | `MemberMappingRepository` | `find_by_discord_id`、`resolve`、`save`、`delete` |
 
-履歴2種は `JobHistoryRepository` を共通の親とし、生成時刻で固定したキー、リース取得、更新可能属性とaction mapの検証を共有します。投稿先・登録元・実行種別の投稿履歴区分と、実行ギルドごとのコマンド履歴区分は、それぞれの具体Repositoryが決めます。履歴の更新ではTokenやジョブID・生成時刻の書き換えを受け付けません。
+`JobHistoryRepository` は、生成時刻で固定したキー、リース取得、更新可能属性とaction mapの検証を共有します。ガチャ投稿、月替わり・周年投稿、コマンドの履歴区分は、それぞれのRepositoryが決めます。履歴の更新ではTokenやジョブID・生成時刻の書き換えを受け付けません。
 
 `runtime.aws()` は同じDynamoDBテーブルを使う `GatchaRepositories` を遅延生成・再利用します。`Service` と各handlerはこのRepository群を受け取り、DynamoDB SDKやキーを直接扱いません。条件付き更新の競合は、管理操作なら未適用、処理権取得なら取得不可、ロック取得なら再試行として返し、それ以外のDynamoDB例外は伝播させます。
 

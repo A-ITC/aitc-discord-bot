@@ -4,6 +4,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from application.mappers.history_identity_mapper import history_identity
+from adapters.outbound.dynamodb.announcement_history_repository import (
+    AnnouncementHistoryRepository,
+)
 from adapters.outbound.dynamodb.delivery_lock_repository import DeliveryLockRepository
 from adapters.outbound.dynamodb.slash_commands_history_repository import (
     SlashCommandsHistoryRepository,
@@ -30,6 +33,7 @@ class GatchaRepositories:
         self.works = WorkRepository(table=table)
         self.timers = TimerRepository(table=table)
         self.gatcha_history = GatchaHistoryRepository(table=table)
+        self.announcement_history = AnnouncementHistoryRepository(table=table)
         self.slash_commands_history = SlashCommandsHistoryRepository(table=table)
         self.delivery_locks = DeliveryLockRepository(table=table)
         from adapters.outbound.dynamodb.mail_repository import MailRepository
@@ -38,10 +42,15 @@ class GatchaRepositories:
 
     def history_for(
         self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody
-    ) -> GatchaHistoryRepository | SlashCommandsHistoryRepository:
+    ) -> (
+        GatchaHistoryRepository
+        | AnnouncementHistoryRepository
+        | SlashCommandsHistoryRepository
+    ):
         """ジョブに対応する履歴リポジトリを選択する。"""
+        identity = history_identity(job)
+        if identity.announcement_type is not None:
+            return self.announcement_history
         return (
-            self.gatcha_history
-            if history_identity(job).is_posting
-            else self.slash_commands_history
+            self.gatcha_history if identity.is_posting else self.slash_commands_history
         )

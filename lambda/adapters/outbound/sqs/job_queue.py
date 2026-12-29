@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import os
 
+from application.messages.announcement_message import AnnouncementMessage
 from application.messages.command_message import CommandMessage
 from application.messages.scheduled_message import ScheduledMessage
 
@@ -22,7 +23,9 @@ class SqsJobQueue:
         """SQSクライアントの取得処理と配信遅延を受け取る。"""
         self.client, self.delay = client, delay
 
-    def enqueue(self, job: CommandMessage | ScheduledMessage) -> None:
+    def enqueue(
+        self, job: CommandMessage | ScheduledMessage | AnnouncementMessage
+    ) -> None:
         """メッセージ自身が生成したJSON本文をSQSへ送信する。"""
         options = (
             {}

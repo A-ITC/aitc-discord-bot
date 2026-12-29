@@ -116,7 +116,8 @@ Copy-Item -LiteralPath .\config\prod.example.json -Destination $configPath
   "DiscordPublicKey": "REPLACE_WITH_64_HEXADECIMAL_CHARACTERS",
   "AllowedGuildIds": ["222222222222222222", "222222222222222223"],
   "BotTokenParameterName": "/aitc-discord-bot/dev/bot-token",
-  "GatchaSourceGuildId": "222222222222222222",
+  "AITCGuildId": "222222222222222222",
+  "AnnouncementChannelId": "",
   "WebProfileBaseUrl": "https://a-i-t-c.com"
 }
 ```
@@ -131,7 +132,8 @@ Copy-Item -LiteralPath .\config\prod.example.json -Destination $configPath
 | `DiscordApplicationId` | DiscordのApplication ID。文字列 |
 | `DiscordPublicKey` | 同じアプリのPublic Key。64桁の16進数文字列 |
 | `AllowedGuildIds` | コマンド利用を許可するサーバーIDの配列。各IDは文字列 |
-| `GatchaSourceGuildId` | 登録元サーバーID。`AllowedGuildIds` に含める |
+| `AITCGuildId` | AITCサーバーID。`AllowedGuildIds` に含める |
+| `AnnouncementChannelId` | AITCサーバー内の定時投稿先。空文字列または省略で定時投稿を無効化 |
 | `BotTokenParameterName` | Bot Tokenを保存するSSMパラメーター名 |
 | `WebProfileBaseUrl` | プロフィール表示用WebサイトのHTTPS Origin。パスやクエリを含めない |
 
@@ -274,7 +276,7 @@ uv run --no-project --python 3.13 python .\tests\scripts\check_artifact.py $arti
 
 | 登録先 | 登録するコマンド |
 | --- | --- |
-| 登録元サーバー | `/ping`、`/zako`、全サブコマンドを含む `/gatcha`、メッセージメニューの `gatcha register` / `gatcha remove` |
+| AITCサーバー | `/ping`、`/zako`、全サブコマンドを含む `/gatcha`、メッセージメニューの `gatcha register` / `gatcha remove`、`/scheduled_post` |
 | その他の許可サーバー | `/ping`、`/zako`、`draw` のみを含む `/gatcha` |
 
 新規環境では `migrate-commands.ps1` のApply／Restoreは使用しません。既存Botの廃止・復元用の手順はREADMEで別途扱います。
@@ -296,7 +298,7 @@ Copy-Item .\config\member-mappings.example.csv .\config\member-mappings.csv
 
 1. 登録元サーバーで管理用ロールを持つ利用者が、作品を置くチャンネルで `/gatcha channel add` を実行します。
 2. 同じチャンネルに本文や添付のある作品を投稿し、対象メッセージのアプリメニューから **gatcha register** を実行します。登録した作品が抽選対象になります。
-3. 許可サーバーの投稿先チャンネルで `/gatcha draw` を実行します。登録元の選択肢は現在 **AITC** のみで、実際の参照先は `GatchaSourceGuildId` です。
+3. 許可サーバーの投稿先チャンネルで `/gatcha draw` を実行します。登録元の選択肢は現在 **AITC** のみで、実際の参照先は `AITCGuildId` です。
 4. 自動投稿を使う場合は、登録元サーバーで `/gatcha timer config` を実行します。`guild` に投稿先サーバーID、`channel` に投稿先チャンネルIDを文字列で入力し、`day` と `hour` は選択リストから指定します。時刻はJST、1サーバーにつき1チャンネル・週1枠です。
 
 例：`guild` に投稿先サーバーID、`channel` に投稿先チャンネルID、`day` に月曜、`hour` に09:00を選ぶと、毎週月曜09:00の枠で自動投稿します。Schedulerは毎正時に設定を読みます。タイマー登録前は自動投稿しません。

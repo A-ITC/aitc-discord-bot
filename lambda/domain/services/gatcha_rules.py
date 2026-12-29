@@ -3,18 +3,16 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
 import random
 from domain.errors import InvalidCommand
-from domain.value_objects.schedule_slot import ScheduleSlot
+from domain.value_objects.schedule_slot import JST, ScheduleSlot
 from domain.value_objects.weekday import Weekday
 from domain.entities.work import Work
 from domain.value_objects.discord_id import DiscordId
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
-
-JST = timezone(timedelta(hours=9))
 
 
 def scheduled_slot(stamp: datetime) -> ScheduleSlot:

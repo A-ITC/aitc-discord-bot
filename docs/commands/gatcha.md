@@ -89,7 +89,7 @@ Interaction ID、または配信先と予定日時から作るIDで重複ジョ�
 ## 導入・更新
 
 1. Web側で使用しているメンバーIDとDiscord IDの対応CSVを用意します。BotのMasterTableへの [登録・更新・削除手順](member-mappings.md) を使用し、Web側の逆引きAPIはデプロイしません。
-2. `GatchaSourceGuildId` はAITCサーバーIDで、`AllowedGuildIds` に含めます。`WebProfileBaseUrl` は既存WebサイトのHTTPS Originです。`WebLookupApiId`／`WebLookupRegion` は不要です。
+2. `AITCGuildId` はAITCサーバーIDで、`AllowedGuildIds` に含めます。`WebProfileBaseUrl` は既存WebサイトのHTTPS Originです。`WebLookupApiId`／`WebLookupRegion` は不要です。
 3. Discord Developer Portalで **MESSAGE CONTENT INTENT** を有効化します。Botに登録元の閲覧・メッセージ履歴の閲覧、配信先のメッセージ送信権限を付けます。Botが必要な全サーバーに導入されていることを確認します。
 4. 既存のBot TokenをSecureStringに保存し、初回は `scripts/deploy-stateful.ps1` で `stateful.template.yaml` の変更セットを作成・適用してObjectTable・MasterTable・SQSを準備します。その後 `scripts/deploy.ps1` でテスト・ビルドとアプリ側の変更セット作成・適用を行い、対応CSVをMasterTableへ登録します。既存環境へのMasterTable追加もstatefulを先に適用します。stateful出力はアプリのパラメーターへ自動で渡します。既存一体型スタックからの移管は [READMEの手順](../README.md#既存スタックからstatefulリソースを移管する場合) を参照してください。AWS SDKも `requirements.txt` の固定版をZIPへ含めます。通常デプロイではDiscordコマンドを変更しません。
 5. `scripts/sync-commands.ps1` を明示的に実行してコマンドを登録します。登録元・曜日・時刻の選択リストへの更新時も、Lambdaをデプロイした後にこの同期が必要です。`/ping` と同名upsertを使用し、無関係なコマンドを一括削除しません。

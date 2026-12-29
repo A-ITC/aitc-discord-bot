@@ -18,6 +18,10 @@ class CommandDispatcher(Protocol):
         """コマンドを検証し、実行する操作と配信の要否を含む計画を返す。"""
         ...
 
+    def scheduled_post(self, job: ScheduledMessageBody) -> ExecutionPlan:
+        """お知らせの定時ジョブを共通コマンドの実行計画へ変換する。"""
+        ...
+
 
 class WorkDelivery(Protocol):
     """ワーカーから手動抽選と自動投稿の作品配信を受け付ける。"""

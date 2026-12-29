@@ -1,15 +1,21 @@
 """有効なタイマーから定時実行するコマンドのジョブを投入する。"""
 
 from collections.abc import Callable
+from datetime import datetime
 import logging
 import time
 
-from application.messages.scheduled_message import ScheduledMessage
+from application.messages.announcement_message import AnnouncementMessage
+from application.messages.scheduled_message import (
+    SCHEDULE_WINDOW_SECONDS,
+    ScheduledMessage,
+)
 from application.dto.command_scheduler_usecase_dto import (
     CommandSchedulerUseCaseInput,
     CommandSchedulerUseCaseOutput,
 )
 from domain.services.gatcha_rules import scheduled_slot
+from domain.value_objects.announcement_type import AnnouncementSchedule
 from ports.gatcha_scheduler import ActiveTimers
 from ports.job_queue import JobQueue
 
@@ -43,7 +49,7 @@ class CommandSchedulerUseCase:
         # 予定時刻から5分以内の実行だけを受け付ける。
         scheduled_at = int(request.scheduled_at.timestamp())
         now = int(self.clock())
-        if now < scheduled_at or now > scheduled_at + ScheduledMessage.WINDOW_SECONDS:
+        if now < scheduled_at or now > scheduled_at + SCHEDULE_WINDOW_SECONDS:
             LOGGER.info(
                 "Scheduled posting completed outside the execution window",
                 extra={
@@ -98,3 +104,28 @@ class CommandSchedulerUseCase:
             },
         )
         return CommandSchedulerUseCaseOutput(queued=queued)
+
+    def enqueue_announcement(
+        self,
+        *,
+        schedule: AnnouncementSchedule,
+        scheduled_at: datetime,
+        guild_id: str,
+        channel_id: str,
+    ) -> CommandSchedulerUseCaseOutput:
+        """予定に対応するお知らせを、期限内のときだけキューに投入する。"""
+        if guild_id not in self.guild_ids:
+            raise ValueError("Announcement guild must be allowed")
+        post_type = schedule.post_type(scheduled_at)
+        timestamp = int(scheduled_at.timestamp())
+        if not timestamp <= int(self.clock()) <= timestamp + SCHEDULE_WINDOW_SECONDS:
+            return CommandSchedulerUseCaseOutput(queued=0, result="outside_window")
+        self.queue.enqueue(
+            AnnouncementMessage(
+                guild_id=guild_id,
+                channel_id=channel_id,
+                scheduled_at=timestamp,
+                post_type=post_type,
+            )
+        )
+        return CommandSchedulerUseCaseOutput(queued=1)

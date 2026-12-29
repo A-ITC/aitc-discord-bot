@@ -5,6 +5,7 @@ from typing import Literal
 
 from .command_action import CommandAction
 from .schedule_slot import ScheduleSlot
+from .announcement_type import AnnouncementType
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +25,8 @@ class HistoryIdentity:
     target_channel_id: str | None = None
     target_message_id: str | None = None
     target_slots: tuple[ScheduleSlot, ...] = ()
+    announcement_type: AnnouncementType | None = None
+    announcement_scheduled: bool = False
 
     @property
     def is_posting(self) -> bool:
@@ -38,4 +41,8 @@ class HistoryIdentity:
     @property
     def mode(self) -> Literal["MANUAL", "AUTO"]:
         """配信履歴の区分として、自動投稿はAUTO、手動抽選はMANUALを返す。"""
-        return "AUTO" if self.action.sub_command == "auto" else "MANUAL"
+        return (
+            "AUTO"
+            if self.action.sub_command == "auto" or self.announcement_scheduled
+            else "MANUAL"
+        )

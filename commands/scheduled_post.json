@@ -1,0 +1,67 @@
+{
+  "type": 1,
+  "name": "scheduled_post",
+  "description": "月替わり・周年のお知らせをこのチャンネルにテスト投稿します",
+  "options": [
+    {
+      "type": 3,
+      "name": "type",
+      "description": "テスト投稿する月またはサーバー周年",
+      "required": true,
+      "choices": [
+        {
+          "name": "1月",
+          "value": "JAN"
+        },
+        {
+          "name": "2月",
+          "value": "FEB"
+        },
+        {
+          "name": "3月",
+          "value": "MAR"
+        },
+        {
+          "name": "4月",
+          "value": "APR"
+        },
+        {
+          "name": "5月",
+          "value": "MAY"
+        },
+        {
+          "name": "6月",
+          "value": "JUN"
+        },
+        {
+          "name": "7月",
+          "value": "JUL"
+        },
+        {
+          "name": "8月",
+          "value": "AUG"
+        },
+        {
+          "name": "9月",
+          "value": "SEP"
+        },
+        {
+          "name": "10月",
+          "value": "OCT"
+        },
+        {
+          "name": "11月",
+          "value": "NOV"
+        },
+        {
+          "name": "12月",
+          "value": "DEC"
+        },
+        {
+          "name": "サーバー周年",
+          "value": "ANNUAL"
+        }
+      ]
+    }
+  ]
+}
