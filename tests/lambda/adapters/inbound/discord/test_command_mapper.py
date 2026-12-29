@@ -17,7 +17,7 @@ from tests.support.flat_commands import (
 from types import SimpleNamespace
 from adapters.inbound.discord.interactions import dispatch
 from adapters.inbound.http.responses import RequestError
-from adapters.inbound.sqs.messages import prepare
+from adapters.inbound.discord.command_input import prepare
 from adapters.config import Config
 from tests.support.gatcha import APP, SOURCE as port_boundaries_SOURCE, interaction
 

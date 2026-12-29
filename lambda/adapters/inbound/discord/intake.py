@@ -16,7 +16,7 @@ from application.usecases.discord_slash_command_usecase import (
 from application.mappers.history_identity_mapper import history_identity
 from adapters.inbound.discord.command_input import command_input
 from adapters.inbound.http.responses import RequestError
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 
 
 def accept(

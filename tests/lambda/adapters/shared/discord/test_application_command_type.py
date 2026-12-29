@@ -1,6 +1,6 @@
 """Tests for lambda/adapters/shared/discord/application_command_type.py."""
 
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 import unittest
 
 

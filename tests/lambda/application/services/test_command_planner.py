@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 from adapters.inbound.discord.interactions import parse_interaction
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
 from domain.services.management_authorization import ADMIN_ROLE_ID
 from domain.errors import InvalidCommand
@@ -22,7 +22,7 @@ from tests.support.gatcha import (
     job,
 )
 from adapters.inbound.discord.history import history_job, message_identity
-from adapters.inbound.sqs.messages import prepare
+from adapters.inbound.discord.command_input import prepare
 from adapters.inbound.sqs.worker_input import worker_input
 from adapters.config import Config
 from application.dto.command_execution_dto import CommandContext

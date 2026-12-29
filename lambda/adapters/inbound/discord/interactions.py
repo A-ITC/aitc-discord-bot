@@ -6,7 +6,7 @@ from application.messages.json_body import load_body
 from adapters.inbound.discord.history import history_job
 from adapters.config import Config
 from adapters.inbound.discord.interaction_types import interaction_types
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 from adapters.shared.discord.interaction_type import InteractionType
 from adapters.inbound.discord.dependencies import InteractionDependencies
 from adapters.inbound.http.responses import RequestError

@@ -1,8 +1,7 @@
 """Select command and scheduled messages by kind at the SQS boundary."""
 
 from application.dto.command_execution_dto import CommandExecutionInput
-from adapters.inbound.discord.command_input import command_input
-from .messages import decode_message
+from adapters.inbound.discord.command_input import command_input, decode_message
 from .scheduled_message import decode_scheduled_message
 
 

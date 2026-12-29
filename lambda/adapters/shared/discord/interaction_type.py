@@ -1,6 +1,6 @@
 """Discord Interaction.type values."""
 
-from adapters.shared.discord._integer_type import IntegerType
+from domain.value_objects.integer_type import IntegerType
 
 
 class InteractionType(IntegerType):

@@ -1,7 +1,7 @@
 """Tests for lambda/adapters/shared/discord/_integer_type.py."""
 
 import unittest
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
 from adapters.shared.discord.component_type import ComponentType
 from adapters.shared.discord.interaction_type import InteractionType

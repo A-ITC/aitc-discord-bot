@@ -11,7 +11,7 @@ from application.dto.discord_slash_command_usecase_dto import (
 )
 from adapters.config import Config
 from adapters.inbound.discord.interactions import dispatch, parse_interaction
-from adapters.inbound.sqs.messages import prepare
+from adapters.inbound.discord.command_input import prepare
 from adapters.inbound.discord.dependencies import (
     IntakeDependencies,
     InteractionDependencies,
@@ -24,7 +24,7 @@ from adapters.outbound.dynamodb import GatchaRepositories
 from adapters import aws_runtime as runtime
 from tests.support.fake_dynamodb import MemoryTable
 from adapters.inbound.http.responses import RequestError
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
 from adapters.shared.discord.interaction_type import InteractionType
 from tests.support.interaction_types import InteractionTypeParsingFixture

@@ -4,7 +4,7 @@ import json
 import unittest
 import tests.support.gatcha as fixtures
 from adapters.inbound.discord.history import history_job
-from adapters.inbound.sqs.messages import prepare
+from adapters.inbound.discord.command_input import prepare
 from adapters.config import Config
 from adapters.inbound.discord.interactions import parse_interaction
 from tests.support.gatcha import SOURCE, DEST, APP, NOW

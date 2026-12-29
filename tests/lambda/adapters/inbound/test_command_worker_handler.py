@@ -17,7 +17,7 @@ from tests.support.gatcha import interaction, SOURCE, NOW, add_work, job, APP, D
 from tests.support.command_strategies import CommandStrategyFixture
 from adapters.config import Config
 from adapters.inbound import command_worker_handler
-from adapters.inbound.sqs.messages import prepare
+from adapters.inbound.discord.command_input import prepare
 from adapters.outbound.discord import transport
 from adapters.outbound.dynamodb import GatchaRepositories
 from botocore.exceptions import ClientError

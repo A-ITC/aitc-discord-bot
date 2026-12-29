@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
 from adapters.shared.discord.interaction_type import InteractionType
 

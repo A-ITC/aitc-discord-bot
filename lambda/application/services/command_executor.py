@@ -13,9 +13,10 @@ from application.dto.command_execution_dto import (
     CommandExecutionOutput,
     ExecutionPlan,
 )
-from application.errors import (
+from domain.errors import (
     ExternalOperationRejected,
     InvalidCommand,
+    RejectionReason,
     Retryable,
     UnknownDelivery,
     UnsupportedCommand,
@@ -27,7 +28,6 @@ from domain.value_objects.history_status import HistoryStatus as Status
 from ports.command_history import CommandHistory
 from ports.command_worker import CommandDispatcher, ResultNotifier, WorkDelivery
 from ports.execution import CommandExecution
-from domain.errors import RejectionReason
 
 if TYPE_CHECKING:
     from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody

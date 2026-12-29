@@ -39,7 +39,8 @@ from adapters.config import Config
 from adapters.inbound.discord.interactions import (
     dispatch as architecture_regressions_dispatch,
 )
-from adapters.inbound.sqs.messages import prepare, execution_job
+from adapters.inbound.discord.command_input import prepare
+from adapters.inbound.sqs.messages import execution_job
 from adapters.outbound.discord.gateway import (
     DiscordWorkPublisher,
     DiscordInteractionResponder,
@@ -1378,7 +1379,7 @@ class GatchaDeliveryTests(gatcha_DeliveryFixture):
         session.client.return_value.get_parameter.return_value = {
             "Parameter": {"Type": "SecureString", "Value": "bot-token"}
         }
-        from adapters.inbound.sqs.messages import prepare
+        from adapters.inbound.discord.command_input import prepare
 
         message = prepare(
             architecture_regressions_interaction(

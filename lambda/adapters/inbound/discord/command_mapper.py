@@ -6,7 +6,7 @@ from typing import Any
 from application.dto.command_request import CommandData
 from application.messages.command_message import CommandMessage
 from adapters.inbound.discord.interaction_types import command_data
-from adapters.shared.discord.application_command_type import (
+from domain.value_objects.application_command_type import (
     ApplicationCommandType as Type,
 )
 from adapters.shared.discord.command_option_type import CommandOptionType as Option

@@ -1,6 +1,6 @@
 """Discord application command option.type values."""
 
-from adapters.shared.discord._integer_type import IntegerType
+from domain.value_objects.integer_type import IntegerType
 
 
 class CommandOptionType(IntegerType):

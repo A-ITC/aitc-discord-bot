@@ -1,7 +1,7 @@
 """Tests for lambda/adapters/inbound/sqs/messages.py."""
 
 from adapters.config import Config
-from adapters.inbound.sqs.messages import prepare, decode_message
+from adapters.inbound.discord.command_input import prepare, decode_message
 from adapters.inbound.sqs.worker_input import worker_input
 from adapters.inbound.sqs.scheduled_message import decode_scheduled_message
 from tests.support.gatcha import interaction, job, SOURCE, APP, NOW
