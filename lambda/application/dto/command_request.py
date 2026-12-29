@@ -1,6 +1,6 @@
-"""受付ユースケースに渡す検証済みコマンドと、受付結果。"""
+"""通常コマンドの検証済み入力と返信先の共通契約を定義する。"""
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Required, TypedDict
+from typing import TYPE_CHECKING, Required, TypedDict
 from domain.value_objects.history_identity import HistoryIdentity
 
 if TYPE_CHECKING:
@@ -14,18 +14,8 @@ class CommandData(TypedDict, total=False):
     target_id: str
 
 
-class CommandMessage(TypedDict):
-    kind: Literal["command"]
-    id: str
-    timestamp: int
-    guild_id: str
-    channel_id: str
-    application_id: str
-    token: str
-    roles: list[str]
-    created_at: int
-    deadline: int
-    data: CommandData
+# メッセージの属性・制約は境界のCommandMessageへ集約する。
+type CommandMessageBody = dict[str, object]
 
 
 class ReplyTarget(TypedDict):
@@ -38,16 +28,7 @@ class ReplyTarget(TypedDict):
 class CommandRequest:
     """署名・実行先・メッセージ形式の検証を終えた入力。"""
 
-    message: CommandMessage = field(repr=False)
+    message: CommandMessageBody = field(repr=False)
     identity: HistoryIdentity
     public_reply: bool
     command: "CommandExecutionInput" = field(repr=False)
-
-
-@dataclass(frozen=True, slots=True)
-class CommandResult:
-    """処理終了・履歴保存失敗・手動復旧が必要な未完了を区別する。"""
-
-    job_id: str
-    status: Literal["completed", "receipt_failed", "incomplete"]
-    newly_acknowledged: bool

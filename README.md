@@ -1,5 +1,7 @@
 # AITC Discord Bot
 
+`/mail send` でAITCへの問い合わせモーダルを開き、Bot共通の窓口へ送信できます。`/mail config` はAITCの指定管理者が送信先を設定します。結果の案内は本人限定です。[mailの仕様・設定・障害時の扱い](docs/mail.md)を参照してください。以下の公開返信・共通実行処理・コマンド履歴の説明はmail以外のコマンドが対象です。mailコマンドも `DiscordSlashCommandUseCase` で受け付け、問い合わせの業務Serviceと専用の送信履歴を使います。
+
 指定したDiscordサーバーの `/ping`、`/zako`、`/homeru`、`/gatcha` を、API Gateway HTTP APIとPython 3.13／arm64 Lambdaで処理します。Slash Commandは成功・エラーともコマンドへの公開返信で返します。`/ping` は `Pong!`、`/zako` はランダムな文と画像、`/homeru` はランダムなほめ言葉、`/gatcha draw` は選択した登録元の作品を返信に表示します。登録元の選択肢は現在AITCのみです。CloudFormationとPowerShellで管理します。
 
 [設計書](docs/design.md) に構成、署名検証、権限、移行と受入条件をまとめています。署名検証は既存の `aitc-auth-api` と同じ `cryptography==50.0.2` の Ed25519 を使用します。受付Lambdaは署名・共通形式を検証し、仮応答を送ってから履歴保存・共通実行処理・最終返信を行います。Slash Commandは公開の「処理中」表示を結果に置き換え、メッセージメニューの応答は本人向けです。pingのPongも受付Lambda内の共通実行処理で生成します。受付とワーカーはDynamoDBで登録元ギルド別の作品・設定と、実行状態を統合した履歴を管理し、Parameter Storeから取得したBot TokenでDiscord APIを呼びます。定時投稿は1時間ごとのEventBridge Schedulerで起動します。
@@ -33,9 +35,9 @@ flowchart LR
     Worker --> Discord
 ```
 
-[AWSリソースの関係と管理範囲](docs/system-architecture.md)
+[AWSリソースの関係と管理範囲](docs/architecture/system-architecture.md)
 
-Lambdaのhandlerは `command_intake_handler.py`（HTTP受付）、`command_worker_handler.py`（SQS処理）、`gatcha_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルは `lambda/adapters/inbound/` に置き、`adapters/`・`application/`・`domain/`・`ports/` と `composition.py` を同じZIPへ梱包します。
+Lambdaのhandlerは `command_intake_handler.py`（HTTP受付）、`command_worker_handler.py`（SQS処理）、`command_scheduler_handler.py`（定時起動）に分け、各ファイルの `lambda_handler` を呼び出します。3ファイルは `lambda/adapters/inbound/` に置き、`adapters/`・`application/`・`domain/`・`ports/` と `composition.py` を同じZIPへ梱包します。
 
 DynamoDBへの読み書きは `lambda/adapters/outbound/dynamodb/` の種別別Repositoryが担当します。`aitc-web-infra` の構成を参考に、共通の `DynamoRepository` と、登録元・作品・自動投稿設定・投稿履歴・コマンド履歴・配信ロックの6つのRepositoryへ分けています。実行処理には `GatchaRepositories` を渡します。
 
@@ -46,6 +48,8 @@ DynamoDBへの読み書きは `lambda/adapters/outbound/dynamodb/` の種別別R
 [全コマンドの実行仕様・既存環境への段階導入・切り戻し](docs/command-execution.md) にissue #12のキュー形式・期限・Lambda置換手順と、issue #19に対応するフラットなStrategyをまとめています。
 
 [コードの責務と変更の進め方](docs/code-structure.md) に、入力変換・依存注入・ジョブ型・状態遷移・配信準備・通知再試行の境界をまとめています。
+
+Usecaseは `DiscordPingUseCase`（Type 1）、`DiscordSlashCommandUseCase`（Type 2。コンテキストメニューを含む）、`DiscordModalUseCase`（Type 5）、`CommandSchedulerUseCase`（定時起動）の4つです。各DTOはクラス名に `Input`・`Output` を付け、`<usecase名>_dto.py` に配置します。Type 3・4は未対応です。[Usecaseごとの受信・返信](docs/sequences/usecases.md) と [各コマンドのシーケンス](docs/sequences/README.md) に処理の流れをまとめています。
 
 ## ローカル検証
 

@@ -1,10 +1,17 @@
 """履歴へ保存可能な経路・識別情報だけを抽出する。"""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from domain.value_objects.command_action import CommandAction
 from domain.value_objects.history_identity import HistoryIdentity
 from domain.value_objects.schedule_slot import ScheduleSlot
 
+if TYPE_CHECKING:
+    from application.dto.command_request import CommandMessageBody
+    from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
 
-def execution_job(message, action: CommandAction):
+
+def execution_job(message: CommandMessageBody, action: CommandAction):
     """境界で変換済みの操作情報を使用する。外部コマンドの階層は解釈しない。"""
     return {
         **{key: value for key, value in message.items() if key not in ("data", "roles")},
@@ -16,7 +23,8 @@ def execution_job(message, action: CommandAction):
     }
 
 
-def history_identity(job) -> HistoryIdentity:
+def history_identity(job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> HistoryIdentity:
+    """実行データから履歴用の識別情報を生成する。"""
     if isinstance(job, HistoryIdentity):
         return job
     action, args = job["action"], job.get("args", {})

@@ -1,4 +1,7 @@
 """1件のコマンドを選択し、実行権・履歴・業務操作・通知を調整する。"""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from collections.abc import Callable
 import logging
 import time
@@ -18,16 +21,23 @@ from ports.command_worker import CommandDispatcher, ResultNotifier, WorkDelivery
 from ports.execution import CommandExecution
 from domain.errors import RejectionReason
 
+if TYPE_CHECKING:
+    from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
+
 LOGGER = logging.getLogger(__name__)
 
 
 class CommandExecutor:
     """受付ユースケースとSQSワーカーで共有する、履歴・実行・通知の調整処理。"""
 
-    def __init__(self, *, execution_for: Callable[[HistoryIdentity], CommandExecution],
-                 delivery: WorkDelivery, dispatcher: CommandDispatcher,
-                 notifier: ResultNotifier, command_history: CommandHistory,
-                 clock: Callable[[], float] = time.time):
+    def __init__(self, *, 
+                 execution_for: Callable[[HistoryIdentity], CommandExecution],
+                 delivery: WorkDelivery, 
+                 dispatcher: CommandDispatcher,
+                 notifier: ResultNotifier, 
+                 command_history: CommandHistory,
+                 clock: Callable[[], float] = time.time) -> None:
+        """コマンド実行に必要な依存関係を保持する。"""
         self.execution_for = execution_for
         self.delivery = delivery
         self.dispatcher = dispatcher
@@ -35,9 +45,10 @@ class CommandExecutor:
         self.command_history = command_history
         self.clock = clock
 
-    def execute(self, request: CommandExecutionInput, *, exhausted=False,
-                retry_unexpected=True) -> CommandExecutionOutput:
+    def execute(self, request: CommandExecutionInput, *, exhausted: bool = False,
+                retry_unexpected: bool = True) -> CommandExecutionOutput:
         # ジョブ種別と、共通実行に必要な正規化済み入力を確認する。
+        """検証済みの入力に従って処理を実行する。"""
         job = request.job
         if job.get("kind") not in ("command", "scheduled"):
             raise ValueError("Unsupported worker message")
@@ -51,8 +62,13 @@ class CommandExecutor:
             plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
         elif job.get("kind") == "command":
             try:
-                plan = self.dispatcher.execute(CommandContext(job, request.command, request.action,
-                                                             message_menu=request.message_menu))
+                plan = self.dispatcher.execute(
+                    CommandContext(
+                        job, 
+                        request.command, 
+                        request.action,
+                        message_menu=request.message_menu
+                    ))
             except InvalidCommand as error:
                 failure = error
                 plan = ExecutionPlan(execution_job(job, request.action), self._no_operation)
@@ -83,8 +99,9 @@ class CommandExecutor:
         return CommandExecutionOutput(job_id=job["id"])
 
     @staticmethod
-    def _log_scheduled_outcome(execution, *, retry_required):
+    def _log_scheduled_outcome(execution: CommandExecution, *, retry_required: bool) -> None:
         # 結果の観測失敗で、元の処理結果や再試行判断を変えない。
+        """定時投稿の保存済み結果と再試行要否を記録する。"""
         try:
             record = execution.read()
         except Exception:
@@ -105,13 +122,15 @@ class CommandExecutor:
         })
 
     @staticmethod
-    def _no_operation(execution):
+    def _no_operation(execution: CommandExecution) -> None:
         # 入力拒否の計画では、業務操作を行わず失敗通知へ進む。
+        """入力拒否時に業務操作を行わず終了する。"""
         return None
 
-    def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure, *,
-                 exhausted=False, retry_unexpected=True):
+    def _process(self, plan: ExecutionPlan, execution: CommandExecution, failure: InvalidCommand | None, *,
+                 exhausted: bool = False, retry_unexpected: bool = True) -> None:
         # 現在の履歴を読み、再開または新規実行の可否を判定する。
+        """履歴状態に応じて操作と通知を実行する。"""
         job = plan.job
         now = int(self.clock())
         record = execution.read()
@@ -139,8 +158,13 @@ class CommandExecutor:
                 reason = ("worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
                           else "worker_interrupted_during_send")
                 execution.unknown(reason)
-                LOGGER.error("Send lease expired; delivery result is unknown and requires manual review",
-                             extra={"business_status": "UNKNOWN", "reason": reason})
+                LOGGER.error(
+                    "Send lease expired; delivery result is unknown and requires manual review",
+                    extra={
+                        "business_status": "UNKNOWN", 
+                        "reason": reason
+                    }
+                )
                 return
         # 条件付きで実行権を取得し、他の呼び出しとの二重実行を防ぐ。
         if execution.claim(now) is None:
@@ -226,8 +250,9 @@ class CommandExecutor:
                     execution.unknown("operation_or_storage_outcome_unknown")
             raise
 
-    def _finish_delivery(self, job, execution: CommandExecution):
+    def _finish_delivery(self, job: ExecutionJob | ScheduledMessageBody, execution: CommandExecution) -> None:
         # 自動投稿は配信完了をそのまま確定する。
+        """配信済みの内容を確認して履歴を確定する。"""
         if job["action"]["sub_command"] == "auto":
             execution.complete_delivery()
             return

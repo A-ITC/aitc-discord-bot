@@ -4,7 +4,7 @@ issue #29により、`/ping`・`/zako`・`/homeru`・全gatchaサブコマンド
 
 ## 受付と時間制限
 
-署名・Application ID・許可ギルド・共通形式・コマンド階層・引数の型を検証して平坦化します。`CommandExecutionUseCase`がSlash Command・メッセージメニューの受付から最終返信までを管理します。Callback APIへのtype=5仮応答、遅延解決した履歴へのreceive、共通サービス`CommandExecutor`によるStrategy実行・最終返信と、その再試行・終了処理を一つのユースケースで調整します。HTTPからSQS用worker_inputは呼びません。初回Callback前にAWS SDK・SSM・Bot Token・作品データは取得しません。接続確認のtype=1だけは即時PONGです。
+署名・Application ID・許可ギルド・共通形式・コマンド階層・引数の型を検証して平坦化します。`DiscordSlashCommandUseCase`がSlash Command・メッセージメニューの受付から最終返信までを管理します。Callback APIへのtype=5仮応答、遅延解決した履歴へのreceive、共通サービス`CommandExecutor`によるStrategy実行・最終返信と、その再試行・終了処理を一つのユースケースで調整します。HTTPからSQS用worker_inputは呼びません。初回Callback前にAWS SDK・SSM・Bot Token・作品データは取得しません。接続確認のtype=1だけは即時PONGです。
 
 Slash Commandは公開返信、メッセージメニューはflags=64の本人限定返信を維持します。仮応答後は同じ元返信を編集し、元のHTTPリクエストには処理終了後に空の202を返します。HTTP応答後のバックグラウンド処理は行いません。
 

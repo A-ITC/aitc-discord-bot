@@ -2,7 +2,7 @@
 from application.dto.command_execution_dto import CommandExecutionInput
 from adapters.inbound.discord.command_mapper import map_command
 from adapters.inbound.sqs.worker_input import worker_input
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 
 
 class ExecutionFixture(dict):

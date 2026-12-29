@@ -42,10 +42,10 @@ try {
     if ($global:aitcSyncCommandTestState.Requests.Count -or $global:aitcSyncCommandTestState.AwsCalls) { throw 'WhatIf must not contact AWS or Discord' }
     & (Join-Path $root 'scripts/sync-commands.ps1') -ConfigPath $configPath -Confirm:$false
     $posts = @($global:aitcSyncCommandTestState.Requests | Where-Object Method -CEQ 'POST')
-    if ($posts.Count -ne 10) { throw 'Must upsert ping/zako/homeru in both guilds and preserve gatcha registration' }
+    if ($posts.Count -ne 12) { throw 'Must upsert ping/zako/homeru/mail in both guilds and preserve gatcha registration' }
     foreach ($guild in $config.AllowedGuildIds) {
         $definitions = @($global:aitcSyncCommandTestState.Definitions.GetEnumerator() | Where-Object { $_.Key -like "*/guilds/$guild/commands/*" })
-        foreach ($name in 'zako','homeru') {
+        foreach ($name in 'zako','homeru','mail') {
             $expected = Get-Content -LiteralPath (Join-Path $root "commands/$name.json") -Raw | ConvertFrom-Json -AsHashtable
             $command = @($definitions | Where-Object { $_.Value.name -ceq $name })
             if ($command.Count -ne 1) { throw "Each allowed guild must have exactly one $name command" }
@@ -54,7 +54,7 @@ try {
             }
         }
     }
-    if (@($global:aitcSyncCommandTestState.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/commands/' }).Count -ne 10) { throw 'Every upsert must be verified' }
+    if (@($global:aitcSyncCommandTestState.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/commands/' }).Count -ne 12) { throw 'Every upsert must be verified' }
     Write-Host 'Command sync tests passed: WhatIf, zako/homeru registration and verification in all allowed guilds'
 } finally {
     Remove-Variable -Name aitcSyncCommandTestState -Scope Global -ErrorAction SilentlyContinue

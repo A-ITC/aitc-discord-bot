@@ -1,6 +1,9 @@
 """Lambda entry point for signed Discord HTTP interactions."""
+from __future__ import annotations
+
 import logging
 import time
+from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -16,7 +19,7 @@ LOGGER = logging.getLogger(__name__)
 _cold_start = True
 
 
-def lambda_handler(event, context):
+def lambda_handler(event: dict[str, Any], context: object) -> dict[str, object]:
     """HTTP入力と署名を検証し、Interactionを処理してHTTP応答を返す。"""
     global _cold_start
     # 1. 処理時間の計測を開始し、今回のコールドスタート状態を保存して次回用に更新する。

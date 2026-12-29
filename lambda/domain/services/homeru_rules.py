@@ -1,5 +1,11 @@
 """Draw one equally weighted compliment."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import random
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
 
 
 TEXTS = (
@@ -19,5 +25,6 @@ TEXTS = (
 )
 
 
-def draw(*, choose=random.choice) -> str:
+def draw(*, choose: Callable[[Sequence[str]], str] = random.choice) -> str:
+    """抽選規則に従って返答文を一つ選択する。"""
     return choose(TEXTS)

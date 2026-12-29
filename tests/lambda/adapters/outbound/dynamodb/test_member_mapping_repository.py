@@ -4,7 +4,6 @@ from unittest.mock import Mock, patch
 from botocore.exceptions import ClientError
 from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
 from domain.value_objects.member_mapping import MemberMapping
-from adapters.inbound.discord.snowflake import SnowflakeValidator
 from tests.support.fake_dynamodb import MemoryTable
 from tests.support.member_mappings import DISCORD_ID
 
@@ -13,14 +12,14 @@ class MemberMappingTests(unittest.TestCase):
     def test_valid_mapping_round_trips_and_updates_only_the_same_discord_id(self):
         table = MemoryTable()
         repository = MemberMappingRepository(table=table)
-        first = MemberMapping(DISCORD_ID, 'alice', SnowflakeValidator())
+        first = MemberMapping(DISCORD_ID, 'alice')
         repository.save(first)
-        repository.save(MemberMapping('555555555555555556', 'bob', SnowflakeValidator()))
+        repository.save(MemberMapping('555555555555555556', 'bob'))
         self.assertEqual(repository.find_by_discord_id(DISCORD_ID), first)
         self.assertEqual(repository.resolve(DISCORD_ID), 'alice')
         self.assertEqual(table.get(f'DISCORD#{DISCORD_ID}', '-'), {
             'PK': f'DISCORD#{DISCORD_ID}', 'SK': '-', 'discordId': DISCORD_ID, 'memberId': 'alice'})
-        repository.save(MemberMapping(DISCORD_ID, 'new-member', SnowflakeValidator()))
+        repository.save(MemberMapping(DISCORD_ID, 'new-member'))
         self.assertEqual(repository.resolve(DISCORD_ID), 'new-member')
         self.assertEqual(repository.resolve('555555555555555556'), 'bob')
         repository.delete(DISCORD_ID)

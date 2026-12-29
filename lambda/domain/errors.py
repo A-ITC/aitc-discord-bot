@@ -9,7 +9,8 @@ class UnsupportedCommand(InvalidCommand):
     pass
 
 class Retryable(Exception):
-    def __init__(self, reason="retryable", *, retry_after=None):
+    def __init__(self, reason: str = "retryable", *, retry_after: float | None = None):
+        """再試行の理由と待機時間を保持する。"""
         super().__init__(reason)
         self.retry_after = retry_after
 
@@ -34,6 +35,7 @@ class TooLarge(Exception):
     pass
 
 class WorkUnavailable(ExternalOperationRejected):
-    def __init__(self, *, deleted=False, reason=RejectionReason.ACCESS_DENIED):
+    def __init__(self, *, deleted: bool = False, reason: RejectionReason = RejectionReason.ACCESS_DENIED):
+        """作品が利用できない理由と削除状態を保持する。"""
         self.deleted = deleted
         super().__init__(RejectionReason.NOT_FOUND if deleted else reason)

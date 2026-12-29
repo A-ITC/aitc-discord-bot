@@ -1,4 +1,4 @@
-"""Immutable content passed between source adapters, preparation and rendering."""
+"""ガチャ結果の表示に使う元投稿と添付ファイルの情報を定義する。"""
 from dataclasses import dataclass
 from datetime import datetime
 import mimetypes
@@ -15,11 +15,14 @@ class OriginalAttachment:
 
     @property
     def is_gallery(self):
+        """ギャラリーに表示する画像または動画かを判定する。"""
+        # Discordからメディアタイプを取得できなかった場合は、拡張子から推定する。
         media_type = self.content_type or mimetypes.guess_type(self.filename)[0] or ""
         return media_type.lower().startswith(("image/", "video/"))
 
     @property
     def spoiler(self):
+        """元のファイル名からネタバレ防止の非表示設定を判定する。"""
         return self.filename.startswith("SPOILER_")
 
 

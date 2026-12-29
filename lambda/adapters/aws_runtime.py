@@ -1,17 +1,28 @@
 """Shared settings and lazy AWS wiring for gatcha intake and background Lambdas."""
-import json
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import os
-import time
 from urllib.parse import urlsplit
 
-from adapters.inbound.discord.snowflake import snowflake
+from domain.value_objects.discord_id import DiscordId
+
+if TYPE_CHECKING:
+    from adapters.outbound.dynamodb import GatchaRepositories
+    from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
+    from application.messages.command_message import CommandMessage
+    from application.messages.scheduled_message import ScheduledMessage
+    from boto3.session import Session
+    from botocore.client import BaseClient
+    from composition import LazyDependency
 
 _aws_clients = None
 _member_mappings = None
 
 
-def settings():
-    source = snowflake(os.environ.get("GATCHA_SOURCE_GUILD_ID"))
+def settings() -> tuple[str, str]:
+    """登録元サーバーIDとWebプロフィールのベースURLを検証して返す。"""
+    source = DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value
     profile = os.environ.get("WEB_PROFILE_BASE_URL", "")
     url = urlsplit(profile)
     if (url.scheme != "https" or not url.hostname or url.username or url.password
@@ -20,7 +31,8 @@ def settings():
     return source, profile.rstrip("/")
 
 
-def aws():
+def aws() -> tuple[GatchaRepositories, LazyDependency, Session]:
+    """ガチャ用リポジトリ、遅延初期化するSQSクライアント、AWSセッションを返す。"""
     global _aws_clients
     if _aws_clients is None:
         import boto3
@@ -35,7 +47,8 @@ def aws():
     return _aws_clients
 
 
-def member_mappings():
+def member_mappings() -> MemberMappingRepository:
+    """マスターテーブル用のメンバー対応リポジトリを取得する。"""
     global _member_mappings
     if _member_mappings is None:
         from botocore.config import Config
@@ -47,6 +60,7 @@ def member_mappings():
     return _member_mappings
 
 
-def enqueue(job, queue):
-    # Keep the existing delay for workers and ambiguous send-result notifications.
-    queue.send_message(QueueUrl=os.environ["GATCHA_QUEUE_URL"], MessageBody=json.dumps(job), DelaySeconds=3)
+def enqueue(job: CommandMessage | ScheduledMessage, queue: BaseClient) -> None:
+    """既存の投入窓口から共通のSQS送信アダプターへ委譲する。"""
+    from adapters.outbound.sqs.job_queue import SqsJobQueue
+    SqsJobQueue(lambda: queue).enqueue(job)

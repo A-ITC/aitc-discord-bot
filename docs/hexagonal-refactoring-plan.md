@@ -1,3 +1,5 @@
+> **Usecase構成の更新:** 現行の入口は `DiscordPingUseCase`、`DiscordSlashCommandUseCase`、`DiscordModalUseCase`、`CommandSchedulerUseCase` に分かれる。各DTOは `<UseCase名>Input`・`<UseCase名>Output`、ファイルは `<usecase名>_dto.py` とする。以下は過去の検討記録であり、現行の責務と配置は [コード構成](code-structure.md) を参照。
+
 > **2026-12-13 メッセージ契約の更新:** command・scheduledのメッセージversionを削除し、kindで判定する。受付でDiscordの階層・引数型を検証し、コマンド名を平坦化して引数のtypeを削除する。data.typeは残す。旧形式の識別・互換変換は設けない。以下の2026-12-12時点の記録にあるversion・階層保持の記述は、この決定で置き換える。現行のJSON契約は [SQSメッセージ仕様](message.md) を参照。
 
 > **2026-12-12 確定・実装済みの変更:** 旧形式SQSジョブへの対応は不要とし、version=1のcommand・scheduledだけを受理する。legacy_job・trusted_legacyと旧ジョブ変換は廃止した。 Strategy は `domain/strategies/` にフラットに配置する。ワーカーの入力境界で `Command(name, options)` に変換し、名前の完全一致で選択する。親子 Strategy・汎用 Leaf/Branch は廃止する。現行仕様は [コード構成](code-structure.md) と [コマンド実行仕様](command-execution.md) を参照。以下は合意前の検討記録であり、配置・親子構造・未確定事項の記載はこの決定で置き換えられている。
@@ -82,7 +84,7 @@ lambda/
 │   ├── inbound/
 │   │   ├── command_intake_handler.py
 │   │   ├── command_worker_handler.py
-│   │   ├── gatcha_scheduler_handler.py
+│   │   ├── command_scheduler_handler.py
 │   │   ├── http/{request_body,responses}.py
 │   │   ├── discord/{verification,interaction_parser,interaction_router,command_mapper}.py
 │   │   ├── sqs/{message_decoder,legacy_job_mapper}.py
@@ -152,7 +154,7 @@ issue #19 の `adapters/inbound/lambda/` は、Python の予約語と同名の�
 | --- | --- | --- |
 | `adapters/inbound/command_intake_handler.py` | 同じ場所 | HTTPルーティング、署名検証の呼出し、安全なログ、HTTP変換に限定。受付ユースケースを composition から取得する |
 | `adapters/inbound/command_worker_handler.py` | 同じ場所 + `adapters/inbound/sqs/message_decoder.py` | `Records` の反復と `batchItemFailures` を保持。JSON／メッセージ検証を decoder に分け、1件ずつ worker usecase に渡す |
-| `adapters/inbound/gatcha_scheduler_handler.py` | 同じ場所 + `adapters/inbound/scheduler/event_mapper.py` + `application/usecases/gatcha_scheduler_usecase.py` | 日時文字列の解析を mapper へ、実行窓・有効タイマー照合・ジョブ生成・投入を usecase へ抽出する |
+| `adapters/inbound/command_scheduler_handler.py` | 同じ場所 + `adapters/inbound/scheduler/event_mapper.py` + `application/usecases/gatcha_scheduler_usecase.py` | 日時文字列の解析を mapper へ、実行窓・有効タイマー照合・ジョブ生成・投入を usecase へ抽出する |
 | `discord_bot/verification.py` | `adapters/inbound/http/request_body.py`、`adapters/inbound/discord/verification.py` | API Gateway 本文の base64 復元と、Discord 署名・タイムスタンプ検証を分ける |
 | `discord_bot/interaction_types.py` | `adapters/inbound/discord/interaction_parser.py` | Discord 数値種別と options 構造を検証する。受信用 Enum は shared から参照する |
 | `discord_bot/interactions.py` | `adapters/shared/json_codec.py`、`adapters/inbound/discord/interaction_parser.py`、`interaction_router.py` | 重複JSONキー・非有限値の拒否は shared、JSON解析は parser、プロトコルPING／対応Interactionの判定とHTTPエラー変換は router へ分ける |
@@ -364,7 +366,7 @@ issue #19 の配置を厳密に維持するなら、Strategyの役割を**外部
 
 | 対象 | 必要な更新 |
 | --- | --- |
-| `template.yaml` | Handlerを `adapters.inbound.command_intake_handler.lambda_handler`、`adapters.inbound.command_worker_handler.lambda_handler`、`adapters.inbound.gatcha_scheduler_handler.lambda_handler` に変更する |
+| `template.yaml` | Handlerを `adapters.inbound.command_intake_handler.lambda_handler`、`adapters.inbound.command_worker_handler.lambda_handler`、`adapters.inbound.command_scheduler_handler.lambda_handler` に変更する |
 | `scripts/build.ps1` | `lambda/` の新パッケージと `composition.py` を明示的に梱包。旧ルート直下ハンドラーのコピーを撤去。依存インストール、arm64、ハッシュ付き成果物名は維持する |
 | `tests/scripts/test_build.ps1`、`tests/scripts/check_artifact.py` | ZIP内の必須パスを新構成に更新。構文確認に加えて、実行環境でHandlerが解決できることを別途確認する |
 | `scripts/prepare-command-migration.py` | `worker-first` の旧Handler固定文字列を新ZIPと一致させる。過去ZIPへ戻す場合は、そのZIPに対応する過去Handlerを使う |

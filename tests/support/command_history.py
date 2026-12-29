@@ -7,7 +7,7 @@ from adapters.config import Config
 from adapters.inbound.discord.interactions import dispatch as _dispatch
 from composition import interaction_dependencies, build_service as Service
 from adapters import aws_runtime as runtime
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from adapters.outbound.dynamodb import GatchaRepositories
 from tests.support.fake_dynamodb import MemoryTable
 
@@ -43,7 +43,7 @@ class CommandHistoryFixture(unittest.TestCase):
         self.config = Config(APP, b'0' * 32, frozenset({GUILD}))
         patches = [patch.object(runtime, 'aws', return_value=(self.repositories, self.queue, None)),
                    patch.object(runtime, 'settings', return_value=(GUILD, 'https://example.com')),
-                   patch.object(runtime.time, 'time', return_value=NOW),
+                   patch('adapters.inbound.discord.command_input.time.time', return_value=NOW),
                    patch.dict('os.environ', GATCHA_QUEUE_URL='queue')]
         for context in patches:
             context.start()

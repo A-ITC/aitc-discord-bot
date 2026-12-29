@@ -1,5 +1,18 @@
 # コードの責務と変更の進め方
 
+Discordの受信処理はInteraction TypeごとにUsecaseを分けます。アダプターが署名・受信形式・実行元を検証してDTOへ変換し、各Usecaseが応答・業務Serviceの呼び出し・履歴保存や再試行・最終返信を制御します。[Usecaseのシーケンス](sequences/usecases.md) と [コマンド別のシーケンス](sequences/README.md) を参照してください。
+
+| 入口 | Usecase | DTOファイル（application/dto/） |
+| --- | --- | --- |
+| PING（Type 1） | `DiscordPingUseCase` | `discord_ping_usecase_dto.py` |
+| APPLICATION_COMMAND（Type 2） | `DiscordSlashCommandUseCase` | `discord_slash_command_usecase_dto.py` |
+| MODAL_SUBMIT（Type 5） | `DiscordModalUseCase` | `discord_modal_usecase_dto.py` |
+| 定時起動 | `CommandSchedulerUseCase` | `command_scheduler_usecase_dto.py` |
+
+Usecaseのクラス名はCamelCase、ファイル名はsnake_caseとし、DTOはそれぞれ `<UseCaseクラス名>Input`・`<UseCaseクラス名>Output` と命名します。例えば `DiscordPingUseCaseInput`・`DiscordPingUseCaseOutput` です。APPLICATION_COMMANDにはSlash Commandとユーザー・メッセージのコンテキストメニューを含めます。MESSAGE_COMPONENT（Type 3）とAPPLICATION_COMMAND_AUTOCOMPLETE（Type 4）は引き続き未対応として拒否します。
+
+mailは `adapters/inbound/discord/mail.py` で入力を変換します。`/mail send`・`/mail config` は `DiscordSlashCommandUseCase`、モーダル送信は `DiscordModalUseCase` が制御します。業務処理はそれぞれ `MailCommandService` の窓口確認・モーダル生成・設定操作と、`SendMailService` の最新窓口確認・重複防止・権限検証・投稿・履歴更新へ委譲します。両Serviceは `application/services/mail_destination.py` と `ports/mail.py` を共有します。Usecase同士は呼び出しません。[mailの仕様](mail.md)を参照してください。
+
 Discordの入力形式、業務上の操作、実行状態、保存・通信を境界で分けます。AWSクライアントの生成やキャッシュは入口側で行い、処理へ必要な依存を渡します。
 
 ## 配置と依存方向
@@ -10,14 +23,23 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | --- | --- |
 | adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
 | adapters/inbound/discord/command_mapper.py | 受付でDiscordの階層・引数型を検証してnameを平坦化し、必須のoptions辞書へ変換。HTTP・SQSの共通入力変換でCommandを生成 |
-| adapters/inbound/discord/snowflake.py | Snowflake の形式検証、生成時刻の抽出、既定アバター番号の計算 |
+| domain/value_objects/discord_id.py | Discord ID の形式検証、生成時刻の抽出、既定アバター番号の計算 |
 | adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
-| application/usecases/ | コマンド受付から最終返信、自動投稿起動、プロトコル PING |
-| application/dto/ | 共通実行入力・実行計画・返信先・描画済みデータの契約 |
+| application/usecases/ | Interaction Typeごとの受付から最終返信、定時コマンドの起動 |
+| adapters/inbound/scheduler/event_mapper.py | Schedulerの予定時刻を日時へ変換 |
+| domain/services/gatcha_rules.py | `scheduled_slot` が予定日時のタイムゾーンと正時を確認し、JSTの投稿枠を返す |
+| application/usecases/command_scheduler_usecase.py | `scheduled_slot` と実行窓の確認後にタイマーを取得し、該当する投稿ジョブを投入 |
+| application/dto/ | UsecaseごとのInput・Outputと、共通実行入力・実行計画・返信先・描画済みデータの契約 |
+| application/services/mail_command_service.py・send_mail_service.py | 問い合わせ先の確認・設定、問い合わせの重複防止・送信・履歴更新 |
 | application/services/command_executor.py | 受付ユースケースとSQSワーカーが共有する履歴・実行権・Strategy・通知の調整 |
 | application/services/command_planner.py | Strategy の検証結果を共通実行管理へ接続。返信資格情報を Domain に渡さない |
 | application/services/execution.py・result_notifier.py | リース、状態遷移、操作結果の通知と通知だけの再試行 |
-| application/services/delivery_service.py・work_preparer.py | 抽選・作品準備・公開送信の調整 |
+| application/services/delivery_service.py | 配信ロック・時間予算・送信直前の再確認・公開送信と実行状態の調整 |
+| application/services/work_selection_service.py | 配信ごとに `WorkSelection` を作り、候補の取得・選択・除外を行う。削除が確認できた作品だけ登録を無効化する |
+| application/services/work_preparer.py | 選んだ作品の元投稿・添付・投稿者情報を取得し、公開内容を準備する |
+| domain/services/management_authorization.py | gatchaの管理操作と `/mail config` で共有する実行元サーバーと指定管理者ロールの確認 |
+| domain/services/source_channel_service.py | 登録元チャンネルの確認と世代付きの追加・解除 |
+| domain/services/work_registration_service.py | 作品の登録・解除に必要な対象確認と世代付き保存 |
 | domain/strategies/ | 全コマンドを同じ階層に配置。各 Strategy が引数・権限を検証し、具体的な操作を定義 |
 | domain/strategies/command_dispatcher.py | name の完全一致で一つの Strategy を選ぶ |
 | domain/entities/ | 作品・登録元・タイマー・実行履歴 |
@@ -33,7 +55,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 `Command` のフィールドは `name: str` と `options: Mapping[str, Any]` です。例えば `/gatcha timer config` は `name="gatcha timer config"` になります。親・グループ・Leaf・Branch Strategy はありません。各 Strategy は `validate(options, context)` と `execute(arguments, context, execution)` を持ちます。前者は外部 I/O を行わず、必須・未対応引数、値の型・範囲、権限を検証します。後者は実行権の取得後に呼び出します。
 
-Snowflake 固有の正規表現・エポック・ビット演算は `adapters/inbound/discord/snowflake.py` に集約します。Domain と Application は `ports/identifier_validator.py` の契約に依存し、`composition.py` が `SnowflakeValidator` を注入します。`MemberMapping` の検証にもこの契約を使い、検証オブジェクト自体は値オブジェクトの保存項目・比較対象には含めません。
+Discord ID の形式検証と変換は `domain/value_objects/discord_id.py` の `DiscordId` が担当します。`MemberMapping` は `DiscordId.is_valid()` で形式を判定し、対応表の登録・取得・削除で共通のエラー文言を使います。
 
 ログは各モジュールで標準の `logging.getLogger(__name__)` を取得し、`info`・`warning`・`error`・`exception` と `extra` を使って直接記録します。JSON整形とレベル制御はLambdaのLoggingConfigが担当します。[ログと調査手順](diagnostics.md)
 
@@ -63,11 +85,11 @@ ping・管理操作の結果、または失敗理由が決まるとNOTIFYINGへ�
 
 ## 時間制限と更新時の注意
 
-HTTPのCommandExecutionUseCaseは最大15秒のTimeBudgetを管理操作・通知を含む全実行と再試行で共有し、Lambda残時間から10秒を予約します。drawの内側のTimeBudgetも外側の期限を越えません。SQSでは従来どおり作品一覧と履歴の取得から候補準備・通信までの35秒を共有します。ワーカーのLambda残り時間が短い場合は、状態保存用に10秒を予約して予算を短縮します。HTTPは各読み取り前に残り時間を反映し、送信開始後に期限を超えた場合はUNKNOWNとして扱います。
+HTTPのDiscordSlashCommandUseCaseは最大15秒のTimeBudgetを管理操作・通知を含む全実行と再試行で共有し、Lambda残時間から10秒を予約します。drawの内側のTimeBudgetも外側の期限を越えません。SQSでは従来どおり作品一覧と履歴の取得から候補準備・通信までの35秒を共有します。ワーカーのLambda残り時間が短い場合は、状態保存用に10秒を予約して予算を短縮します。HTTPは各読み取り前に残り時間を反映し、送信開始後に期限を超えた場合はUNKNOWNとして扱います。
 
 DynamoDBのキーは維持します。受付・Scheduler・ワーカーには同じ現行メッセージ契約に対応した版を組み合わせます。[更新時の契約](command-execution.md#既存環境への段階的な導入) を参照してください。
 
-Strategy の対応表は `composition.command_dispatcher` が生成します。`CommandPlanner` は選択と検証を行い、Application 内の `ExecutionPlan` に接続します。コールバックは共通実行管理の内部接続であり、Strategy の振る舞いを外から指定するものではありません。各 Strategy の具体的な操作は自身の `execute` に定義します。登録だけで AWS・SSM へのアクセスは発生しません。
+Strategy の対応表は `composition.command_dispatcher` が生成します。`CommandPlanner` は選択と検証を行い、Application 内の `ExecutionPlan` に接続します。コールバックは共通実行管理の内部接続であり、Strategy の振る舞いを外から指定するものではありません。各 Strategy が `execute` で操作を選び、登録元チャンネルの追加・解除と作品の登録・解除は対応するDomain Serviceの関数を直接呼びます。登録だけで AWS・SSM へのアクセスは発生しません。
 
 ## テストの書き方
 
@@ -75,6 +97,6 @@ Strategy の対応表は `composition.command_dispatcher` が生成します。`
 
 `tests/` はリポジトリ直下からの対象ファイルの構造に合わせます。たとえば `lambda/domain/value_objects/weekday.py` のテストは `tests/lambda/domain/value_objects/test_weekday.py`、`scripts/build.ps1` のテストは `tests/scripts/test_build.ps1` に置きます。テンプレートは `tests/test_template.py` と `tests/test_stateful_template.py` で検証します。
 
-一つのファイルの振る舞いを検証するケースはそのファイルに対応するテストへ分割します。複数の処理が連携する一連のシナリオは維持し、主なテスト対象のファイルに対応する場所へ置きます。共通のデータ・Fake・fixture は `tests/support/` に置き、テストファイル同士を import しません。たとえば重複ジョブの投稿抑止や通知だけの再試行は `tests/lambda/application/usecases/test_command_execution_usecase.py`、リースの保護は履歴リポジトリのテストで確認します。
+一つのファイルの振る舞いを検証するケースはそのファイルに対応するテストへ分割します。複数の処理が連携する一連のシナリオは維持し、主なテスト対象のファイルに対応する場所へ置きます。共通のデータ・Fake・fixture は `tests/support/` に置き、テストファイル同士を import しません。たとえば重複ジョブの投稿抑止や通知だけの再試行は `tests/lambda/application/usecases/test_discord_slash_command_usecase.py`、リースの保護は履歴リポジトリのテストで確認します。
 
 Python は `python -m unittest discover -s tests -t . -v` で再帰的に検出します。`-t .` は `tests` をパッケージとして読み込むために必要です。個別に実行する場合も、リポジトリ直下で `python -m unittest tests.lambda.domain.value_objects.test_weekday -v` のようにモジュール名を指定します。全体の検証は `./scripts/test.ps1` を実行します。PowerShell のテストは `tests/scripts/test_*.ps1` から自動で検出します。

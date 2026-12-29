@@ -1,9 +1,9 @@
 """HTTP・SQS共通の検証済み入力、Strategyコンテキスト、実行計画と結果。"""
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal, Required, TypedDict
+from typing import Required, TypedDict
 
-from .command_request import CommandMessage
+from .command_request import CommandMessageBody
 from domain.errors import InvalidCommand
 from domain.value_objects.command import Command
 from domain.value_objects.command_action import CommandAction
@@ -39,20 +39,11 @@ class ExecutionJob(TypedDict, total=False):
     args: ManagementArgs
 
 
-class ScheduledMessage(TypedDict):
-    kind: Literal["scheduled"]
-    id: str
-    timestamp: int
-    guild_id: str
-    channel_id: str
-    source_guild_id: str
-    created_at: int
-    deadline: int
-    action: JobAction
-    timer_version: str
+# 実行処理は境界で検証済みの辞書を受け取る。
+type ScheduledMessageBody = dict[str, object]
 
 
-type ExecutionInputJob = CommandMessage | ScheduledMessage
+type ExecutionInputJob = CommandMessageBody | ScheduledMessageBody
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +69,7 @@ class CommandExecutionOutput:
 
 @dataclass(frozen=True, slots=True)
 class CommandContext:
-    message: CommandMessage = field(repr=False)
+    message: CommandMessageBody = field(repr=False)
     command: Command
     action: CommandAction
     message_menu: bool = False
@@ -88,6 +79,6 @@ class CommandContext:
 class ExecutionPlan:
     """Strategyが内部で決めた操作。runはリース取得後にだけ呼ぶ。"""
 
-    job: ExecutionJob | ScheduledMessage = field(repr=False)
+    job: ExecutionJob | ScheduledMessageBody = field(repr=False)
     run: Callable[[CommandExecution], str | None] = field(repr=False)
     posting: bool = False

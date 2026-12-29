@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 from adapters import aws_runtime as runtime
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from adapters.outbound.dynamodb import GatchaRepositories
 from composition import build_service as Service
 from adapters.inbound.discord.history import history_job
@@ -29,7 +29,7 @@ class CallbackIntakeFixture(unittest.TestCase):
         self.network = self.enter(patch('adapters.outbound.discord.transport.request', side_effect=self.http))
         self.aws = self.enter(patch.object(runtime, 'aws', side_effect=self.aws_clients))
         self.enter(patch.object(runtime, 'settings', return_value=(GUILD_ID, 'https://example.com')))
-        self.enter(patch.object(runtime.time, 'time', return_value=NOW))
+        self.enter(patch('adapters.inbound.discord.command_input.time.time', return_value=NOW))
         self.enter(patch.dict(os.environ, GATCHA_QUEUE_URL='queue', ALLOWED_GUILD_IDS=GUILD_ID))
         self.service, self.discord = self.worker()
         self.enter(patch('composition.execution_service', return_value=self.service))

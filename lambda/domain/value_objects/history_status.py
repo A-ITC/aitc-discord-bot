@@ -1,4 +1,4 @@
-"""Validated execution states shared by posting and management histories."""
+"""コマンド履歴と配信履歴で共通の実行状態を定義する。"""
 from enum import Enum
 
 
@@ -12,7 +12,8 @@ class HistoryStatus(Enum):
     NOTIFYING = "NOTIFYING"
     SENDING = "SENDING"
     DELIVERED = "DELIVERED"
-    DETAILS_SENDING = "DETAILS_SENDING"  # Read legacy two-message jobs without resending.
+    # 旧形式の2通目の送信中に中断したジョブを再送しないよう、読み取り時に識別する。
+    DETAILS_SENDING = "DETAILS_SENDING"
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
     UNKNOWN = "UNKNOWN"
@@ -21,6 +22,9 @@ class HistoryStatus(Enum):
 
     @property
     def is_terminal(self) -> bool:
+        """ワーカーが処理を再開しない終端状態かを判定する。"""
+        # 送信の成否が不明な場合は重複を避けるため終了する。
+        # 配信済みのジョブは履歴の確定が残っているため、終端状態に含めない。
         return self in {
             self.SUCCESS,
             self.FAILED,
@@ -30,4 +34,5 @@ class HistoryStatus(Enum):
         }
 
     def __str__(self) -> str:
+        """履歴に保存する状態名を返す。"""
         return self.value

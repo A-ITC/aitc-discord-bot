@@ -1,10 +1,17 @@
 """取得済みのガチャ結果をDiscordのComponents V2投稿データへ変換する。"""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 from urllib.parse import quote
 
 from domain.errors import TooLarge
 from domain.value_objects.original_post import OriginalPost
 from adapters.outbound.discord.presenters.user_display import build_avatar_url, format_display_name
 from adapters.shared.discord.component_type import ComponentType
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from typing import Any
 
 
 def build_gatcha_result_payload(
@@ -14,7 +21,7 @@ def build_gatcha_result_payload(
     *,
     source_url: str,
     nickname: str | None = None,
-    files=(),
+    files: Sequence[dict[str, Any]] = (),
 ) -> dict:
     """元投稿と表示用の補助情報から、送信用ペイロードを構築する。"""
     name = format_display_name(post.username, global_name=post.global_name, nickname=nickname)

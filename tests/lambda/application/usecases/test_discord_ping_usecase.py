@@ -11,7 +11,7 @@ class UseCaseDependencyTests(unittest.TestCase):
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]); "
             "from application.usecases.discord_ping_usecase import DiscordPingUseCase; "
-            "from dataclasses import asdict; from application.dto.discord_ping_dto import DiscordPingInput; assert asdict(DiscordPingUseCase().execute(DiscordPingInput())) == {'type': 1}; "
+            "from dataclasses import asdict; from application.dto.discord_ping_usecase_dto import DiscordPingUseCaseInput; assert asdict(DiscordPingUseCase().execute(DiscordPingUseCaseInput())) == {'type': 1}; "
             "assert not any(name.split('.')[0] in "
             "{'boto3', 'botocore', 'cryptography', 'adapters', 'discord_bot', 'composition'} "
             "for name in sys.modules)"

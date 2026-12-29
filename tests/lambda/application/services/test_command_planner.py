@@ -5,7 +5,7 @@ import unittest
 from adapters.inbound.discord.interactions import parse_interaction
 from adapters.shared.discord.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
-from domain.services.gatcha_rules import ADMIN_ROLE_ID
+from domain.services.management_authorization import ADMIN_ROLE_ID
 from domain.errors import InvalidCommand
 from tests.support.paths import ROOT
 from tests.support.gatcha import (

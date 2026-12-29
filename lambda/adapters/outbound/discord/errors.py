@@ -13,12 +13,15 @@ _SAFE_REASONS = frozenset((
 
 
 class DiscordError(Exception):
-    def __init__(self, status, code=None):
+    """Discord APIが返したHTTPステータスとエラーコードを表す。"""
+
+    def __init__(self, status: int, code: int | None = None) -> None:
+        """HTTPステータスとDiscordのエラーコードを保持する。"""
         self.status, self.code = status, code
         super().__init__(f"discord_http_{status}")
 
 
-def safe_discord_error(error, _seen=None):
+def safe_discord_error(error: BaseException, _seen: dict[int, BaseException] | None = None) -> BaseException:
     """Copy failure semantics and traceback, excluding provider text and credentials.
 
     The safe copy is also rethrown so callers and the Lambda runtime cannot log

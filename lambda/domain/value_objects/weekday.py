@@ -1,4 +1,4 @@
-"""Validated, immutable weekday values for gatcha schedules."""
+"""ガチャのタイマー設定で選択する曜日を定義する。"""
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -12,13 +12,15 @@ class Weekday:
     不正な選択値は利用者へ案内可能なInvalidCommandとして拒否する。"""
     value: str
 
+    # 定時実行で使うdatetime.weekday()の曜日番号に合わせて月曜から並べる。
     _VALUES: ClassVar[tuple[str, ...]] = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
     def __post_init__(self):
+        """タイマーの曜日が選択肢に含まれることを確認する。"""
         if not isinstance(self.value, str) or self.value not in self._VALUES:
             raise InvalidCommand("曜日は月曜〜日曜の選択肢から指定してください。")
 
     @property
     def index(self) -> int:
-        """Return the schedule's Monday-based weekday number (0 through 6)."""
+        """投稿枠に保存する曜日番号を月曜の0から日曜の6までの整数で返す。"""
         return self._VALUES.index(self.value)
