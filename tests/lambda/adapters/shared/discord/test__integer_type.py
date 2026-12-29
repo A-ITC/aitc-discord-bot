@@ -1,4 +1,4 @@
-"""Tests for lambda/adapters/shared/discord/_integer_type.py."""
+"""Discordの数値列挙型が型ごとに区別されることを確認する。"""
 
 import unittest
 from domain.value_objects.application_command_type import ApplicationCommandType
