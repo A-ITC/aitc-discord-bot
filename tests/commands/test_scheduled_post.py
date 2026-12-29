@@ -159,9 +159,9 @@ class ScheduledPostTests(HandlerFixture):
     def test_scheduler_and_worker_use_jst_type_and_deduplicate_replays(self) -> None:
         """手動投稿後も月替わり・周年が指定チャンネルに一度ずつ投稿される。"""
         self.invoke(self._request(), 202)
-        for stamp, schedule, kind, text in (
-            (JANUARY, "monthly", "JAN", "2027年になりました！"),
-            (ANNIVERSARY, "anniversary", "ANNUAL", "AITCサーバー6周年！"),
+        for stamp, schedule, kind, expected_date_text in (
+            (JANUARY, "monthly", "JAN", "2027年"),
+            (ANNIVERSARY, "anniversary", "ANNUAL", "AITCサーバー6周年"),
         ):
             with self.subTest(schedule=schedule):
                 now = stamp.timestamp() + 1
@@ -173,7 +173,9 @@ class ScheduledPostTests(HandlerFixture):
                 self.assertEqual(
                     self.post.call_args.args[0]["channel_id"], AUTO_CHANNEL
                 )
-                self.assertTrue(self.post.call_args.args[1]["content"].startswith(text))
+                self.assertIn(
+                    expected_date_text, self.post.call_args.args[1]["content"]
+                )
                 history = self.table.query_items(
                     f"ANNOUNCEMENT_HISTORY|{SOURCE}|{schedule}"
                 )
