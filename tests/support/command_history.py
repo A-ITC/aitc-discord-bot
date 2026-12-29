@@ -1,5 +1,4 @@
 """Shared fixtures for command history tests."""
-import json
 import unittest
 from unittest.mock import Mock, patch
 from adapters.inbound.discord.history import history_job

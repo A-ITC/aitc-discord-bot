@@ -1352,8 +1352,11 @@ class ConsumerContractTests(ConsumerContractFixture):
 
 class PublicReplyTests(unittest.TestCase):
     def test_each_slash_result_and_business_error_edits_its_public_original_response(self):
-        channel = lambda action, roles=(ADMIN_ROLE_ID,): architecture_regressions_interaction(roles=roles, options=[
-            {'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': action}]}])
+        def channel(action: str, roles: tuple[str, ...] = (ADMIN_ROLE_ID,)) -> dict:
+            """登録元チャンネルを操作するリクエストを作る。"""
+            return architecture_regressions_interaction(roles=roles, options=[
+                {'type': 2, 'name': 'channel', 'options': [{'type': 1, 'name': action}]}])
+
         timer = fixtures.CommandFixture().timer_request()
         timer['data']['options'][0]['options'][0]['options'][0]['value'] = SOURCE
         invalid_timer = fixtures.CommandFixture().timer_request(day='INVALID')
@@ -1378,7 +1381,6 @@ class PublicReplyTests(unittest.TestCase):
                 client = Discord('')
                 fixture.service.delivery.publisher = DiscordWorkPublisher(client)
                 fixture.service.notifier.responder = DiscordInteractionResponder(client)
-                queue = Mock()
                 config = Config(APP, b'0' * 32, frozenset({SOURCE, DEST}))
                 dependencies = InteractionDependencies(IntakeDependencies(
                     lambda request, config: prepare(request, config, now=architecture_regressions_NOW),

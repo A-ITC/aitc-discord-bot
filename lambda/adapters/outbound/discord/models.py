@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 from datetime import datetime
 from domain.errors import TooLarge
 from domain.value_objects.original_post import OriginalPost, OriginalAttachment
-from application.dto.prepared_work import PreparedWork
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

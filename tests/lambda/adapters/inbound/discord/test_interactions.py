@@ -98,7 +98,6 @@ class ArchitectureRegressionTests(ArchitectureRegressionFixture):
 
 class GatchaCommandTests(CommandFixture):
     def test_intake_defers_public_draw_without_queueing(self):
-        from composition import interaction_dependencies
         from adapters.inbound.discord.interactions import dispatch
         request = interaction(options=[{'type': 1, 'name': 'draw'}])
         queue = Mock()

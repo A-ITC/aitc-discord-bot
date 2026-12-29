@@ -2,7 +2,11 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-from adapters.inbound.discord.command_input import decode_message, prepare, wire_data
+from adapters.inbound.discord.command_input import (
+    decode_message as decode_message,
+    prepare as prepare,
+    wire_data as wire_data,
+)
 
 if TYPE_CHECKING:
     from application.dto.command_request import CommandMessageBody

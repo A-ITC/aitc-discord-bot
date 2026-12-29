@@ -11,7 +11,6 @@ from adapters.outbound.dynamodb import GatchaRepositories
 from adapters import aws_runtime as runtime
 from tests.support.fake_dynamodb import MemoryTable
 from tests.support.gatcha import SOURCE, interaction, CommandFixture
-from tests.support.worker_helpers import process
 from domain.value_objects.history_status import HistoryStatus
 from tests.support.interactions import (
     interactions,
@@ -282,12 +281,14 @@ class HandlerTests(HandlerFixture):
 
     def test_signature_headers(self):
         for headers in (None, {}, {"x-signature-ed25519": "ab"}, {"x-signature-timestamp": "123"}):
-            event = event_for({"type": 1}); event["headers"] = headers
+            event = event_for({"type": 1})
+            event["headers"] = headers
             self.invoke(event, 401)
         for name in ("x-signature-ed25519", "x-signature-timestamp"):
             for value in (None, "", "xx", "1,2", []):
                 with self.subTest(name=name, value=value):
-                    event = event_for({"type": 1}); event["headers"][name] = value
+                    event = event_for({"type": 1})
+                    event["headers"][name] = value
                     self.invoke(event, 401)
             event = event_for({"type": 1})
             event["headers"][name.upper()] = event["headers"][name]
@@ -304,11 +305,14 @@ class HandlerTests(HandlerFixture):
                     verify_request(event, event["body"].encode(), KEY.public_key(), now)
 
     def test_invalid_body_and_json(self):
-        event = event_for({"type": 1}, encoded=True); event["body"] = "%%%"
+        event = event_for({"type": 1}, encoded=True)
+        event["body"] = "%%%"
         self.invoke(event, 400)
-        event = event_for({"type": 1}); event["body"] = None
+        event = event_for({"type": 1})
+        event["body"] = None
         self.invoke(event, 400)
-        event = event_for({"type": 1}); event["isBase64Encoded"] = "false"
+        event = event_for({"type": 1})
+        event["isBase64Encoded"] = "false"
         self.invoke(event, 400)
         for raw in (b'{', b'[]', b'null', b'{"type":true}', b'{"type":1,"type":2}', b'{"type":NaN}'):
             self.invoke(event_for(raw), 400)
@@ -332,11 +336,14 @@ class HandlerTests(HandlerFixture):
     def test_http_routing_and_bad_events(self):
         self.invoke(None, 400)
         self.invoke({}, 400)
-        event = event_for({"type": 1}); event["requestContext"] = None
+        event = event_for({"type": 1})
+        event["requestContext"] = None
         self.invoke(event, 400)
-        event = event_for({"type": 1}); event["rawPath"] = "/wrong"
+        event = event_for({"type": 1})
+        event["rawPath"] = "/wrong"
         self.invoke(event, 404)
-        event = event_for({"type": 1}); event["requestContext"]["http"]["method"] = "GET"
+        event = event_for({"type": 1})
+        event["requestContext"]["http"]["method"] = "GET"
         self.invoke(event, 404)
 
     def test_logs_do_not_dump_requests_but_include_exception_details(self):

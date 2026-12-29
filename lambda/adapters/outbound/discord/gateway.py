@@ -8,7 +8,7 @@ from .errors import DiscordError
 from .models import original_post
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Sequence
     from typing import Any
     from adapters.outbound.discord.transport import Discord
     from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody

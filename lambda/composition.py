@@ -218,7 +218,11 @@ def execution_service(
         return Discord(bot_token(session))
 
     discord = LazyDependency(bot_discord)
-    source = lambda: DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value
+
+    def source() -> str:
+        """抽選元サーバーのIDを取得する。"""
+        return DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value
+
     def delivery_service():
         _, profile = runtime.settings()
         return build_delivery(repositories, discord, LazyDependency(runtime.member_mappings),
