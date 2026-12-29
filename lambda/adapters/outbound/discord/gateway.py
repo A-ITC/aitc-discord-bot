@@ -27,11 +27,13 @@ def rejection(error: DiscordError) -> ExternalOperationRejected:
 
 
 class DiscordWorkReader:
-    def __init__(self, client: Discord):
+    """作品の元投稿、チャンネル、投稿者の情報と添付ファイルを取得する。"""
+
+    def __init__(self, client: Discord) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 
-    def _read(self, operation: Callable[..., Any], *args: Any, message: bool = False):
+    def _read[T](self, operation: Callable[..., T], *args: Any, message: bool = False) -> T:
         """外部データを取得し、拒否された場合は業務例外へ変換する。"""
         try:
             return operation(*args)
@@ -60,13 +62,15 @@ class DiscordWorkReader:
             raise rejection(error) from None
         return MemberInfo(data.get("nick")) if data is not None else None
 
-    def attachments(self, post: OriginalPost):
+    def attachments(self, post: OriginalPost) -> list[dict[str, str | bytes | bool]]:
         """元投稿の再添付ファイルを取得する。"""
         return self._read(self.client.attachments, post)
 
 
 class DiscordWorkPublisher:
-    def __init__(self, client: Discord):
+    """作品をチャンネルへ投稿し、必要に応じて元の応答を更新する。"""
+
+    def __init__(self, client: Discord) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 
@@ -88,7 +92,9 @@ class DiscordWorkPublisher:
 
 
 class DiscordInteractionResponder:
-    def __init__(self, client: Discord):
+    """Discord Interactionの初回応答を送り、元の応答を更新する。"""
+
+    def __init__(self, client: Discord) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 

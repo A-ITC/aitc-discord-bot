@@ -158,8 +158,13 @@ class CommandExecutor:
                 reason = ("worker_interrupted_during_details_send" if record.status == Status.DETAILS_SENDING
                           else "worker_interrupted_during_send")
                 execution.unknown(reason)
-                LOGGER.error("Send lease expired; delivery result is unknown and requires manual review",
-                             extra={"business_status": "UNKNOWN", "reason": reason})
+                LOGGER.error(
+                    "Send lease expired; delivery result is unknown and requires manual review",
+                    extra={
+                        "business_status": "UNKNOWN", 
+                        "reason": reason
+                    }
+                )
                 return
         # 条件付きで実行権を取得し、他の呼び出しとの二重実行を防ぐ。
         if execution.claim(now) is None:

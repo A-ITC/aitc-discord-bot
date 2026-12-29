@@ -57,9 +57,9 @@ class DiscordLoggingTests(unittest.TestCase):
     def test_response_metadata_cannot_copy_provider_text_into_logs(self):
         with patch.object(transport, "request", return_value=(429, b'{"code":"custom-code","retry_after":"custom-wait"}')), \
              self.assertLogs(level="WARNING") as captured, self.assertRaises(Retryable):
-            transport.Discord("test-token").call("GET", "/example", operation="custom/operation")
+            transport.Discord("test-token").channel(CHANNEL)
         record = captured.records[0]
-        self.assertEqual(record.operation, "custom/operation")
+        self.assertEqual(record.operation, "channel_fetch")
         self.assertIsNone(record.discord_code)
         self.assertFalse(hasattr(record, "retry_after_seconds"))
 
@@ -119,19 +119,38 @@ class DiscordLoggingTests(unittest.TestCase):
 
 
 class GatchaProtocolTests(unittest.TestCase):
-    def test_guild_member_lookup_handles_missing_nickname_and_unavailable_members(self):
+    def test_guild_and_current_user_use_fixed_endpoints_and_log_operations(self):
+        """サーバー情報とBotのユーザー情報の取得先とログを確認する。"""
         client = Discord('bot-token')
-        for status, body, expected in ((200, b'{"nick":"guild nickname"}', {'nick': 'guild nickname'}),
-                                       (200, b'{"nick":null}', {'nick': None}),
-                                       (404, b'{"code":10007}', None), (403, b'{"code":50001}', None)):
-            with self.subTest(status=status, body=body), \
-                 patch('adapters.outbound.discord.transport.request', return_value=(status, body)) as network:
+        for operation, args, path, log_operation in (
+            (client.guild, (SOURCE,), f'/api/v10/guilds/{SOURCE}', 'guild_fetch'),
+            (client.current_user, (), '/api/v10/users/@me', 'current_user_fetch'),
+        ):
+            with self.subTest(operation=log_operation), \
+                 patch.object(transport, 'request', return_value=(403, b'{}')) as network, \
+                 self.assertLogs(level='WARNING') as captured, self.assertRaises(DiscordError):
+                operation(*args)
+            self.assertEqual(network.call_args.args[1:3], ('GET', path))
+            self.assertEqual(captured.records[0].operation, log_operation)
+
+    def test_guild_member_preserves_nickname_and_propagates_failures(self):
+        """ニックネームを返し、取得拒否や一時障害を呼び出し側へ伝える。"""
+        client = Discord('bot-token')
+        for body, expected in ((b'{"nick":"guild nickname"}', {'nick': 'guild nickname'}),
+                               (b'{"nick":null}', {'nick': None})):
+            with self.subTest(body=body), \
+                 patch('adapters.outbound.discord.transport.request', return_value=(200, body)) as network:
                 self.assertEqual(client.guild_member(SOURCE, AUTHOR), expected)
                 self.assertEqual(network.call_args.args[1:3], ('GET', f'/api/v10/guilds/{SOURCE}/members/{AUTHOR}'))
                 self.assertEqual(network.call_args.args[3]['Authorization'], 'Bot bot-token')
-        for status, error_type in ((429, Retryable), (503, Retryable), (404, DiscordError)):
+        for status, body, error_type in (
+            (429, b'{}', Retryable),
+            (503, b'{}', Retryable),
+            (403, b'{"code":50001}', DiscordError),
+            (404, b'{"code":10007}', DiscordError),
+        ):
             with self.subTest(status=status), \
-                 patch('adapters.outbound.discord.transport.request', return_value=(status, b'{"code":10004}')), \
+                 patch('adapters.outbound.discord.transport.request', return_value=(status, body)), \
                  self.assertRaises(error_type):
                 client.guild_member(SOURCE, AUTHOR)
 
@@ -139,9 +158,9 @@ class GatchaProtocolTests(unittest.TestCase):
         client = Discord('private-token')
         with patch('adapters.outbound.discord.transport.request', return_value=(503, b'{}')):
             with self.assertRaises(UnknownDelivery):
-                client.call('POST', '/channels/x/messages', {'content': 'work'})
+                client.post(job(), {'content': 'work'})
             with self.assertRaises(Retryable):
-                client.call('GET', '/channels/x/messages/y')
+                client.message(CHANNEL, JOB)
 
     def test_webhook_multipart_contains_real_files_without_bot_authorization(self):
         file = {'filename': 'audio.mp3', 'data': b'audio-data'}

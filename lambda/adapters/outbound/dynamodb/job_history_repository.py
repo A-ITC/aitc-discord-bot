@@ -12,6 +12,7 @@ from adapters.outbound.dynamodb.dynamo_repository import DynamoRepository, condi
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from typing import Any
     from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
 
 
@@ -27,11 +28,11 @@ class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
         "completion_status",
     ))
 
-    def _partition(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def _partition(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> str:
         """履歴のパーティションキーを生成する。"""
         raise NotImplementedError
 
-    def _key(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def _key(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> dict[str, str]:
         """対象データの保存キーを生成する。"""
         identity = history_identity(job)
         return {
@@ -39,10 +40,10 @@ class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
             "SK": f"{identity.timestamp_ms:016d}|{identity.job_id}",
         }
 
-    def _metadata(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def _metadata(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> dict[str, object]:
         """履歴に保存する識別情報を組み立てる。"""
         identity = history_identity(job)
-        metadata = {
+        metadata: dict[str, object] = {
             "job_id": identity.job_id,
             "action": {
                 "command": identity.action.command,
@@ -61,7 +62,7 @@ class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
         key = self._key(job)
         return self._get(key["PK"], key["SK"])
 
-    def _update_request(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody, **values: object):
+    def _update_request(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody, **values: object) -> dict[str, Any]:
         """更新可能な属性を検証して更新要求を生成する。"""
         if values.keys() - self._UPDATE_FIELDS:
             raise ValueError("Unsupported history attributes")
@@ -80,7 +81,7 @@ class JobHistoryRepository[T: JobHistory](DynamoRepository[T]):
             ExpressionAttributeValues={f":v{i}": value for i, value in enumerate(values.values())},
         )
 
-    def update(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody, **values: object):
+    def update(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody, **values: object) -> None:
         """指定ジョブの履歴属性を更新する。"""
         self._table.update_item(**self._update_request(job, **values))
 

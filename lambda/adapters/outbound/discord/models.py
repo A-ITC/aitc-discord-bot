@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
 
-def original_post(message: Mapping[str, Any]):
+def original_post(message: Mapping[str, Any]) -> OriginalPost:
     """Discordの応答を元投稿の値へ変換する。"""
     author = message["author"]
     posted_at = datetime.fromisoformat(message["timestamp"])

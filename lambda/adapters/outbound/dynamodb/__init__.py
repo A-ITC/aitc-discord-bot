@@ -20,7 +20,7 @@ class GatchaRepositories:
     """gatchaで使用する種別ごとのRepositoryを組み立てる。
     一つのDynamoDBテーブルを各Repositoryへ共有する。
     ジョブの履歴識別情報から、投稿履歴とコマンド履歴を選択する。"""
-    def __init__(self, *, table: Any):
+    def __init__(self, *, table: Any) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self.sources = SourceChannelRepository(table=table)
         self.works = WorkRepository(table=table)

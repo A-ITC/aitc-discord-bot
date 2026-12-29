@@ -18,7 +18,7 @@ class DiscordId:
 
     value: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """IDの文字列形式を検証する。"""
         if not self.is_valid(self.value):
             raise InvalidCommand("IDは文字列のDiscord IDを指定してください。")
@@ -33,3 +33,8 @@ class DiscordId:
         """IDから生成時刻をepochミリ秒で復元する。"""
         # 下位22ビットを除き、Discordの基準日時からの経過ミリ秒を取り出す。
         return (int(self.value) >> TIMESTAMP_SHIFT) + DISCORD_EPOCH_MS
+
+    @property
+    def default_avatar_index(self) -> int:
+        """IDの時刻部分から既定アバターの番号を求める。"""
+        return (int(self.value) >> TIMESTAMP_SHIFT) % 6

@@ -4,7 +4,7 @@ import os
 import re
 from dataclasses import dataclass
 from collections.abc import Mapping
-from adapters.inbound.discord.snowflake import is_snowflake
+from domain.value_objects.discord_id import DiscordId
 
 
 @dataclass(frozen=True)
@@ -29,12 +29,12 @@ class Config:
         application_id = env.get("DISCORD_APPLICATION_ID", "")
         public_key = env.get("DISCORD_PUBLIC_KEY", "")
         guild_ids = env.get("ALLOWED_GUILD_IDS", "").split(",")
-        if not is_snowflake(application_id):
+        if not DiscordId.is_valid(application_id):
             raise ValueError("Invalid DISCORD_APPLICATION_ID")
         if not re.fullmatch(r"[0-9a-fA-F]{64}", public_key):
             raise ValueError("Invalid DISCORD_PUBLIC_KEY")
         guild_ids = [item.strip() for item in guild_ids]
-        if not all(is_snowflake(item) for item in guild_ids):
+        if not all(DiscordId.is_valid(item) for item in guild_ids):
             raise ValueError("Invalid ALLOWED_GUILD_IDS")
         return cls(
             application_id, 

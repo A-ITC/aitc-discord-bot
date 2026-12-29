@@ -22,14 +22,14 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
     受付失敗の記録では、ワーカーが処理中または完了した状態を保護する。"""
     _data = staticmethod(slash_commands_history)
 
-    def _partition(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def _partition(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> str:
         """履歴のパーティションキーを生成する。"""
         identity = history_identity(job)
         if identity.is_posting and identity.mode == "AUTO":
             raise ValueError("Automatic posts are not slash commands")
         return f"SLASH_COMMANDS_HISTORY|{identity.guild_id}"
 
-    def _metadata(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def _metadata(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> dict[str, object]:
         """履歴に保存する識別情報を組み立てる。"""
         identity = history_identity(job)
         metadata = super()._metadata(identity)
@@ -49,7 +49,7 @@ class SlashCommandsHistoryRepository(JobHistoryRepository[SlashCommandsHistory])
             status=HistoryStatus.RETRY if retry else HistoryStatus.FAILED, result=result,
             extra_protected=(HistoryStatus.RUNNING, HistoryStatus.SENDING, HistoryStatus.DETAILS_SENDING, HistoryStatus.NOTIFYING))
 
-    def receive(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def receive(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> None:
         """Persist receipt once without resetting a retried interaction's state."""
         try:
             self._table.put_item(Item={

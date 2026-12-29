@@ -28,18 +28,18 @@ class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
     }
 
     @staticmethod
-    def _history_partition(guild_id: str, source_guild_id: str, mode: str):
+    def _history_partition(guild_id: str, source_guild_id: str, mode: str) -> str:
         """配信履歴のパーティションキーを生成する。"""
         return f"GATCHA_HISTORY|{guild_id}|{source_guild_id}|{mode}"
 
-    def _partition(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def _partition(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> str:
         """履歴のパーティションキーを生成する。"""
         identity = history_identity(job)
         if not identity.is_posting:
             raise ValueError("Expected a posting job")
         return self._history_partition(identity.guild_id, identity.source_guild_id, identity.mode)
 
-    def _metadata(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def _metadata(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> dict[str, object]:
         """履歴に保存する識別情報を組み立てる。"""
         metadata = super()._metadata(job)
         metadata.pop("action")
@@ -52,7 +52,7 @@ class GatchaHistoryRepository(JobHistoryRepository[GatchaHistory]):
         return self._query(self._history_partition(guild_id, source_guild_id, mode),
                            latest=limit, status=HistoryStatus.SUCCESS.value)
 
-    def complete_delivery(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody):
+    def complete_delivery(self, job: HistoryIdentity | ExecutionJob | ScheduledMessageBody) -> None:
         # Metadata and execution state share an item; a single update is atomic.
         """配信済みの履歴を成功状態へ確定する。"""
         self._table.update_item(Key=self._key(job), UpdateExpression="SET #s = :done, #result = :result",

@@ -5,25 +5,29 @@ from typing import Any
 from adapters.inbound.discord.command_mapper import flatten_command_data
 from adapters.inbound.discord.dependencies import InteractionDependencies
 from adapters.inbound.discord.intake import slash_command_usecase
-from adapters.inbound.discord.snowflake import snowflake, timestamp_ms
+from adapters.shared.discord.component_type import ComponentType
 from adapters.shared.discord.validation import interaction_token
+from application.dto.command_request import ReplyTarget
 from application.dto.discord_modal_usecase_dto import DiscordModalUseCaseInput
 from application.dto.discord_slash_command_usecase_dto import DiscordSlashCommandUseCaseInput, MailCommandRequest
+from application.messages.discord_interaction_response import EPHEMERAL, InteractionCallbackType
 from application.usecases.discord_modal_usecase import DiscordModalUseCase
 from domain.errors import InvalidCommand
+from domain.value_objects.application_command_type import ApplicationCommandType
+from domain.value_objects.discord_id import DiscordId
 from domain.value_objects.mail import Inquiry, MailCategory, MailDestination
 
 LOGGER = logging.getLogger(__name__)
 
 
-def notice(text: str):
+def notice(text: str) -> dict[str, object]:
     """本人限定でメンションを発生させない即時返信を作る。"""
     # 1. 本人限定の即時返信に案内文を設定し、メンション通知を無効にする。
     return {
-        "type": 4,
+        "type": InteractionCallbackType.CHANNEL_MESSAGE_WITH_SOURCE.value,
         "data": {
             "content": text,
-            "flags": 64,
+            "flags": EPHEMERAL,
             "allowed_mentions": {
                 "parse": [],
             },
@@ -31,21 +35,21 @@ def notice(text: str):
     }
 
 
-def modal(user_id: str, guild_id: str, channel_id: str):
+def modal(user_id: str, guild_id: str, channel_id: str) -> dict[str, object]:
     """実行者と実行元を結び付けた問い合わせモーダルを作る。"""
     # 1. 実行者・サーバー・チャンネルを含む識別子とモーダルの基本情報を設定する。
     return {
-        "type": 9,
+        "type": InteractionCallbackType.MODAL.value,
         "data": {
             "custom_id": f"mail:{user_id}:{guild_id}:{channel_id}",
             "title": "AITCへの問い合わせ",
             "components": [
                 # 2. 問い合わせカテゴリを一つだけ選択する必須項目を作る。
                 {
-                    "type": 18,
+                    "type": ComponentType.LABEL.value,
                     "label": "問い合わせのカテゴリを選択してください",
                     "component": {
-                        "type": 3,
+                        "type": ComponentType.STRING_SELECT.value,
                         "custom_id": "category",
                         "required": True,
                         "min_values": 1,
@@ -58,11 +62,11 @@ def modal(user_id: str, guild_id: str, channel_id: str):
                 },
                 # 3. 共有する送信者情報を案内し、1〜4,000文字の本文入力欄を作る。
                 {
-                    "type": 18,
+                    "type": ComponentType.LABEL.value,
                     "label": "問い合わせの内容を入力してください",
                     "description": "送信者名・ユーザーID・送信元サーバーとチャンネル・送信日時をAITCの問い合わせ先へ共有します。",
                     "component": {
-                        "type": 4,
+                        "type": ComponentType.TEXT_INPUT.value,
                         "custom_id": "body",
                         "style": 2,
                         "required": True,
@@ -75,7 +79,7 @@ def modal(user_id: str, guild_id: str, channel_id: str):
     }
 
 
-def inquiry_input(interaction: dict[str, Any], user_id: str, guild_id: str, channel_id: str):
+def inquiry_input(interaction: dict[str, Any], user_id: str, guild_id: str, channel_id: str) -> Inquiry:
     """モーダルの部品構造と単一カテゴリを検証して問い合わせへ変換する。"""
     # 1. モーダルの識別子が、現在の実行者と実行元に結び付いていることを確認する。
     data = interaction["data"]
@@ -88,7 +92,7 @@ def inquiry_input(interaction: dict[str, Any], user_id: str, guild_id: str, chan
     # 3. 各Label内の部品を識別子で集め、不正な構造や重複した識別子を拒否する。
     components = {}
     for label in labels:
-        if not isinstance(label, dict) or label.get("type") != 18:
+        if not isinstance(label, dict) or label.get("type") != ComponentType.LABEL.value:
             raise InvalidCommand("モーダルの入力形式が不正です。")
         component = label.get("component")
         if not isinstance(component, dict) or component.get("custom_id") in components:
@@ -99,7 +103,12 @@ def inquiry_input(interaction: dict[str, Any], user_id: str, guild_id: str, chan
         raise InvalidCommand("モーダルの入力形式が不正です。")
     category, body = components["category"], components["body"]
     values = category.get("values")
-    if category.get("type") != 3 or body.get("type") != 4 or not isinstance(values, list) or len(values) != 1:
+    if (
+        category.get("type") != ComponentType.STRING_SELECT.value
+        or body.get("type") != ComponentType.TEXT_INPUT.value
+        or not isinstance(values, list)
+        or len(values) != 1
+    ):
         raise InvalidCommand("カテゴリを1つ選択し、本文を入力してください。")
     # 5. 選択値を定義済みの問い合わせカテゴリへ変換する。
     try:
@@ -113,37 +122,42 @@ def inquiry_input(interaction: dict[str, Any], user_id: str, guild_id: str, chan
     if not isinstance(name, str):
         raise InvalidCommand("送信者情報が不正です。")
     # 7. 検証済みの送信者・実行元・日時・カテゴリ・本文から問い合わせを生成する。
-    return Inquiry(snowflake(interaction.get("id")), user_id, name[:100], guild_id, channel_id,
-                   timestamp_ms(interaction["id"]), selected, body.get("value"))
+    interaction_id = DiscordId(interaction.get("id"))
+    return Inquiry(interaction_id.value, user_id, name[:100], guild_id, channel_id,
+                   interaction_id.timestamp_ms, selected, body.get("value"))
 
 
-def _mail_context(interaction: dict[str, Any]):
+def _mail_context(interaction: dict[str, Any]) -> tuple[str, str, str, ReplyTarget]:
     """問い合わせに必要な実行者・実行元と返信先を検証する。"""
     # 1. 実行者・サーバー・チャンネルのIDをDiscordの形式で検証する。
-    user_id = snowflake(interaction["member"].get("user", {}).get("id"))
-    guild_id = snowflake(interaction.get("guild_id"))
-    channel_id = snowflake(interaction.get("channel_id"))
+    user_id = DiscordId(interaction["member"].get("user", {}).get("id")).value
+    guild_id = DiscordId(interaction.get("guild_id")).value
+    channel_id = DiscordId(interaction.get("channel_id")).value
     # 2. Interaction ID・Application ID・Tokenを検証し、返信先情報へまとめる。
-    target = {
-        "id": snowflake(interaction.get("id")),
-        "application_id": snowflake(interaction.get("application_id")),
+    target: ReplyTarget = {
+        "id": DiscordId(interaction.get("id")).value,
+        "application_id": DiscordId(interaction.get("application_id")).value,
         "token": interaction_token(interaction.get("token")),
     }
     return user_id, guild_id, channel_id, target
 
 
-def _mail_command_input(interaction: dict[str, Any]):
+def _mail_command_input(interaction: dict[str, Any]) -> MailCommandRequest:
     """mailコマンドの形式を検証し、表示要求または設定要求へ変換する。"""
     # 1. 実行元と返信先を検証し、コマンドの階層と引数を平坦化する。
     user_id, guild_id, channel_id, target = _mail_context(interaction)
     command = flatten_command_data(interaction["data"])
     # 2. mail sendでは余分な引数や対象IDを拒否し、モーダル表示要求を返す。
     if command["name"] == "mail send":
-        if command["options"] or "target_id" in command or command["type"] != 1:
+        if (
+            command["options"]
+            or "target_id" in command
+            or command["type"] != ApplicationCommandType.CHAT_INPUT.value
+        ):
             raise InvalidCommand("mail sendに引数は指定できません。")
         return MailCommandRequest(target, user_id, guild_id, channel_id, open_modal=True)
     # 3. 表示要求以外はSlash Commandのmail configだけを受け付ける。
-    if command["name"] != "mail config" or command["type"] != 1:
+    if command["name"] != "mail config" or command["type"] != ApplicationCommandType.CHAT_INPUT.value:
         raise InvalidCommand("このmailコマンドは利用できません。")
 
     # 4. 設定引数の不備は仮応答後に通知するため、検証結果を保持する変数を用意する。
@@ -153,7 +167,7 @@ def _mail_command_input(interaction: dict[str, Any]):
         options = command["options"]
         if set(options) != {"guild", "channel"} or "target_id" in command:
             raise InvalidCommand("送信先のguildとchannelを指定してください。")
-        destination = MailDestination(snowflake(options["guild"]), snowflake(options["channel"]))
+        destination = MailDestination(DiscordId(options["guild"]).value, DiscordId(options["channel"]).value)
         # 6. 設定操作の権限確認へ渡すロール情報が配列であることを確認する。
         roles = interaction["member"].get("roles", [])
         if not isinstance(roles, list):
@@ -169,7 +183,7 @@ def _mail_command_input(interaction: dict[str, Any]):
         destination=destination, roles=roles if isinstance(roles, list) else [], failure=failure)
 
 
-def accept_mail_command(interaction: dict[str, Any], dependencies: InteractionDependencies):
+def accept_mail_command(interaction: dict[str, Any], dependencies: InteractionDependencies) -> dict[str, object] | None:
     """mailコマンドをDTOへ変換し、APPLICATION_COMMANDのUsecaseへ渡す。"""
     # 1. mailの受信内容を検証し、Slash Commandの専用DTOへ変換する。
     try:
@@ -187,7 +201,7 @@ def accept_mail_command(interaction: dict[str, Any], dependencies: InteractionDe
     return notice(output.message) if output.message is not None else output.response
 
 
-def accept_modal(interaction: dict[str, Any], dependencies: InteractionDependencies):
+def accept_modal(interaction: dict[str, Any], dependencies: InteractionDependencies) -> dict[str, object] | None:
     """モーダルを検証済みDTOへ変換し、MODAL_SUBMITのUsecaseへ渡す。"""
     # 1. 実行者・実行元・入力項目を検証し、問い合わせをモーダル専用DTOへまとめる。
     try:

@@ -4,7 +4,6 @@ from domain.errors import InvalidCommand
 from domain.strategies.gatcha_timer_config_strategy import GatchaTimerConfigStrategy
 from domain.value_objects.command import CommandContext
 from domain.services.management_authorization import ADMIN_ROLE_ID
-from adapters.inbound.discord.snowflake import SnowflakeValidator
 from tests.support.flat_commands import SOURCE, CHANNEL, FlatCommandFixture
 from tests.support.dependency_rules import assert_inward_dependencies
 import unittest
@@ -13,7 +12,7 @@ import unittest
 class FlatCommandTests(FlatCommandFixture):
     def test_strategy_validates_missing_unknown_type_and_range_before_io(self):
         reader, timers = Mock(), Mock()
-        strategy = GatchaTimerConfigStrategy(timers, reader, SOURCE, frozenset({SOURCE}), SnowflakeValidator())
+        strategy = GatchaTimerConfigStrategy(timers, reader, SOURCE, frozenset({SOURCE}))
         context = CommandContext('job', SOURCE, CHANNEL, 0, 0, 300, (ADMIN_ROLE_ID,))
         valid = {'guild': SOURCE, 'channel': CHANNEL, 'day': 'MON', 'hour': 0}
         invalid = [dict(valid, hour=True), dict(valid, hour='9'), dict(valid, hour=24),

@@ -1,10 +1,12 @@
 """Convert incoming protocol types to value objects without mutating wire data."""
+from typing import Any
+
 from adapters.shared.discord.application_command_type import ApplicationCommandType
 from adapters.shared.discord.command_option_type import CommandOptionType
 from adapters.shared.discord.interaction_type import InteractionType
 
 
-def command_options(options: object):
+def command_options(options: object) -> list[dict[str, Any]]:
     """引数の配列を再帰的にたどり、各typeをCommandOptionTypeへ変換する。"""
     # 1. 引数全体が配列であることを確認し、変換結果の格納先を用意する。
     if not isinstance(options, list):
@@ -28,7 +30,7 @@ def command_options(options: object):
     return result
 
 
-def command_data(data: object):
+def command_data(data: object) -> dict[str, Any]:
     """コマンドのtypeをApplicationCommandTypeへ変換し、引数の型も変換する。"""
     # 1. コマンド情報の形式を確認し、typeをEnumへ変換したコピーを作る。
     if not isinstance(data, dict):
@@ -46,7 +48,7 @@ def command_data(data: object):
     return converted
 
 
-def interaction_types(interaction: object):
+def interaction_types(interaction: object) -> dict[str, Any]:
     """InteractionのtypeをInteractionTypeへ変換し、必要に応じてdataも変換する。"""
     # 1. 受信内容が辞書であることを確認し、InteractionのtypeをEnumへ変換する。
     if not isinstance(interaction, dict):

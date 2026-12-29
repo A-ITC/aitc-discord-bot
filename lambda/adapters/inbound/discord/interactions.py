@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from typing import Any
 
 from application.messages.json_body import load_body, unique_object as _unique_object, reject_constant as _reject_constant
 
@@ -22,7 +23,7 @@ def parse_interaction(body: bytes) -> dict:
     return _typed_interaction(interaction)
 
 
-def _typed_interaction(interaction: object):
+def _typed_interaction(interaction: object) -> dict[str, Any]:
     """種別を変換し、形式不正や過剰な入れ子をHTTP 400のエラーへ変換する。"""
     # 1. Interactionと引数の種別を変換し、変換失敗は境界の入力エラーとして返す。
     try:

@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable
 
 from application.dto.discord_modal_usecase_dto import DiscordModalUseCaseInput, DiscordModalUseCaseOutput
+from application.messages.discord_interaction_response import EPHEMERAL, InteractionCallbackType
 from application.services.send_mail_service import SendMailService
 from domain.errors import InvalidCommand
 from ports.interaction_responder import InteractionResponder
@@ -22,9 +23,9 @@ class DiscordModalUseCase:
         """仮応答後に問い合わせを送信し、結果を元返信へ反映する。"""
         # 初回応答済みなら送信サービスを取得せずに終了する。
         if not self.responder.acknowledge(request.target, {
-            "type": 5,
+            "type": InteractionCallbackType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE.value,
             "data": {
-                "flags": 64,
+                "flags": EPHEMERAL,
             },
         }):
             return DiscordModalUseCaseOutput("already_acknowledged")

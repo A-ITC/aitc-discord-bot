@@ -19,7 +19,7 @@ LOGGER = logging.getLogger(__name__)
 _cold_start = True
 
 
-def lambda_handler(event: dict[str, Any], context: object):
+def lambda_handler(event: dict[str, Any], context: object) -> dict[str, object]:
     """HTTP入力と署名を検証し、Interactionを処理してHTTP応答を返す。"""
     global _cold_start
     # 1. 処理時間の計測を開始し、今回のコールドスタート状態を保存して次回用に更新する。

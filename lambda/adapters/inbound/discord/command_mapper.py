@@ -1,5 +1,6 @@
 """Normalize Discord commands at intake and map flat commands in the worker."""
 from dataclasses import dataclass, field
+from typing import Any
 
 from application.dto.command_request import CommandData
 from application.messages.command_message import CommandMessage
@@ -11,12 +12,12 @@ from domain.value_objects.command import Command
 from domain.value_objects.command_action import CommandAction
 
 
-def _segment(name: object):
+def _segment(name: object) -> str:
     """名前が空白を含まない1〜32文字の文字列であることを検証する。"""
     return CommandMessage.validate_segment(name)
 
 
-def _option_list(options: object):
+def _option_list(options: object) -> list[Any]:
     """引数が25件以内の配列であることを検証する。"""
     # 1. 引数のコンテナ型と件数を確認し、処理可能な配列だけを返す。
     if not isinstance(options, list) or len(options) > 25:
@@ -24,12 +25,12 @@ def _option_list(options: object):
     return options
 
 
-def _option_value(value: object):
+def _option_value(value: object) -> str | int | float | bool:
     """引数値が有限のJSONスカラーであることを検証し、そのまま返す。"""
     return CommandMessage.validate_option_value(value)
 
 
-def flatten_command_data(value: object):
+def flatten_command_data(value: object) -> CommandData:
     """Discordの階層と引数型を検証し、平坦な名前と引数辞書へ変換する。"""
     # 1. コマンド種別をEnumへ変換し、コマンド名と引数配列を検証する。
     data = command_data(value)
@@ -91,7 +92,7 @@ def flatten_command_data(value: object):
     return result
 
 
-def flat_command_data(value: object):
+def flat_command_data(value: object) -> CommandData:
     """平坦なSQSコマンドの形式を検証し、データのコピーを返す。"""
     return CommandMessage.validate_data(value)
 

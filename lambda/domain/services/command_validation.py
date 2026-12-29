@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from domain.errors import InvalidCommand
-from ports.identifier_validator import IdentifierValidator
+from domain.value_objects.discord_id import DiscordId
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
@@ -18,28 +18,28 @@ def option_names(options: Mapping[str, Any], required: Iterable[str] = (), optio
     if not set(required) <= names or names - set(required) - set(optional):
         raise InvalidCommand("コマンド引数が不正です。必要な引数を指定してください。")
 
-def source_guild(value: object, identifiers: IdentifierValidator) -> str:
+def source_guild(value: object) -> str:
     """登録元サーバーのIDを解決して検証する。"""
-    return identifiers.validate(value() if callable(value) else value)
+    return DiscordId(value() if callable(value) else value).value
 
 def selected_source(options: Mapping[str, Any]) -> None:
     """選択された登録元を検証する。"""
     if options.get("server", "aitc") != "aitc":
         raise InvalidCommand("登録元のサーバーはaitcを指定してください。")
 
-def destination_guild(value: object, allowed: Collection[str], identifiers: IdentifierValidator) -> str:
+def destination_guild(value: object, allowed: Collection[str]) -> str:
     """投稿先サーバーが許可されていることを検証する。"""
-    guild = identifiers.validate(value)
+    guild = DiscordId(value).value
     if guild not in allowed:
         raise InvalidCommand("投稿先は許可済みサーバーから指定してください。")
     return guild
 
-def message_target(options: Mapping[str, Any], context: CommandContext, identifiers: IdentifierValidator) -> str:
+def message_target(options: Mapping[str, Any], context: CommandContext) -> str:
     """メッセージメニューの対象IDを検証する。"""
     if not context.message_menu:
         raise InvalidCommand("メッセージメニューから実行してください。")
     option_names(options, {"message_id"})
-    return identifiers.validate(options["message_id"])
+    return DiscordId(options["message_id"]).value
 
 def text_channel(reader: WorkReader, channel_id: str, guild_id: str) -> ChannelInfo:
     """対象サーバーのテキストチャンネルかを検証する。"""

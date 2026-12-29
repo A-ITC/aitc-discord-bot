@@ -15,11 +15,11 @@ if TYPE_CHECKING:
 class SqsJobQueue:
     """検証済みメッセージを指定キューへ送信する。"""
 
-    def __init__(self, client: Callable[[], BaseClient], *, delay: int | None = 3):
+    def __init__(self, client: Callable[[], BaseClient], *, delay: int | None = 3) -> None:
         """SQSクライアントの取得処理と配信遅延を受け取る。"""
         self.client, self.delay = client, delay
 
-    def enqueue(self, job: CommandMessage | ScheduledMessage):
+    def enqueue(self, job: CommandMessage | ScheduledMessage) -> None:
         """メッセージ自身が生成したJSON本文をSQSへ送信する。"""
         options = {} if self.delay is None else {
             "DelaySeconds": self.delay,

@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dataclasses import dataclass
-from ports.identifier_validator import IdentifierValidator
 from domain.services.command_validation import destination_guild, option_names, require_applied, source_guild
 from domain.services.management_authorization import require_management
 from domain.value_objects.command import CommandArguments
@@ -20,19 +19,18 @@ class GatchaTimerRemoveStrategy:
     timers: TimerStore
     source: object
     guild_ids: frozenset[str]
-    identifiers: IdentifierValidator
     posting = False
 
     def validate(self, options: Mapping[str, Any], context: CommandContext):
         """コマンドの引数と実行条件を検証する。"""
         option_names(options, {"guild"})
-        source = source_guild(self.source, self.identifiers)
+        source = source_guild(self.source)
         require_management(
             guild_id=context.guild_id,
             roles=context.roles,
             management_guild_id=source,
         )
-        return CommandArguments({"guild": destination_guild(options["guild"], self.guild_ids, self.identifiers)}, source)
+        return CommandArguments({"guild": destination_guild(options["guild"], self.guild_ids)}, source)
 
     def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
         """検証済みの入力に従って処理を実行する。"""

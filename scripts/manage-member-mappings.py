@@ -15,7 +15,6 @@ from botocore.exceptions import MissingDependencyException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lambda"))
 from domain.value_objects.member_mapping import MemberMapping
-from adapters.inbound.discord.snowflake import SnowflakeValidator, validate_discord_id
 
 
 def read_mappings(path):
@@ -42,8 +41,7 @@ def read_mappings(path):
                 if not discord_id:
                     continue
                 try:
-                    mapping = MemberMapping(discord_id=discord_id, member_id=member_id,
-                                            identifiers=SnowflakeValidator())
+                    mapping = MemberMapping(discord_id=discord_id, member_id=member_id)
                 except ValueError as error:
                     raise ValueError(f"CSV row {number}: {error}") from None
                 if discord_id in seen:
@@ -67,7 +65,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     mappings = read_mappings(args.csv) if args.csv is not None else []
     if args.delete_discord_id is not None:
-        validate_discord_id(args.delete_discord_id)
+        MemberMapping.validate_discord_id(args.delete_discord_id)
     operation = f"upsert {len(mappings)} mappings" if args.csv is not None else "delete one mapping"
     print(f"Table={args.table_name} Region={args.region} Profile={args.profile}: {operation}")
     if not args.apply:

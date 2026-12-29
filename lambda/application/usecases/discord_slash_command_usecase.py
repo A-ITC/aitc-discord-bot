@@ -9,6 +9,7 @@ from application.dto.discord_slash_command_usecase_dto import (
     DiscordSlashCommandUseCaseOutput,
     MailCommandRequest,
 )
+from application.messages.discord_interaction_response import EPHEMERAL, InteractionCallbackType
 from application.services.command_executor import CommandExecutor
 from application.services.mail_command_service import MailCommandService
 from application.support.time_budget import TimeBudget
@@ -50,11 +51,11 @@ class DiscordSlashCommandUseCase:
         job = request.message
         target = {name: job[name] for name in ("id", "application_id", "token")}
         acknowledgement = {
-            "type": 5,
+            "type": InteractionCallbackType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE.value,
         }
         if not request.public_reply:
             acknowledgement["data"] = {
-                "flags": 64,
+                "flags": EPHEMERAL,
             }
         # AWS依存を解決する前に仮応答を完了する。
         newly_acknowledged = self.responder.acknowledge(target, acknowledgement)
@@ -160,9 +161,9 @@ class DiscordSlashCommandUseCase:
 
         # 設定操作は本人限定の仮応答を完了してから実行する。
         if not self.responder.acknowledge(request.target, {
-            "type": 5,
+            "type": InteractionCallbackType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE.value,
             "data": {
-                "flags": 64,
+                "flags": EPHEMERAL,
             },
         }):
             return DiscordSlashCommandUseCaseOutput(job_id, "already_acknowledged")

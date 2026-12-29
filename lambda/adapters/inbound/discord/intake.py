@@ -15,7 +15,7 @@ from adapters.shared.discord.application_command_type import ApplicationCommandT
 
 
 def accept(interaction: dict[str, Any], config: Config, receipt: dict[str, Any],
-           dependencies: IntakeDependencies):
+           dependencies: IntakeDependencies) -> None:
     """入力を正規化し、仮応答・履歴保存・実行・最終返信を委譲する。"""
     # 1. 受信内容を実行メッセージへ正規化し、形式不正はHTTP 400に変換する。
     try:
@@ -32,7 +32,7 @@ def accept(interaction: dict[str, Any], config: Config, receipt: dict[str, Any],
 
 
 def slash_command_usecase(dependencies: IntakeDependencies, *,
-                         mail_command: Callable[[], MailCommandService] | None = None):
+                         mail_command: Callable[[], MailCommandService] | None = None) -> DiscordSlashCommandUseCase:
     """通常コマンドとmailで共通のUsecaseに必要な依存を渡す。"""
     # 1. 履歴・実行処理・mailの遅延取得と応答先をUsecaseへ注入する。
     return DiscordSlashCommandUseCase(history=dependencies.history, executor=dependencies.executor,

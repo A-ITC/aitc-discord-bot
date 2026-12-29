@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from botocore.exceptions import ClientError
 
 from adapters.outbound.dynamodb.dynamo_repository import DynamoRepository, conditional
-from adapters.inbound.discord.snowflake import snowflake
+from domain.value_objects.discord_id import DiscordId
 from domain.value_objects.mail import MailDestination
 
 if TYPE_CHECKING:
@@ -17,20 +17,20 @@ class MailRepository(DynamoRepository):
     """設定を世代付きで更新し、問い合わせの処理権を一度だけ取得する。"""
 
     @staticmethod
-    def _data(item: Mapping[str, object]):
+    def _data(item: Mapping[str, object]) -> MailDestination:
         """保存された送信先のIDを検証して値オブジェクトへ変換する。"""
-        return MailDestination(snowflake(item["guild_id"]), snowflake(item["channel_id"]))
+        return MailDestination(DiscordId(item["guild_id"]).value, DiscordId(item["channel_id"]).value)
 
-    def destination(self):
+    def destination(self) -> MailDestination | None:
         """環境内で共通の送信先を強い整合性で読む。"""
         return self._get("MAIL_CONFIG", "DESTINATION")
 
-    def configure(self, destination: MailDestination, revision: str):
+    def configure(self, destination: MailDestination, revision: str) -> bool:
         """古い設定操作で上書きされないように保存する。"""
         return self._save_revision("MAIL_CONFIG", "DESTINATION", revision,
                                    guild_id=destination.guild_id, channel_id=destination.channel_id)
 
-    def claim(self, inquiry: Inquiry, destination: MailDestination):
+    def claim(self, inquiry: Inquiry, destination: MailDestination) -> bool:
         """本文や表示名を含めずに送信メタデータを一度だけ作成する。"""
         try:
             self._table.put_item(Item={
@@ -51,7 +51,7 @@ class MailRepository(DynamoRepository):
                 return False
             raise
 
-    def finish(self, interaction_id: str, status: str, message_id: str = ""):
+    def finish(self, interaction_id: str, status: str, message_id: str = "") -> None:
         """本文を含まない処理状態と投稿IDを更新する。"""
         self._table.update_item(Key={
             "PK": "MAIL_HISTORY",
@@ -64,7 +64,7 @@ class MailRepository(DynamoRepository):
                 ":message_id": message_id,
             }, ConditionExpression="attribute_exists(PK)")
 
-    def status(self, interaction_id: str):
+    def status(self, interaction_id: str) -> str:
         """重複したイベントに保存済みの状態を返す。"""
         item = self._table.get_item(Key={
             "PK": "MAIL_HISTORY",

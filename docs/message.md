@@ -340,7 +340,7 @@ SQS の `messageId` と本文の `id` は別の識別子です。前者は SQS �
 | [job_queue.py](../lambda/adapters/outbound/sqs/job_queue.py) | メッセージのJSON本文を使ったSendMessageの呼び出し |
 | [composition.py](../lambda/composition.py) | 送信元ごとの依存生成と送信遅延の指定 |
 | [messages.py](../lambda/adapters/inbound/sqs/messages.py) | コマンド本文の組み立て・平坦な受信形式の検証 |
-| [snowflake.py](../lambda/adapters/inbound/discord/snowflake.py) | ID の形式検証と Interaction ID からの生成時刻の抽出 |
+| [discord_id.py](../lambda/domain/value_objects/discord_id.py) | ID の形式検証と Interaction ID からの生成時刻の抽出 |
 | [scheduled_message.py](../lambda/adapters/inbound/sqs/scheduled_message.py) | 自動投稿メッセージの検証をクラスへ委譲する互換窓口 |
 | [worker_input.py](../lambda/adapters/inbound/sqs/worker_input.py) | メッセージ種別の選択とワーカー入力への変換 |
 | [command_mapper.py](../lambda/adapters/inbound/discord/command_mapper.py) | 受付での階層・型検証と平坦化、ワーカーでの Domain の name・options への変換 |

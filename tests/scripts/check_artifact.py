@@ -13,7 +13,7 @@ def check(path):
         for required in ("composition.py", "adapters/inbound/command_intake_handler.py",
                          "adapters/inbound/command_worker_handler.py", "adapters/inbound/command_scheduler_handler.py",
                          "adapters/inbound/discord/command_mapper.py", "adapters/inbound/sqs/worker_input.py",
-                         "adapters/inbound/discord/snowflake.py", "ports/identifier_validator.py",
+                         "domain/value_objects/discord_id.py",
                          "ports/execution.py", "ports/delivery.py", "domain/value_objects/source_info.py",
                          "adapters/outbound/discord/gateway.py",
                          "adapters/inbound/sqs/scheduled_message.py",

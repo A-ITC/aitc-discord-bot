@@ -23,7 +23,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 | --- | --- |
 | adapters/inbound/*_handler.py | HTTP・SQS・Scheduler の入口、外部イベントの解析、境界の応答 |
 | adapters/inbound/discord/command_mapper.py | 受付でDiscordの階層・引数型を検証してnameを平坦化し、必須のoptions辞書へ変換。HTTP・SQSの共通入力変換でCommandを生成 |
-| adapters/inbound/discord/snowflake.py | Snowflake の形式検証、生成時刻の抽出、既定アバター番号の計算 |
+| domain/value_objects/discord_id.py | Discord ID の形式検証、生成時刻の抽出、既定アバター番号の計算 |
 | adapters/inbound/sqs/worker_input.py | kindでcommand・scheduledを選択して本文を検証し、平坦な利用者コマンドを内部形式へ変換 |
 | application/usecases/ | Interaction Typeごとの受付から最終返信、定時コマンドの起動 |
 | adapters/inbound/scheduler/event_mapper.py | Schedulerの予定時刻を日時へ変換 |
@@ -55,7 +55,7 @@ Discordの入力形式、業務上の操作、実行状態、保存・通信を�
 
 `Command` のフィールドは `name: str` と `options: Mapping[str, Any]` です。例えば `/gatcha timer config` は `name="gatcha timer config"` になります。親・グループ・Leaf・Branch Strategy はありません。各 Strategy は `validate(options, context)` と `execute(arguments, context, execution)` を持ちます。前者は外部 I/O を行わず、必須・未対応引数、値の型・範囲、権限を検証します。後者は実行権の取得後に呼び出します。
 
-Snowflake 固有の正規表現・エポック・ビット演算は `adapters/inbound/discord/snowflake.py` に集約します。Domain と Application は `ports/identifier_validator.py` の契約に依存し、`composition.py` が `SnowflakeValidator` を注入します。`MemberMapping` の検証にもこの契約を使い、検証オブジェクト自体は値オブジェクトの保存項目・比較対象には含めません。
+Discord ID の形式検証と変換は `domain/value_objects/discord_id.py` の `DiscordId` が担当します。`MemberMapping` は `DiscordId.is_valid()` で形式を判定し、対応表の登録・取得・削除で共通のエラー文言を使います。
 
 ログは各モジュールで標準の `logging.getLogger(__name__)` を取得し、`info`・`warning`・`error`・`exception` と `extra` を使って直接記録します。JSON整形とレベル制御はLambdaのLoggingConfigが担当します。[ログと調査手順](diagnostics.md)
 

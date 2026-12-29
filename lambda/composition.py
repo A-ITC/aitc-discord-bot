@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import time
 from functools import cache
 from adapters import aws_runtime as runtime
+from domain.value_objects.discord_id import DiscordId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Sequence
@@ -45,9 +46,8 @@ def interaction_dependencies(*, remaining_millis: Callable[[], int] | None = Non
         import os
         from application.services.mail_command_service import MailCommandService
         from adapters.inbound.discord.mail import modal
-        from adapters.inbound.discord.snowflake import snowflake
         return MailCommandService(infrastructure()[0].mail, LazyDependency(mail_gateway),
-            lambda: snowflake(os.environ.get("GATCHA_SOURCE_GUILD_ID")),
+            lambda: DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value,
             os.environ["ALLOWED_GUILD_IDS"].split(","), render_modal=modal)
     def send_mail():
         """モーダル入力から問い合わせ送信へ接続する。"""
@@ -135,11 +135,10 @@ def build_delivery(
     from application.services.work_preparer import WorkPreparer
     from adapters.outbound.discord.presenters.gatcha_result import build_gatcha_result_payload
     from adapters.outbound.discord.gateway import DiscordWorkReader, DiscordWorkPublisher
-    from adapters.inbound.discord.snowflake import SnowflakeValidator
     return DeliveryService(sources=repositories.sources, works=repositories.works, timers=repositories.timers,
         history=repositories.gatcha_history, locks=repositories.delivery_locks,
-        preparer=WorkPreparer(DiscordWorkReader(discord), lookup, profile_base, renderer=build_gatcha_result_payload,
-                             identifiers=SnowflakeValidator()), publisher=DiscordWorkPublisher(discord),
+        preparer=WorkPreparer(DiscordWorkReader(discord), lookup, profile_base, renderer=build_gatcha_result_payload),
+        publisher=DiscordWorkPublisher(discord),
         guild_ids=guild_ids, clock=clock, choose_work=choose_work or choose,
         budget_factory=lambda: TimeBudget(remaining_millis=remaining_millis))
 
@@ -164,7 +163,6 @@ def command_dispatcher(
 ):
     """コマンド名に対応するStrategyを組み立てる。"""
     from adapters.outbound.discord.gateway import DiscordWorkReader
-    from adapters.inbound.discord.snowflake import SnowflakeValidator
     from domain.strategies.command_dispatcher import CommandDispatcher
     from domain.strategies.ping_strategy import PingStrategy
     from domain.strategies.zako_strategy import ZakoStrategy
@@ -181,19 +179,18 @@ def command_dispatcher(
     sources = LazyDependency(lambda: repositories.sources)
     works = LazyDependency(lambda: repositories.works)
     timers = LazyDependency(lambda: repositories.timers)
-    identifiers = SnowflakeValidator()
     reader = DiscordWorkReader(discord)
     return CommandDispatcher({
         "ping": PingStrategy(),
         "zako": ZakoStrategy(),
         "homeru": HomeruStrategy(),
-        "gatcha draw": GatchaDrawStrategy(delivery, source_guild, identifiers),
-        "gatcha channel add": GatchaChannelAddStrategy(sources, reader, source_guild, identifiers),
-        "gatcha channel remove": GatchaChannelRemoveStrategy(sources, reader, source_guild, identifiers),
-        "gatcha timer config": GatchaTimerConfigStrategy(timers, reader, source_guild, frozenset(guild_ids), identifiers),
-        "gatcha timer remove": GatchaTimerRemoveStrategy(timers, source_guild, frozenset(guild_ids), identifiers),
-        "gatcha register": GatchaRegisterStrategy(sources, works, reader, source_guild, identifiers),
-        "gatcha remove": GatchaRemoveStrategy(works, reader, source_guild, identifiers),
+        "gatcha draw": GatchaDrawStrategy(delivery, source_guild),
+        "gatcha channel add": GatchaChannelAddStrategy(sources, reader, source_guild),
+        "gatcha channel remove": GatchaChannelRemoveStrategy(sources, reader, source_guild),
+        "gatcha timer config": GatchaTimerConfigStrategy(timers, reader, source_guild, frozenset(guild_ids)),
+        "gatcha timer remove": GatchaTimerRemoveStrategy(timers, source_guild, frozenset(guild_ids)),
+        "gatcha register": GatchaRegisterStrategy(sources, works, reader, source_guild),
+        "gatcha remove": GatchaRemoveStrategy(works, reader, source_guild),
     })
 
 
@@ -215,14 +212,13 @@ def execution_service(
     from adapters.outbound.discord.transport import Discord
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
     from adapters.outbound.discord.presenters.zako_result import prepare_zako_reply
-    from adapters.inbound.discord.snowflake import snowflake
 
     def bot_discord():
         from adapters.outbound.ssm.bot_token_provider import bot_token
         return Discord(bot_token(session))
 
     discord = LazyDependency(bot_discord)
-    source = lambda: snowflake(os.environ.get("GATCHA_SOURCE_GUILD_ID"))
+    source = lambda: DiscordId(os.environ.get("GATCHA_SOURCE_GUILD_ID")).value
     def delivery_service():
         _, profile = runtime.settings()
         return build_delivery(repositories, discord, LazyDependency(runtime.member_mappings),

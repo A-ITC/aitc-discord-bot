@@ -77,7 +77,6 @@ from tests.support.diagnostics import JOB, sqs_record, RecoveryLoggingFixture
 from botocore.exceptions import ClientError
 from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
 from domain.value_objects.member_mapping import MemberMapping
-from adapters.inbound.discord.snowflake import SnowflakeValidator
 from adapters.inbound.discord.history import message_identity, history_job
 from tests.support.fake_dynamodb import MemoryTable
 from tests.support.gatcha_components_v2 import (
@@ -839,7 +838,7 @@ class GatchaDeliveryTests(gatcha_DeliveryFixture):
         process(self.service, job(source_guild_id=other_source))
         history = self.history(source=other_source)[0]
         self.assertEqual(history['message_id'], identifier)
-        self.assertEqual(history['source_url'], source_url(other_source, gatcha_CHANNEL, identifier, SnowflakeValidator()))
+        self.assertEqual(history['source_url'], source_url(other_source, gatcha_CHANNEL, identifier))
         self.discord.guild_member.assert_called_once_with(other_source, AUTHOR)
         heading = self.discord.reply.call_args.args[1]['components'][0]['components'][0]['components'][0]['content']
         self.assertEqual(heading, f'# ✉️ AITC 作品ランダムガチャ 🎲\n🎲ガチャ結果\naliceさん (<@{AUTHOR}>) からの投稿\n'
@@ -889,7 +888,7 @@ class GatchaDeliveryTests(gatcha_DeliveryFixture):
         self.assertEqual(record['SK'], f'{architecture_regressions_NOW * 1000:016d}|job1')
         self.assertEqual(record['posted_timestamp_ms'], (architecture_regressions_NOW + 30) * 1000)
         self.assertEqual(record['source_channel_id'], gatcha_CHANNEL)
-        self.assertEqual(record['source_url'], source_url(SOURCE, gatcha_CHANNEL, identifier, SnowflakeValidator()))
+        self.assertEqual(record['source_url'], source_url(SOURCE, gatcha_CHANNEL, identifier))
         self.assertEqual(record['status'], 'SUCCESS')
         self.assertNotIn('history', record)
         self.assertNotIn('token', record)
@@ -1086,7 +1085,7 @@ class GatchaDeliveryTests(gatcha_DeliveryFixture):
         add_work(self.store)
         master = MemoryTable()
         repository = MemberMappingRepository(table=master)
-        repository.save(MemberMapping(AUTHOR, 'alice', SnowflakeValidator()))
+        repository.save(MemberMapping(AUTHOR, 'alice'))
         self.service.delivery.preparer.lookup = repository
         with patch.object(master, 'get_item', side_effect=ClientError({'Error': {'Code': 'AccessDeniedException'}}, 'GetItem')):
             with self.assertRaises(ClientError):

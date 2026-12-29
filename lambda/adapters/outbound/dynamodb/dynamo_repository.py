@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from typing import Any
 
 
-def conditional(error: BaseException):
+def conditional(error: BaseException) -> bool:
     """条件付き更新の競合による例外かを判定する。"""
     return isinstance(error, ClientError) and error.response["Error"]["Code"] == "ConditionalCheckFailedException"
 
@@ -20,7 +20,7 @@ class DynamoRepository[T]:
     """DynamoDBを利用するRepositoryの共通操作を提供する。
     強い整合性の取得・ページング付きQuery・世代付き保存を扱う。
     具体的なキーと値への変換は派生Repositoryが担当する。"""
-    def __init__(self, *, table: Any):
+    def __init__(self, *, table: Any) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self._table = table
 
@@ -67,7 +67,7 @@ class DynamoRepository[T]:
                 # Limit counts evaluated items, including failures filtered out above.
                 kwargs["Limit"] = latest - len(result)
 
-    def _save_revision(self, pk: str, sk: str, revision: str, **values: object):
+    def _save_revision(self, pk: str, sk: str, revision: str, **values: object) -> bool:
         """古い世代による上書きを防いで保存する。"""
         revision = str(revision).zfill(20)
         try:

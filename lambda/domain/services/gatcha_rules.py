@@ -8,7 +8,7 @@ from domain.errors import InvalidCommand
 from domain.value_objects.schedule_slot import ScheduleSlot
 from domain.value_objects.weekday import Weekday
 from domain.entities.work import Work
-from ports.identifier_validator import IdentifierValidator
+from domain.value_objects.discord_id import DiscordId
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -50,6 +50,9 @@ def choose(values: Sequence[Work]) -> Work:
     return random.SystemRandom().choice(values)
 
 
-def source_url(guild: str, channel: str, message: str, identifiers: IdentifierValidator) -> str:
+def source_url(guild: str, channel: str, message: str) -> str:
     """元メッセージのURLを生成する。"""
-    return f"https://discord.com/channels/{identifiers.validate(guild)}/{identifiers.validate(channel)}/{identifiers.validate(message)}"
+    guild_id = DiscordId(guild)
+    channel_id = DiscordId(channel)
+    message_id = DiscordId(message)
+    return f"https://discord.com/channels/{guild_id.value}/{channel_id.value}/{message_id.value}"

@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dataclasses import dataclass
-from ports.identifier_validator import IdentifierValidator
 from domain.services.command_validation import option_names, selected_source, source_guild
 from domain.value_objects.command import CommandArguments
 from ports.work_delivery import WorkDelivery
@@ -18,14 +17,13 @@ if TYPE_CHECKING:
 class GatchaDrawStrategy:
     delivery: WorkDelivery
     source: object
-    identifiers: IdentifierValidator
     posting = True
 
     def validate(self, options: Mapping[str, Any], context: CommandContext):
         """コマンドの引数と実行条件を検証する。"""
         option_names(options, optional={"server"})
         selected_source(options)
-        return CommandArguments(source_guild_id=source_guild(self.source, self.identifiers))
+        return CommandArguments(source_guild_id=source_guild(self.source))
 
     def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
         """検証済みの入力に従って処理を実行する。"""

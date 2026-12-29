@@ -2,8 +2,10 @@
 import unittest
 from unittest.mock import Mock
 
+from adapters.outbound.discord.errors import DiscordError
 from adapters.outbound.discord.mail_gateway import DiscordMailGateway, REQUIRED_PERMISSIONS, can_post
-from domain.errors import InvalidCommand, UnknownDelivery
+from adapters.outbound.discord.transport import Discord
+from domain.errors import ExternalOperationRejected, InvalidCommand, RejectionReason, UnknownDelivery
 from domain.value_objects.mail import Inquiry, MailCategory, MailDestination
 
 GUILD = "222222222222222222"
@@ -34,21 +36,23 @@ class MailGatewayTests(unittest.TestCase):
             "name": "問い合わせ先",
             "permission_overwrites": [],
         }
-        self.client = Mock()
-        self.client.call.side_effect = lambda method, path, **_: {
-            f"/guilds/{GUILD}": self.guild,
-            f"/channels/{CHANNEL}": self.channel,
-            "/users/@me": {
-                "id": BOT,
-            },
-            f"/guilds/{GUILD}/members/{BOT}": self.member,
-        }[path]
+        self.client = Mock(spec=Discord)
+        self.client.guild.return_value = self.guild
+        self.client.channel.return_value = self.channel
+        self.client.current_user.return_value = {
+            "id": BOT,
+        }
+        self.client.guild_member.return_value = self.member
         self.gateway = DiscordMailGateway(self.client)
         self.destination = MailDestination(GUILD, CHANNEL)
 
     def test_required_permissions_and_channel_type(self):
         """通常テキスト以外や必要な権限の欠落を拒否する。"""
         self.gateway.validate(self.destination)
+        self.client.channel.assert_called_once_with(CHANNEL)
+        self.client.guild.assert_called_once_with(GUILD)
+        self.client.current_user.assert_called_once_with()
+        self.client.guild_member.assert_called_once_with(GUILD, BOT)
         for channel_type in [5, 10, 11, 12, 15, 2]:
             self.channel["type"] = channel_type
             with self.subTest(channel_type=channel_type), self.assertRaises(InvalidCommand):
@@ -58,6 +62,17 @@ class MailGatewayTests(unittest.TestCase):
             self.guild["roles"][0]["permissions"] = str(REQUIRED_PERMISSIONS & ~missing)
             with self.subTest(missing=missing), self.assertRaises(InvalidCommand):
                 self.gateway.validate(self.destination)
+
+    def test_member_fetch_rejection_prevents_permission_validation(self):
+        """Botのメンバー情報が取得できない場合は業務例外へ変換する。"""
+        for status, code, reason in (
+            (403, 50001, RejectionReason.ACCESS_DENIED),
+            (404, 10007, RejectionReason.NOT_FOUND),
+        ):
+            self.client.guild_member.side_effect = DiscordError(status, code)
+            with self.subTest(status=status), self.assertRaises(ExternalOperationRejected) as raised:
+                self.gateway.validate(self.destination)
+            self.assertEqual(raised.exception.reason, reason)
 
     def test_role_union_member_override_and_administrator(self):
         """ロールの許可を和集合にし、個人上書きを最後に適用する。"""

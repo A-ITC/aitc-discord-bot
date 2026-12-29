@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dataclasses import dataclass
-from ports.identifier_validator import IdentifierValidator
 from domain.services.command_validation import option_names, source_guild
 from domain.services.management_authorization import require_management
 from domain.services.source_channel_service import set_source_channel_active
@@ -21,13 +20,12 @@ class GatchaChannelAddStrategy:
     sources: SourceStore
     reader: WorkReader
     source: object
-    identifiers: IdentifierValidator
     posting = False
 
     def validate(self, options: Mapping[str, Any], context: CommandContext):
         """コマンドの引数と実行条件を検証する。"""
         option_names(options)
-        source = source_guild(self.source, self.identifiers)
+        source = source_guild(self.source)
         require_management(
             guild_id=context.guild_id,
             roles=context.roles,

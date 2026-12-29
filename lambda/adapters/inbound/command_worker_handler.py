@@ -17,11 +17,11 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 
-def _redacted_body(job: ExecutionInputJob):
+def _redacted_body(job: ExecutionInputJob) -> object:
     """Snapshot the validated body, masking the token wherever it is repeated."""
     token = job.get("token")
 
-    def redact(value: object):
+    def redact(value: object) -> object:
         """入れ子のデータに含まれる返信Tokenを伏せる。"""
         if isinstance(value, str):
             return value.replace(token, "[REDACTED]") if token else value
@@ -34,7 +34,7 @@ def _redacted_body(job: ExecutionInputJob):
     return redact(job)
 
 
-def lambda_handler(event: dict[str, Any], context: object):
+def lambda_handler(event: dict[str, Any], context: object) -> dict[str, list[dict[str, str]]]:
     """SQSレコードを処理し、再試行が必要なレコードだけを部分失敗として返す。"""
     # 1. SQS イベント全体とレコード一覧の構造、部分失敗の返却に必要なメッセージ ID を確認する。
     if (not isinstance(event, dict) or not isinstance(event.get("Records"), list)

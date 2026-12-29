@@ -2,6 +2,8 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
+from application.messages.discord_interaction_response import InteractionCallbackType
+
 
 @dataclass(frozen=True, slots=True)
 class DiscordPingUseCaseInput:
@@ -15,4 +17,4 @@ class DiscordPingUseCaseInput:
 class DiscordPingUseCaseOutput:
     """HTTP応答の本文へ変換するPONG。HTTPステータスの設定は入口側の責務。"""
 
-    type: Literal[1] = field(default=1, init=False)
+    type: Literal[1] = field(default=InteractionCallbackType.PONG.value, init=False)

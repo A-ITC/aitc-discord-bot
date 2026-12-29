@@ -1,6 +1,6 @@
 """Minimal flat command envelopes. No business interpretation at intake."""
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from adapters.config import Config
 from application.dto.command_request import CommandData, CommandMessageBody
@@ -8,6 +8,9 @@ from application.messages.command_message import CommandMessage
 
 from adapters.inbound.discord.command_mapper import flatten_command_data
 from adapters.inbound.discord.history import history_job
+
+if TYPE_CHECKING:
+    from application.dto.command_execution_dto import CommandExecutionInput
 
 
 def wire_data(value: object) -> CommandData:
@@ -37,7 +40,7 @@ def decode_message(value: object) -> CommandMessageBody:
     return CommandMessage.from_mapping(value).to_mapping()
 
 
-def command_input(job: CommandMessageBody):
+def command_input(job: CommandMessageBody) -> "CommandExecutionInput":
     """検証済みメッセージを共通実行用の入力DTOへ変換する。"""
     # 1. 実行用のDTOとコマンド変換処理を必要になった時点で読み込む。
     from application.dto.command_execution_dto import CommandExecutionInput

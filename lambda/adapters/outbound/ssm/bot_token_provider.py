@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from boto3.session import Session
 
 
-def bot_token(session: Session):
+def bot_token(session: Session) -> str:
     """Botの認証Tokenを取得または検証する。"""
     from botocore.config import Config
     parameter = session.client("ssm", config=Config(connect_timeout=1, read_timeout=2,

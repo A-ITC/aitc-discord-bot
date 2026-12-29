@@ -14,7 +14,7 @@ from composition import scheduler_usecase
 
 LOGGER = logging.getLogger(__name__)
 
-def lambda_handler(event: dict[str, Any], context: object):
+def lambda_handler(event: dict[str, Any], context: object) -> dict[str, int | str]:
     """Schedulerイベントを解析し、自動投稿ジョブを投入する。"""
     try:
         # 1. 登録元サーバー ID と Web プロフィール URL の設定を検証する。
