@@ -1,4 +1,5 @@
 """Request a fresh random reply; no arguments or administrator role required."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,11 @@ class ZakoStrategy:
         option_names(options)
         return CommandArguments()
 
-    def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
+    def execute(
+        self,
+        arguments: CommandArguments,
+        context: CommandContext,
+        execution: CommandExecution,
+    ):
         """検証済みの入力に従って処理を実行する。"""
         return draw()

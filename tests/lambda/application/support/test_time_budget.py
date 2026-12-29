@@ -1,4 +1,5 @@
 """Tests for lambda/application/support/time_budget.py."""
+
 from application.support.time_budget import TimeBudget
 from tests.support.architecture_regressions import ArchitectureRegressionFixture
 from tests.support.dependency_rules import assert_inward_dependencies
@@ -13,7 +14,11 @@ class ArchitectureRegressionTests(ArchitectureRegressionFixture):
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_imports_only_inward_dependencies(self):
-        assert_inward_dependencies(self, 'application/support/time_budget.py', {'adapters', 'botocore', 'boto3', 'composition'})
+        assert_inward_dependencies(
+            self,
+            "application/support/time_budget.py",
+            {"adapters", "botocore", "boto3", "composition"},
+        )
 
 
 class NestedBudgetTests(unittest.TestCase):

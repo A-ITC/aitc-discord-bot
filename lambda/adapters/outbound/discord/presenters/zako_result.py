@@ -1,4 +1,5 @@
 """Display one response and thumbnail in a Section inside a Container."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -20,11 +21,17 @@ def prepare_zako_reply(
     choose_image: Callable[[Sequence[Path]], Path] = random.choice,
 ) -> tuple[dict, tuple]:
     """Use the saved text's category and select an image on each send attempt."""
-    task_root = Path(os.environ.get("LAMBDA_TASK_ROOT", Path(__file__).resolve().parents[5]))
+    task_root = Path(
+        os.environ.get("LAMBDA_TASK_ROOT", Path(__file__).resolve().parents[5])
+    )
     root = Path(image_root) if image_root is not None else task_root / "image" / "zako"
     if text in TYPE_A_TEXTS:
-        images = sorted(path for path in (root / "typeA").iterdir()
-                        if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"})
+        images = sorted(
+            path
+            for path in (root / "typeA").iterdir()
+            if path.is_file()
+            and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+        )
         if not images:
             raise ValueError("No zako typeA images")
         image = choose_image(images)
@@ -36,22 +43,30 @@ def prepare_zako_reply(
     data = image.read_bytes()
     if not data:
         raise ValueError("Empty zako image")
-    return build_zako_result_payload(text, filename), ({"filename": filename, "data": data},)
+    return build_zako_result_payload(text, filename), (
+        {"filename": filename, "data": data},
+    )
 
 
 def build_zako_result_payload(text: str, filename: str) -> dict:
     return {
         "flags": 32768,
         "allowed_mentions": {"parse": []},
-        "components": [{
-            "type": ComponentType.CONTAINER,
-            "components": [{
-                "type": ComponentType.SECTION,
-                "components": [{"type": ComponentType.TEXT_DISPLAY, "content": text}],
-                "accessory": {
-                    "type": ComponentType.THUMBNAIL,
-                    "media": {"url": "attachment://" + filename},
-                },
-            }],
-        }],
+        "components": [
+            {
+                "type": ComponentType.CONTAINER,
+                "components": [
+                    {
+                        "type": ComponentType.SECTION,
+                        "components": [
+                            {"type": ComponentType.TEXT_DISPLAY, "content": text}
+                        ],
+                        "accessory": {
+                            "type": ComponentType.THUMBNAIL,
+                            "media": {"url": "attachment://" + filename},
+                        },
+                    }
+                ],
+            }
+        ],
     }

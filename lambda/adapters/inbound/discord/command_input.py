@@ -1,4 +1,5 @@
 """Minimal flat command envelopes. No business interpretation at intake."""
+
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -19,7 +20,9 @@ def wire_data(value: object) -> CommandData:
     return flatten_command_data(value)
 
 
-def prepare(interaction: dict[str, Any], config: Config, *, now: float | None = None) -> CommandMessageBody:
+def prepare(
+    interaction: dict[str, Any], config: Config, *, now: float | None = None
+) -> CommandMessageBody:
     """Interactionから必要な項目を抽出し、実行期限を含む実行メッセージを作る。"""
     # 1. 履歴用の識別情報を検証し、受付時刻を取得する。
     receipt = history_job(interaction)
@@ -29,10 +32,16 @@ def prepare(interaction: dict[str, Any], config: Config, *, now: float | None = 
     if not isinstance(roles, list):
         raise ValueError("Invalid member roles")
     # 3. ID・Token・引数を正規化し、有効期限付きのメッセージを組み立てて再検証する。
-    return CommandMessage.create(id=receipt["id"], guild_id=receipt["guild_id"],
-        channel_id=receipt["channel_id"], application_id=config.application_id,
-        token=interaction.get("token"), roles=roles, data=wire_data(interaction["data"]),
-        created_at=created).to_mapping()
+    return CommandMessage.create(
+        id=receipt["id"],
+        guild_id=receipt["guild_id"],
+        channel_id=receipt["channel_id"],
+        application_id=config.application_id,
+        token=interaction.get("token"),
+        roles=roles,
+        data=wire_data(interaction["data"]),
+        created_at=created,
+    ).to_mapping()
 
 
 def decode_message(value: object) -> CommandMessageBody:
@@ -45,7 +54,13 @@ def command_input(job: CommandMessageBody) -> "CommandExecutionInput":
     # 1. 実行用のDTOとコマンド変換処理を必要になった時点で読み込む。
     from application.dto.command_execution_dto import CommandExecutionInput
     from adapters.inbound.discord.command_mapper import map_command
+
     # 2. コマンドと検証エラー・監査用操作情報を、共通実行用DTOへまとめる。
     mapped = map_command(job["data"])
-    return CommandExecutionInput(job, mapped.command, failure=mapped.failure,
-                                 message_menu=mapped.message_menu, action=mapped.action)
+    return CommandExecutionInput(
+        job,
+        mapped.command,
+        failure=mapped.failure,
+        message_menu=mapped.message_menu,
+        action=mapped.action,
+    )

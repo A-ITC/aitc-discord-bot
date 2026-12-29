@@ -1,4 +1,5 @@
 """HTTPとSQSで共通の厳密なJSON解析を提供する。"""
+
 import json
 from collections.abc import Iterable
 
@@ -20,4 +21,6 @@ def reject_constant(_: str):
 
 def load_body(body: str | bytes) -> object:
     """重複キーと非有限値を拒否してJSON本文を復元する。"""
-    return json.loads(body, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    return json.loads(
+        body, object_pairs_hook=unique_object, parse_constant=reject_constant
+    )

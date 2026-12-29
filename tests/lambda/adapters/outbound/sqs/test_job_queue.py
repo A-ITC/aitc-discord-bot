@@ -1,4 +1,5 @@
 """生成からSQS送信・受信変換までのメッセージ互換性を検証する。"""
+
 import json
 import os
 import unittest
@@ -18,8 +19,13 @@ class SqsJobQueueTests(unittest.TestCase):
 
     def test_scheduled_message_can_be_sent_and_decoded_without_reply_fields(self):
         """定時投稿の生成結果をSQS本文経由で実行入力へ渡せる。"""
-        message = ScheduledMessage.create(guild_id=DEST, channel_id=CHANNEL, source_guild_id=SOURCE,
-                                          scheduled_at=NOW, timer_version="v1")
+        message = ScheduledMessage.create(
+            guild_id=DEST,
+            channel_id=CHANNEL,
+            source_guild_id=SOURCE,
+            scheduled_at=NOW,
+            timer_version="v1",
+        )
         client = Mock()
         with patch.dict(os.environ, GATCHA_QUEUE_URL="queue-url"):
             SqsJobQueue(lambda: client, delay=None).enqueue(message)

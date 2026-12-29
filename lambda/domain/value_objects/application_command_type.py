@@ -1,4 +1,5 @@
 """アプリケーションコマンドの数値種別を定義する。"""
+
 from domain.value_objects.integer_type import IntegerType
 
 

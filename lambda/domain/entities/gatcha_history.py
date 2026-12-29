@@ -9,6 +9,7 @@ class GatchaHistory(JobHistory):
     """作品の配信結果を表す不変の履歴。
     共通の実行状態に加え、手動・自動の区分と元投稿・配信先の情報を保持する。
     成功時には配信メッセージIDと実際の投稿日時を記録する。"""
+
     mode: Literal["MANUAL", "AUTO"]
     source_channel_id: str | None = None
     message_id: str | None = None

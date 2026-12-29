@@ -7,6 +7,7 @@ class CommandAction:
 
     スラッシュコマンドでは先頭の名前をcommandに、残りの階層をsub_commandに保持する。
     定時投稿ではgatchaとautoを使う。"""
+
     command: str
     # サブコマンドがない操作では空文字列を保持する。
     sub_command: str

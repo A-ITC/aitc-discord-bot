@@ -1,4 +1,5 @@
 """本人向けの初回応答・応答編集を行う契約。"""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,13 @@ class InteractionResponder(Protocol):
         """初回応答を送信し、新たに応答した場合はTrue、応答済みの場合はFalseを返す。"""
         ...
 
-    def reply(self, target: ReplyTarget, payload: dict, *, files: Sequence[dict[str, Any]] = (), timeout: float = 5) -> dict:
+    def reply(
+        self,
+        target: ReplyTarget,
+        payload: dict,
+        *,
+        files: Sequence[dict[str, Any]] = (),
+        timeout: float = 5,
+    ) -> dict:
         """元の応答メッセージを指定した内容と添付ファイルで更新し、更新結果を返す。"""
         ...

@@ -1,4 +1,5 @@
 """DiscordPingUseCaseの接続確認用の入出力を定義する。"""
+
 from dataclasses import dataclass, field
 from typing import Literal
 

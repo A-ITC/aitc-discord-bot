@@ -1,4 +1,5 @@
 """Tests for lambda/adapters/inbound/discord/interaction_types.py."""
+
 import copy
 import json
 from adapters.inbound.discord.interaction_types import interaction_types
@@ -13,4 +14,4 @@ class InteractionTypeParsingTests(InteractionTypeParsingFixture):
         self.assertEqual(interaction_types(parsed), parsed)
         self.assertEqual(raw, before)
         self.assertEqual(json.loads(json.dumps(raw)), before)
-        self.assertIs(type(raw['data']['options'][0]['type']), int)
+        self.assertIs(type(raw["data"]["options"][0]["type"]), int)

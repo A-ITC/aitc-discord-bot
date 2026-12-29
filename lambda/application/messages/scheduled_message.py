@@ -1,4 +1,5 @@
 """定時投稿メッセージの生成・検証・本文変換を集約する。"""
+
 import hashlib
 import json
 from dataclasses import dataclass, fields
@@ -38,19 +39,37 @@ class ScheduledMessage:
             value = getattr(self, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"Invalid scheduled {name}")
-        if not self.created_at <= self.deadline <= self.created_at + self.WINDOW_SECONDS:
+        if (
+            not self.created_at
+            <= self.deadline
+            <= self.created_at + self.WINDOW_SECONDS
+        ):
             raise ValueError("Invalid scheduled deadline")
 
     @classmethod
-    def create(cls, *, guild_id: str, channel_id: str, source_guild_id: str,
-               scheduled_at: int, timer_version: str) -> "ScheduledMessage":
+    def create(
+        cls,
+        *,
+        guild_id: str,
+        channel_id: str,
+        source_guild_id: str,
+        scheduled_at: int,
+        timer_version: str,
+    ) -> "ScheduledMessage":
         """投稿先と予定時刻からID・時刻・期限を生成する。"""
         if type(scheduled_at) is not int or scheduled_at < 0:
             raise ValueError("Invalid scheduled created_at")
         job_id = hashlib.sha256(f"{guild_id}#{scheduled_at}".encode()).hexdigest()[:24]
-        return cls(id=job_id, guild_id=guild_id, channel_id=channel_id, source_guild_id=source_guild_id,
-                   timestamp=scheduled_at * 1000, created_at=scheduled_at,
-                   deadline=scheduled_at + cls.WINDOW_SECONDS, timer_version=timer_version)
+        return cls(
+            id=job_id,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            source_guild_id=source_guild_id,
+            timestamp=scheduled_at * 1000,
+            created_at=scheduled_at,
+            deadline=scheduled_at + cls.WINDOW_SECONDS,
+            timer_version=timer_version,
+        )
 
     @classmethod
     def from_mapping(cls, value: object) -> "ScheduledMessage":
@@ -80,7 +99,10 @@ class ScheduledMessage:
                 "command": self.action.command,
                 "sub_command": self.action.sub_command,
             },
-            **{attribute.name: getattr(self, attribute.name) for attribute in fields(self)},
+            **{
+                attribute.name: getattr(self, attribute.name)
+                for attribute in fields(self)
+            },
         }
 
     def to_json(self) -> str:

@@ -1,4 +1,5 @@
 """Ping has no arguments or gatcha dependencies."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ if TYPE_CHECKING:
     from domain.value_objects.command import CommandContext
     from ports.execution import CommandExecution
 
+
 class PingStrategy:
     posting = False
 
@@ -19,6 +21,11 @@ class PingStrategy:
         option_names(options)
         return CommandArguments()
 
-    def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
+    def execute(
+        self,
+        arguments: CommandArguments,
+        context: CommandContext,
+        execution: CommandExecution,
+    ):
         """検証済みの入力に従って処理を実行する。"""
         return "Pong!"

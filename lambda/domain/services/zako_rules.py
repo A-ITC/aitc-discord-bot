@@ -1,4 +1,5 @@
 """Draw a category and an independent, equally weighted response text."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -33,6 +34,10 @@ TYPE_B_TEXTS = (
 )
 
 
-def draw(*, random_value: Callable[[], float] = random.random, choose: Callable[[Sequence[str]], str] = random.choice) -> str:
+def draw(
+    *,
+    random_value: Callable[[], float] = random.random,
+    choose: Callable[[Sequence[str]], str] = random.choice,
+) -> str:
     """抽選規則に従って返答文を一つ選択する。"""
     return choose(TYPE_A_TEXTS if random_value() <= 0.95 else TYPE_B_TEXTS)

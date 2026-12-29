@@ -1,4 +1,5 @@
 """AITCの管理操作に必要な権限を検証する。"""
+
 from collections.abc import Collection
 
 from domain.errors import InvalidCommand

@@ -1,4 +1,5 @@
 """Expose Lambda's deployment import root during unittest discovery."""
+
 import sys
 from tests.support.paths import LAMBDA
 

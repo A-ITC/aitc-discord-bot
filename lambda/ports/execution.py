@@ -1,4 +1,5 @@
 """実行状態の契約を、通知・配信・ワーカーの利用側ごとに定義する。"""
+
 from typing import Protocol
 
 from domain.entities.job_history import JobHistory
@@ -33,7 +34,9 @@ class DeliveryExecution(Protocol):
         """実行期限を過ぎたジョブを期限切れにする。"""
         ...
 
-    def sending(self, *, source_channel_id: str, message_id: str, source_url: str) -> None:
+    def sending(
+        self, *, source_channel_id: str, message_id: str, source_url: str
+    ) -> None:
         """元投稿のチャンネルID・メッセージID・URLを記録し、送信中にする。"""
         ...
 
@@ -41,7 +44,9 @@ class DeliveryExecution(Protocol):
         """次の作品を準備するために送信中から実行中へ戻す。"""
         ...
 
-    def delivered(self, *, posted_message_id: str, posted_timestamp_ms: int, posted_at: str) -> None:
+    def delivered(
+        self, *, posted_message_id: str, posted_timestamp_ms: int, posted_at: str
+    ) -> None:
         """投稿先のメッセージIDと投稿日時を記録し、配信済みにする。"""
         ...
 
@@ -71,6 +76,8 @@ class CommandExecution(NotificationExecution, DeliveryExecution, Protocol):
         """自動投稿の失敗理由を履歴に記録する。"""
         ...
 
-    def begin_notification(self, text: str, status: HistoryStatus, *, result: str) -> None:
+    def begin_notification(
+        self, text: str, status: HistoryStatus, *, result: str
+    ) -> None:
         """通知本文と処理結果を保存し、ジョブを通知待ちにする。"""
         ...

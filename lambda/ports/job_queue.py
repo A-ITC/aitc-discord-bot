@@ -1,4 +1,5 @@
 """検証済みメッセージの投入契約。キューURL・配信遅延は実装側の設定。"""
+
 from typing import Protocol
 
 from application.messages.command_message import CommandMessage

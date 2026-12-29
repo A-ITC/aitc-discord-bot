@@ -6,6 +6,7 @@
 # ]
 # ///
 """Validate/import the bot's master mappings, or remove one Discord mapping."""
+
 import argparse
 import csv
 from pathlib import Path
@@ -31,11 +32,18 @@ def read_mappings(path):
                 continue
             if None in row:
                 raise ValueError(f"CSV row {number} has too many fields")
-            discord_ids = [(row.get(column) or "").strip() for column in ("discordId", "discordId2")]
+            discord_ids = [
+                (row.get(column) or "").strip()
+                for column in ("discordId", "discordId2")
+            ]
             if not any(discord_ids):
                 continue
             member_id = (row.get("memberId") or row.get("id") or "").strip()
-            if row.get("memberId") and row.get("id") and row["memberId"].strip() != row["id"].strip():
+            if (
+                row.get("memberId")
+                and row.get("id")
+                and row["memberId"].strip() != row["id"].strip()
+            ):
                 raise ValueError(f"CSV row {number}: memberId and id disagree")
             for discord_id in discord_ids:
                 if not discord_id:
@@ -66,17 +74,30 @@ def main(argv=None):
     mappings = read_mappings(args.csv) if args.csv is not None else []
     if args.delete_discord_id is not None:
         MemberMapping.validate_discord_id(args.delete_discord_id)
-    operation = f"upsert {len(mappings)} mappings" if args.csv is not None else "delete one mapping"
-    print(f"Table={args.table_name} Region={args.region} Profile={args.profile}: {operation}")
+    operation = (
+        f"upsert {len(mappings)} mappings"
+        if args.csv is not None
+        else "delete one mapping"
+    )
+    print(
+        f"Table={args.table_name} Region={args.region} Profile={args.profile}: {operation}"
+    )
     if not args.apply:
         print("Validation complete. No writes. Add --apply to apply this operation.")
         return
     import boto3
     from botocore.config import Config
-    from adapters.outbound.dynamodb.member_mapping_repository import MemberMappingRepository
+    from adapters.outbound.dynamodb.member_mapping_repository import (
+        MemberMappingRepository,
+    )
+
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
-    table = session.resource("dynamodb", config=Config(
-        connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 3})).Table(args.table_name)
+    table = session.resource(
+        "dynamodb",
+        config=Config(
+            connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 3}
+        ),
+    ).Table(args.table_name)
     repository = MemberMappingRepository(table=table)
     if args.csv is not None:
         for mapping in mappings:
@@ -90,8 +111,11 @@ def cli(argv=None):
     try:
         main(argv)
     except MissingDependencyException:
-        print("Mapping operation failed: MissingDependencyException. AWS login credentials require "
-              "AWS CRT (awscrt). Run this script with uv run and its boto3[crt] inline dependency.", file=sys.stderr)
+        print(
+            "Mapping operation failed: MissingDependencyException. AWS login credentials require "
+            "AWS CRT (awscrt). Run this script with uv run and its boto3[crt] inline dependency.",
+            file=sys.stderr,
+        )
         return 1
     except ValueError as error:
         print(str(error), file=sys.stderr)

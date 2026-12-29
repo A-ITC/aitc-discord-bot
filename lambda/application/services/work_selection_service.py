@@ -1,4 +1,5 @@
 """配信ごとに作品の抽選候補を取得・選択・除外する。"""
+
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -44,9 +45,13 @@ def load_selection(
     return WorkSelection(source_guild_id, channels, registered, recent)
 
 
-def select_work(selection: WorkSelection, choose_work: Callable[[Sequence[Work]], Work]) -> Work:
+def select_work(
+    selection: WorkSelection, choose_work: Callable[[Sequence[Work]], Work]
+) -> Work:
     """現在の候補から次に配信を試す作品を選ぶ。"""
-    choices = candidates(selection.works, selection.channels, selection.recent, selection.skipped)
+    choices = candidates(
+        selection.works, selection.channels, selection.recent, selection.skipped
+    )
     if not choices:
         raise InvalidCommand("現在配信できる登録作品がありません。")
     return choose_work(choices)

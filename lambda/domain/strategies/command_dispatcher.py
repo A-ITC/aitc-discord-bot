@@ -1,7 +1,9 @@
 """Select a peer strategy by exact command name, without prefix matching."""
+
 from collections.abc import Mapping
 from domain.errors import UnsupportedCommand
 from .strategy import Strategy
+
 
 class CommandDispatcher:
     def __init__(self, strategies: Mapping[str, Strategy]):

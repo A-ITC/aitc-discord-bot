@@ -1,9 +1,15 @@
 """Validate the destination and stop automatic posting."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dataclasses import dataclass
-from domain.services.command_validation import destination_guild, option_names, require_applied, source_guild
+from domain.services.command_validation import (
+    destination_guild,
+    option_names,
+    require_applied,
+    source_guild,
+)
 from domain.services.management_authorization import require_management
 from domain.value_objects.command import CommandArguments
 from ports.gatcha import TimerStore
@@ -13,6 +19,7 @@ if TYPE_CHECKING:
     from typing import Any
     from domain.value_objects.command import CommandContext
     from ports.execution import CommandExecution
+
 
 @dataclass
 class GatchaTimerRemoveStrategy:
@@ -30,9 +37,18 @@ class GatchaTimerRemoveStrategy:
             roles=context.roles,
             management_guild_id=source,
         )
-        return CommandArguments({"guild": destination_guild(options["guild"], self.guild_ids)}, source)
+        return CommandArguments(
+            {"guild": destination_guild(options["guild"], self.guild_ids)}, source
+        )
 
-    def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
+    def execute(
+        self,
+        arguments: CommandArguments,
+        context: CommandContext,
+        execution: CommandExecution,
+    ):
         """検証済みの入力に従って処理を実行する。"""
-        require_applied(self.timers.stop(arguments.values["guild"], revision=context.job_id))
+        require_applied(
+            self.timers.stop(arguments.values["guild"], revision=context.job_id)
+        )
         return "このサーバーの自動投稿を停止しました。"

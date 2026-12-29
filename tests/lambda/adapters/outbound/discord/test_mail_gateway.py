@@ -1,11 +1,21 @@
 """問い合わせ先の権限と投稿内容を検証する。"""
+
 import unittest
 from unittest.mock import Mock
 
 from adapters.outbound.discord.errors import DiscordError
-from adapters.outbound.discord.mail_gateway import DiscordMailGateway, REQUIRED_PERMISSIONS, can_post
+from adapters.outbound.discord.mail_gateway import (
+    DiscordMailGateway,
+    REQUIRED_PERMISSIONS,
+    can_post,
+)
 from adapters.outbound.discord.transport import Discord
-from domain.errors import ExternalOperationRejected, InvalidCommand, RejectionReason, UnknownDelivery
+from domain.errors import (
+    ExternalOperationRejected,
+    InvalidCommand,
+    RejectionReason,
+    UnknownDelivery,
+)
 from domain.value_objects.mail import Inquiry, MailCategory, MailDestination
 
 GUILD = "222222222222222222"
@@ -21,10 +31,12 @@ class MailGatewayTests(unittest.TestCase):
         self.guild = {
             "id": GUILD,
             "name": "送信元サーバー",
-            "roles": [{
-                "id": GUILD,
-                "permissions": str(REQUIRED_PERMISSIONS),
-            }],
+            "roles": [
+                {
+                    "id": GUILD,
+                    "permissions": str(REQUIRED_PERMISSIONS),
+                }
+            ],
         }
         self.member = {
             "roles": [],
@@ -55,7 +67,10 @@ class MailGatewayTests(unittest.TestCase):
         self.client.guild_member.assert_called_once_with(GUILD, BOT)
         for channel_type in [5, 10, 11, 12, 15, 2]:
             self.channel["type"] = channel_type
-            with self.subTest(channel_type=channel_type), self.assertRaises(InvalidCommand):
+            with (
+                self.subTest(channel_type=channel_type),
+                self.assertRaises(InvalidCommand),
+            ):
                 self.gateway.validate(self.destination)
         self.channel["type"] = 0
         for missing in [1 << 10, 1 << 11, 1 << 14]:
@@ -70,7 +85,10 @@ class MailGatewayTests(unittest.TestCase):
             (404, 10007, RejectionReason.NOT_FOUND),
         ):
             self.client.guild_member.side_effect = DiscordError(status, code)
-            with self.subTest(status=status), self.assertRaises(ExternalOperationRejected) as raised:
+            with (
+                self.subTest(status=status),
+                self.assertRaises(ExternalOperationRejected) as raised,
+            ):
                 self.gateway.validate(self.destination)
             self.assertEqual(raised.exception.reason, reason)
 
@@ -92,24 +110,36 @@ class MailGatewayTests(unittest.TestCase):
             },
         ]
         self.assertTrue(can_post(self.guild, self.member, self.channel, BOT))
-        self.channel["permission_overwrites"].append({
-            "type": 1,
-            "id": BOT,
-            "deny": str(1 << 11),
-            "allow": "0",
-        })
+        self.channel["permission_overwrites"].append(
+            {
+                "type": 1,
+                "id": BOT,
+                "deny": str(1 << 11),
+                "allow": "0",
+            }
+        )
         self.assertFalse(can_post(self.guild, self.member, self.channel, BOT))
         self.guild["roles"][0]["permissions"] = "8"
         self.assertTrue(can_post(self.guild, self.member, self.channel, BOT))
 
     def test_one_embed_contains_body_and_context_without_mentions(self):
         """上限の本文と送信者情報を一度の投稿へまとめる。"""
-        inquiry = Inquiry("444444444444444444", "555555555555555555", "送信者", GUILD,
-                          CHANNEL, 123456, MailCategory.OTHER, "あ" * 4000)
+        inquiry = Inquiry(
+            "444444444444444444",
+            "555555555555555555",
+            "送信者",
+            GUILD,
+            CHANNEL,
+            123456,
+            MailCategory.OTHER,
+            "あ" * 4000,
+        )
         self.client.post.return_value = {
             "id": "777777777777777777",
         }
-        self.assertEqual(self.gateway.send(inquiry, self.destination), "777777777777777777")
+        self.assertEqual(
+            self.gateway.send(inquiry, self.destination), "777777777777777777"
+        )
         self.client.post.assert_called_once()
         payload = self.client.post.call_args.args[1]
         self.assertEqual(payload["allowed_mentions"]["parse"], [])

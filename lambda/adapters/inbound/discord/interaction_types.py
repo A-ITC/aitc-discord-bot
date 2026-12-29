@@ -1,4 +1,5 @@
 """Convert incoming protocol types to value objects without mutating wire data."""
+
 from typing import Any
 
 from adapters.shared.discord.application_command_type import ApplicationCommandType
@@ -61,6 +62,9 @@ def interaction_types(interaction: object) -> dict[str, Any]:
     except ValueError:
         raise ValueError("invalid_interaction") from None
     # 2. コマンドと入力候補要求だけは、data内のコマンド種別と引数種別も変換する。
-    if converted["type"] in (InteractionType.APPLICATION_COMMAND, InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE):
+    if converted["type"] in (
+        InteractionType.APPLICATION_COMMAND,
+        InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE,
+    ):
         converted["data"] = command_data(interaction.get("data"))
     return converted

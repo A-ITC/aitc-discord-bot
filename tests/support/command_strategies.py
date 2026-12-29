@@ -1,4 +1,5 @@
 """Shared fixtures for command strategies tests."""
+
 import json
 import unittest
 import tests.support.gatcha as fixtures
@@ -15,11 +16,25 @@ class CommandStrategyFixture(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.fixture = fixture
-        self.service, self.repositories, self.discord = fixture.service, fixture.repositories, fixture.discord
-        self.config = Config(APP, b'0' * 32, frozenset({SOURCE, DEST}))
+        self.service, self.repositories, self.discord = (
+            fixture.service,
+            fixture.repositories,
+            fixture.discord,
+        )
+        self.config = Config(APP, b"0" * 32, frozenset({SOURCE, DEST}))
 
     def message(self, request):
-        return json.loads(json.dumps(prepare(parse_interaction(json.dumps(request).encode()), self.config, now=NOW)))
+        return json.loads(
+            json.dumps(
+                prepare(
+                    parse_interaction(json.dumps(request).encode()),
+                    self.config,
+                    now=NOW,
+                )
+            )
+        )
 
     def history(self, request):
-        return self.repositories.slash_commands_history.find_by_job(history_job(request))
+        return self.repositories.slash_commands_history.find_by_job(
+            history_job(request)
+        )

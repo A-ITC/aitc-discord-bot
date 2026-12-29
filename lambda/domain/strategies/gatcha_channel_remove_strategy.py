@@ -1,4 +1,5 @@
 """Validate and disable the invoking channel as a work source."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
     from typing import Any
     from domain.value_objects.command import CommandContext
     from ports.execution import CommandExecution
+
 
 @dataclass
 class GatchaChannelRemoveStrategy:
@@ -33,7 +35,12 @@ class GatchaChannelRemoveStrategy:
         )
         return CommandArguments(source_guild_id=source)
 
-    def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
+    def execute(
+        self,
+        arguments: CommandArguments,
+        context: CommandContext,
+        execution: CommandExecution,
+    ):
         """検証済みの入力に従って処理を実行する。"""
         set_source_channel_active(
             sources=self.sources,

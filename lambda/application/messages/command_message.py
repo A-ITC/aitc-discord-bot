@@ -1,4 +1,5 @@
 """通常コマンドメッセージの生成・検証・本文変換を集約する。"""
+
 import json
 import math
 import re
@@ -42,8 +43,10 @@ class CommandMessage:
                 raise ValueError("Invalid command time")
         if self.timestamp != DiscordId(self.id).timestamp_ms:
             raise ValueError("Invalid interaction timestamp")
-        if self.deadline > min(self.created_at + self.WINDOW_SECONDS,
-                               self.timestamp // 1000 + self.WINDOW_SECONDS):
+        if self.deadline > min(
+            self.created_at + self.WINDOW_SECONDS,
+            self.timestamp // 1000 + self.WINDOW_SECONDS,
+        ):
             raise ValueError("Invalid command deadline")
         if not isinstance(self.roles, (list, tuple)):
             raise ValueError("Invalid command roles")
@@ -56,16 +59,36 @@ class CommandMessage:
         object.__setattr__(self, "roles", tuple(self.roles))
 
     @classmethod
-    def create(cls, *, id: str, guild_id: str, channel_id: str, application_id: str,
-               token: str, roles: list[str], data: dict, created_at: int) -> "CommandMessage":
+    def create(
+        cls,
+        *,
+        id: str,
+        guild_id: str,
+        channel_id: str,
+        application_id: str,
+        token: str,
+        roles: list[str],
+        data: dict,
+        created_at: int,
+    ) -> "CommandMessage":
         """抽出済みの受付情報に生成時刻と実行期限を付ける。"""
         if type(created_at) is not int or created_at < 0:
             raise ValueError("Invalid command time")
         timestamp = DiscordId(id).timestamp_ms
-        return cls(id=id, timestamp=timestamp, guild_id=guild_id, channel_id=channel_id,
-                   application_id=application_id, token=token, roles=roles, data=data,
-                   created_at=created_at,
-                   deadline=min(created_at + cls.WINDOW_SECONDS, timestamp // 1000 + cls.WINDOW_SECONDS))
+        return cls(
+            id=id,
+            timestamp=timestamp,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            application_id=application_id,
+            token=token,
+            roles=roles,
+            data=data,
+            created_at=created_at,
+            deadline=min(
+                created_at + cls.WINDOW_SECONDS, timestamp // 1000 + cls.WINDOW_SECONDS
+            ),
+        )
 
     @classmethod
     def from_mapping(cls, value: object) -> "CommandMessage":
@@ -88,7 +111,10 @@ class CommandMessage:
         """実行処理や送信本文へ渡す独立した辞書を返す。"""
         return {
             "kind": self.kind,
-            **{attribute.name: getattr(self, attribute.name) for attribute in fields(self)},
+            **{
+                attribute.name: getattr(self, attribute.name)
+                for attribute in fields(self)
+            },
             "roles": list(self.roles),
             "data": {
                 **self.data,
@@ -103,23 +129,29 @@ class CommandMessage:
     @staticmethod
     def validate_token(value: object) -> str:
         """返信用Tokenの文字列形式を検証する。"""
-        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,256}", value):
+        if not isinstance(value, str) or not re.fullmatch(
+            r"[A-Za-z0-9._-]{1,256}", value
+        ):
             raise InvalidCommand("Interaction Tokenが不正です。")
         return value
 
     @staticmethod
     def validate_segment(name: object) -> str:
         """階層名や引数名が空白を含まない1〜32文字かを検証する。"""
-        if (not isinstance(name, str) or not 1 <= len(name) <= 32
-                or any(character.isspace() for character in name)):
+        if (
+            not isinstance(name, str)
+            or not 1 <= len(name) <= 32
+            or any(character.isspace() for character in name)
+        ):
             raise InvalidCommand("コマンドの階層が不正です。")
         return name
 
     @staticmethod
     def validate_option_value(value: object):
         """引数値が有限のJSONスカラーであることを検証する。"""
-        if (type(value) not in (str, int, float, bool)
-                or (type(value) is float and not math.isfinite(value))):
+        if type(value) not in (str, int, float, bool) or (
+            type(value) is float and not math.isfinite(value)
+        ):
             raise InvalidCommand("引数の型が不正です。")
         return value
 
@@ -132,12 +164,16 @@ class CommandMessage:
             "options",
         } <= set(value):
             raise ValueError("Invalid command data")
-        if set(value) - {
-            "type",
-            "name",
-            "options",
-            "target_id",
-        } or type(value["type"]) is not int:
+        if (
+            set(value)
+            - {
+                "type",
+                "name",
+                "options",
+                "target_id",
+            }
+            or type(value["type"]) is not int
+        ):
             raise ValueError("Unexpected command data")
         # 種別に応じた名前と、平坦な引数辞書を検証する。
         kind, name = Type(value["type"]), value["name"]

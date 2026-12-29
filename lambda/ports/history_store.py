@@ -1,4 +1,5 @@
 """Atomic lease and state persistence, using token-free business identities."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 

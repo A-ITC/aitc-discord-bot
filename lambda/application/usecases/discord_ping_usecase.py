@@ -1,5 +1,9 @@
 """Discordの接続確認用PINGへ、同期的にPONGを返す。"""
-from application.dto.discord_ping_usecase_dto import DiscordPingUseCaseInput, DiscordPingUseCaseOutput
+
+from application.dto.discord_ping_usecase_dto import (
+    DiscordPingUseCaseInput,
+    DiscordPingUseCaseOutput,
+)
 
 
 class DiscordPingUseCase:

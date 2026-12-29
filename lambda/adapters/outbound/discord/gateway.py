@@ -1,9 +1,15 @@
 """Discord RESTの辞書とエラーを、内側のPortの契約へ変換する。"""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from domain.errors import ExternalOperationRejected, RejectionReason, WorkUnavailable
-from domain.value_objects.source_info import ChannelInfo, SourceMessage, MemberInfo, PublishedMessage
+from domain.value_objects.source_info import (
+    ChannelInfo,
+    SourceMessage,
+    MemberInfo,
+    PublishedMessage,
+)
 from .errors import DiscordError
 from .models import original_post
 
@@ -33,15 +39,19 @@ class DiscordWorkReader:
         """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 
-    def _read[T](self, operation: Callable[..., T], *args: Any, message: bool = False) -> T:
+    def _read[T](
+        self, operation: Callable[..., T], *args: Any, message: bool = False
+    ) -> T:
         """外部データを取得し、拒否された場合は業務例外へ変換する。"""
         try:
             return operation(*args)
         except DiscordError as error:
             if error.status in (403, 404):
                 # 対象メッセージの削除を確認できた場合だけ、登録作品を無効化できる。
-                raise WorkUnavailable(deleted=message and error.status == 404 and error.code == 10008,
-                                      reason=rejection(error).reason) from None
+                raise WorkUnavailable(
+                    deleted=message and error.status == 404 and error.code == 10008,
+                    reason=rejection(error).reason,
+                ) from None
             raise rejection(error) from None
 
     def channel(self, channel_id: str) -> ChannelInfo:
@@ -50,7 +60,11 @@ class DiscordWorkReader:
 
     def message(self, channel_id: str, message_id: str) -> SourceMessage:
         data = self._read(self.client.message, channel_id, message_id, message=True)
-        post = original_post(data) if data.get("content") or data.get("attachments") else None
+        post = (
+            original_post(data)
+            if data.get("content") or data.get("attachments")
+            else None
+        )
         return SourceMessage(data["id"], data["channel_id"], post)
 
     def guild_member(self, guild_id: str, user_id: str) -> MemberInfo | None:
@@ -74,7 +88,12 @@ class DiscordWorkPublisher:
         """処理に必要な依存関係と設定を保持する。"""
         self.client = client
 
-    def post(self, job: ExecutionJob | ScheduledMessageBody, payload: dict[str, Any], files: Sequence[dict[str, Any]] = ()) -> PublishedMessage:
+    def post(
+        self,
+        job: ExecutionJob | ScheduledMessageBody,
+        payload: dict[str, Any],
+        files: Sequence[dict[str, Any]] = (),
+    ) -> PublishedMessage:
         """準備済みの内容をチャンネルへ投稿する。"""
         try:
             data = self.client.post(job, payload, files)
@@ -82,7 +101,12 @@ class DiscordWorkPublisher:
             raise rejection(error) from None
         return PublishedMessage(data["id"])
 
-    def reply(self, target: ReplyTarget, payload: dict[str, Any], files: Sequence[dict[str, Any]] = ()) -> PublishedMessage:
+    def reply(
+        self,
+        target: ReplyTarget,
+        payload: dict[str, Any],
+        files: Sequence[dict[str, Any]] = (),
+    ) -> PublishedMessage:
         """元の応答メッセージを更新する。"""
         try:
             data = self.client.reply(target, payload, files)

@@ -1,4 +1,5 @@
 """取得済みのユーザー情報からDiscord表示用の名前とアイコンURLを構築する。"""
+
 import re
 
 from domain.value_objects.discord_id import DiscordId

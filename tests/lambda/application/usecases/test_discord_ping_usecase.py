@@ -1,4 +1,5 @@
 """Tests for lambda/application/usecases/discord_ping_usecase.py."""
+
 import subprocess
 import sys
 import unittest
@@ -16,9 +17,18 @@ class UseCaseDependencyTests(unittest.TestCase):
             "{'boto3', 'botocore', 'cryptography', 'adapters', 'discord_bot', 'composition'} "
             "for name in sys.modules)"
         )
-        subprocess.run([sys.executable, "-c", code, str(LAMBDA)], check=True, capture_output=True, text=True)
+        subprocess.run(
+            [sys.executable, "-c", code, str(LAMBDA)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_imports_only_inward_dependencies(self):
-        assert_inward_dependencies(self, 'application/usecases/discord_ping_usecase.py', {'adapters', 'botocore', 'boto3', 'composition'})
+        assert_inward_dependencies(
+            self,
+            "application/usecases/discord_ping_usecase.py",
+            {"adapters", "botocore", "boto3", "composition"},
+        )

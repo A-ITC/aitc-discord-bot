@@ -1,4 +1,5 @@
 """Discord IDの形式と生成時刻を扱う。"""
+
 import re
 from dataclasses import dataclass
 

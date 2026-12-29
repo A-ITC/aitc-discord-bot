@@ -1,4 +1,5 @@
 """APPLICATION_COMMANDを扱うUsecaseの入出力を定義する。"""
+
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -32,7 +33,14 @@ class DiscordSlashCommandUseCaseOutput:
     """コマンドの処理結果と必要な同期応答を返す。"""
 
     job_id: str
-    status: Literal["completed", "receipt_failed", "incomplete", "modal_opened", "rejected", "already_acknowledged"]
+    status: Literal[
+        "completed",
+        "receipt_failed",
+        "incomplete",
+        "modal_opened",
+        "rejected",
+        "already_acknowledged",
+    ]
     newly_acknowledged: bool = False
     response: dict[str, object] | None = field(default=None, repr=False)
     message: str | None = None

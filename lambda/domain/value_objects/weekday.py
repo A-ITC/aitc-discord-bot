@@ -1,4 +1,5 @@
 """ガチャのタイマー設定で選択する曜日を定義する。"""
+
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -10,10 +11,19 @@ class Weekday:
     """投稿曜日の選択値を表す、検証済みで不変の値。
     MONからSUNだけを受け付け、月曜始まりの曜日番号へ変換する。
     不正な選択値は利用者へ案内可能なInvalidCommandとして拒否する。"""
+
     value: str
 
     # 定時実行で使うdatetime.weekday()の曜日番号に合わせて月曜から並べる。
-    _VALUES: ClassVar[tuple[str, ...]] = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+    _VALUES: ClassVar[tuple[str, ...]] = (
+        "MON",
+        "TUE",
+        "WED",
+        "THU",
+        "FRI",
+        "SAT",
+        "SUN",
+    )
 
     def __post_init__(self):
         """タイマーの曜日が選択肢に含まれることを確認する。"""

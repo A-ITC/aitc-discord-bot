@@ -1,4 +1,5 @@
 """Discordのインタラクション応答に使う種別とフラグを定義する。"""
+
 from typing import Final
 
 from domain.value_objects.integer_type import IntegerType
