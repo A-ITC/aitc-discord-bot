@@ -1,4 +1,5 @@
 """mailコマンドの共通窓口確認と設定を検証する。"""
+
 import unittest
 from unittest.mock import Mock
 
@@ -25,8 +26,9 @@ class MailCommandServiceTests(unittest.TestCase):
         self.store.configure(self.destination, "111111111111111111")
         self.gateway = Mock()
         self.render = Mock()
-        self.service = MailCommandService(self.store, self.gateway, lambda: GUILD, [GUILD],
-                                          render_modal=self.render)
+        self.service = MailCommandService(
+            self.store, self.gateway, lambda: GUILD, [GUILD], render_modal=self.render
+        )
 
     def test_open_modal_checks_destination_without_posting_or_history(self):
         """窓口確認後に表示変換し、Bot通信や送信履歴作成を行わない。"""
@@ -42,15 +44,23 @@ class MailCommandServiceTests(unittest.TestCase):
         for destination in [None, MailDestination(CHANNEL, CHANNEL)]:
             self.service.store = Mock()
             self.service.store.destination.return_value = destination
-            with self.subTest(destination=destination), self.assertRaises(InvalidCommand):
+            with (
+                self.subTest(destination=destination),
+                self.assertRaises(InvalidCommand),
+            ):
                 self.service.open_modal(USER, GUILD, CHANNEL)
         self.render.assert_not_called()
 
     def test_management_is_limited_to_aitc_role_holder(self):
         """指定ロールがない場合や別サーバーでは設定を変更できない。"""
         for guild, roles in [(GUILD, []), (CHANNEL, [ADMIN_ROLE_ID])]:
-            with self.subTest(guild=guild, roles=roles), self.assertRaises(InvalidCommand):
-                self.service.configure(guild, roles, self.destination, "999999999999999999")
+            with (
+                self.subTest(guild=guild, roles=roles),
+                self.assertRaises(InvalidCommand),
+            ):
+                self.service.configure(
+                    guild, roles, self.destination, "999999999999999999"
+                )
         self.gateway.validate.assert_not_called()
         self.assertEqual(self.store.destination(), self.destination)
 
@@ -58,7 +68,10 @@ class MailCommandServiceTests(unittest.TestCase):
         """AITCの管理者が別の許可済みサーバーを送信先に設定できる。"""
         destination = MailDestination("444444444444444444", CHANNEL)
         service = MailCommandService(
-            self.store, self.gateway, lambda: GUILD, [GUILD, destination.guild_id],
+            self.store,
+            self.gateway,
+            lambda: GUILD,
+            [GUILD, destination.guild_id],
             render_modal=self.render,
         )
         service.configure(GUILD, [ADMIN_ROLE_ID], destination, "333333333333333333")
@@ -68,21 +81,35 @@ class MailCommandServiceTests(unittest.TestCase):
     def test_configuration_validates_destination_and_rejects_older_revision(self):
         """検証済みの最新設定を保存し、古い操作による巻き戻しを拒否する。"""
         latest = MailDestination(GUILD, "666666666666666666")
-        self.assertEqual(self.service.configure(GUILD, [ADMIN_ROLE_ID], latest, "333333333333333333"),
-                         "問い合わせ先を設定しました。")
+        self.assertEqual(
+            self.service.configure(
+                GUILD, [ADMIN_ROLE_ID], latest, "333333333333333333"
+            ),
+            "問い合わせ先を設定しました。",
+        )
         self.gateway.validate.assert_called_once_with(latest)
         with self.assertRaises(InvalidCommand):
-            self.service.configure(GUILD, [ADMIN_ROLE_ID], self.destination, "222222222222222222")
+            self.service.configure(
+                GUILD, [ADMIN_ROLE_ID], self.destination, "222222222222222222"
+            )
         self.assertEqual(self.store.destination(), latest)
 
     def test_invalid_destination_is_not_saved(self):
         """許可外のサーバーや投稿権限の不足時は窓口を変更しない。"""
         with self.assertRaises(InvalidCommand):
-            self.service.configure(GUILD, [ADMIN_ROLE_ID], MailDestination(CHANNEL, CHANNEL),
-                                   "333333333333333333")
+            self.service.configure(
+                GUILD,
+                [ADMIN_ROLE_ID],
+                MailDestination(CHANNEL, CHANNEL),
+                "333333333333333333",
+            )
         self.gateway.validate.assert_not_called()
         self.gateway.validate.side_effect = InvalidCommand("投稿権限がありません。")
         with self.assertRaises(InvalidCommand):
-            self.service.configure(GUILD, [ADMIN_ROLE_ID], MailDestination(GUILD, "666666666666666666"),
-                                   "333333333333333333")
+            self.service.configure(
+                GUILD,
+                [ADMIN_ROLE_ID],
+                MailDestination(GUILD, "666666666666666666"),
+                "333333333333333333",
+            )
         self.assertEqual(self.store.destination(), self.destination)

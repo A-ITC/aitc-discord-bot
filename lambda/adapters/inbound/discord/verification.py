@@ -18,13 +18,17 @@ def raw_body(event: dict) -> bytes:
         raise RequestError(400, "invalid_body")
     # 2. Base64またはUTF-8から元の本文バイト列を復元する。
     try:
-        return base64.b64decode(body, validate=True) if encoded else body.encode("utf-8")
+        return (
+            base64.b64decode(body, validate=True) if encoded else body.encode("utf-8")
+        )
     except (UnicodeError, ValueError, binascii.Error):
         # 本文の復元に失敗した場合はHTTP 400として拒否する。
         raise RequestError(400, "invalid_body") from None
 
 
-def verify_request(event: dict, body: bytes, key: Ed25519PublicKey, now: float | None = None) -> None:
+def verify_request(
+    event: dict, body: bytes, key: Ed25519PublicKey, now: float | None = None
+) -> None:
     """Discordの署名とタイムスタンプを検証し、時刻差が300秒を超えたら拒否する。"""
     # 1. 署名検証に必要なHTTPヘッダーが辞書で渡されていることを確認する。
     supplied = event.get("headers")
@@ -43,7 +47,9 @@ def verify_request(event: dict, body: bytes, key: Ed25519PublicKey, now: float |
     # 3. 署名が所定の長さの16進文字列であり、タイムスタンプが数字列であることを確認する。
     signature = headers.get("x-signature-ed25519", "")
     timestamp = headers.get("x-signature-timestamp", "")
-    if not re.fullmatch(r"[0-9a-fA-F]{128}", signature) or not re.fullmatch(r"[0-9]{1,12}", timestamp):
+    if not re.fullmatch(r"[0-9a-fA-F]{128}", signature) or not re.fullmatch(
+        r"[0-9]{1,12}", timestamp
+    ):
         raise RequestError(401, "invalid_signature")
     # 4. タイムスタンプと元の本文を連結し、Discordの公開鍵で署名を検証する。
     try:

@@ -1,4 +1,5 @@
 """タイマーに基づくコマンドの定時投入を検証する。"""
+
 from dataclasses import replace
 from domain.errors import InvalidCommand, Retryable
 from domain.value_objects.schedule_slot import ScheduleSlot
@@ -29,14 +30,19 @@ class CommandSchedulerUseCaseTests(CommandSchedulerUseCaseFixture):
         ):
             with self.subTest(stamp=value):
                 request = CommandSchedulerUseCaseInput(value)
-                with self.assertRaisesRegex(InvalidCommand, "Expected an hourly scheduled_time"):
+                with self.assertRaisesRegex(
+                    InvalidCommand, "Expected an hourly scheduled_time"
+                ):
                     self.usecase.execute(request)
         self.timers.list_active.assert_not_called()
         self.queue.enqueue.assert_not_called()
 
     def test_only_allowed_active_timers_for_jst_slot_are_queued(self):
-        self.timers.list_active.return_value += [replace(self.timer, guild_id="other"),
-            replace(self.timer, active=False), replace(self.timer, slots=(ScheduleSlot(day=0, hour=10),))]
+        self.timers.list_active.return_value += [
+            replace(self.timer, guild_id="other"),
+            replace(self.timer, active=False),
+            replace(self.timer, slots=(ScheduleSlot(day=0, hour=10),)),
+        ]
         output = self.execute()
         self.assertEqual(output.queued, 1)
         message = self.queue.enqueue.call_args.args[0]
@@ -78,15 +84,28 @@ class CommandSchedulerUseCaseTests(CommandSchedulerUseCaseFixture):
 class RecoveryLoggingTests(RecoveryLoggingFixture):
     def test_scheduler_partial_failure_logs_completed_count_and_reraises(self):
         stamp = datetime(2026, 12, 7, tzinfo=timezone.utc)
-        timer = Timer(guild_id=SOURCE, active=True, version="v1", channel_id=CHANNEL,
-                      source_guild_id=SOURCE, slots=(ScheduleSlot(day=0, hour=9),))
+        timer = Timer(
+            guild_id=SOURCE,
+            active=True,
+            version="v1",
+            channel_id=CHANNEL,
+            source_guild_id=SOURCE,
+            slots=(ScheduleSlot(day=0, hour=9),),
+        )
         timers, queue = Mock(), Mock()
         timers.list_active.return_value = [timer, replace(timer, guild_id=DEST)]
         error = RuntimeError("example enqueue failure")
         queue.enqueue.side_effect = [None, error]
-        service = CommandSchedulerUseCase(timers=timers, queue=queue, guild_ids=frozenset({SOURCE, DEST}),
-                                        clock=lambda: stamp.timestamp())
-        with self.assertLogs(level="ERROR") as captured, self.assertRaises(RuntimeError) as caught:
+        service = CommandSchedulerUseCase(
+            timers=timers,
+            queue=queue,
+            guild_ids=frozenset({SOURCE, DEST}),
+            clock=lambda: stamp.timestamp(),
+        )
+        with (
+            self.assertLogs(level="ERROR") as captured,
+            self.assertRaises(RuntimeError) as caught,
+        ):
             service.execute(CommandSchedulerUseCaseInput(stamp))
         self.assertIs(caught.exception, error)
         self.assertEqual(captured.records[0].queued_count, 1)
@@ -99,14 +118,23 @@ class UseCaseDependencyTests(unittest.TestCase):
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]); "
             "from application.usecases.command_scheduler_usecase import CommandSchedulerUseCase; "
-            ''
+            ""
             "assert not any(name.split('.')[0] in "
             "{'boto3', 'botocore', 'cryptography', 'adapters', 'discord_bot', 'composition'} "
             "for name in sys.modules)"
         )
-        subprocess.run([sys.executable, "-c", code, str(LAMBDA)], check=True, capture_output=True, text=True)
+        subprocess.run(
+            [sys.executable, "-c", code, str(LAMBDA)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_imports_only_inward_dependencies(self):
-        assert_inward_dependencies(self, 'application/usecases/command_scheduler_usecase.py', {'adapters', 'botocore', 'boto3', 'composition'})
+        assert_inward_dependencies(
+            self,
+            "application/usecases/command_scheduler_usecase.py",
+            {"adapters", "botocore", "boto3", "composition"},
+        )

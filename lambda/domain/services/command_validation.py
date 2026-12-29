@@ -1,4 +1,5 @@
 """Reusable checks; each strategy chooses its own input contract."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -12,20 +13,28 @@ if TYPE_CHECKING:
     from domain.value_objects.source_info import ChannelInfo
     from ports.gatcha import WorkReader
 
-def option_names(options: Mapping[str, Any], required: Iterable[str] = (), optional: Iterable[str] = ()) -> None:
+
+def option_names(
+    options: Mapping[str, Any],
+    required: Iterable[str] = (),
+    optional: Iterable[str] = (),
+) -> None:
     """指定された引数名の過不足を検証する。"""
     names = set(options)
     if not set(required) <= names or names - set(required) - set(optional):
         raise InvalidCommand("コマンド引数が不正です。必要な引数を指定してください。")
 
+
 def source_guild(value: object) -> str:
     """登録元サーバーのIDを解決して検証する。"""
     return DiscordId(value() if callable(value) else value).value
+
 
 def selected_source(options: Mapping[str, Any]) -> None:
     """選択された登録元を検証する。"""
     if options.get("server", "aitc") != "aitc":
         raise InvalidCommand("登録元のサーバーはaitcを指定してください。")
+
 
 def destination_guild(value: object, allowed: Collection[str]) -> str:
     """投稿先サーバーが許可されていることを検証する。"""
@@ -34,6 +43,7 @@ def destination_guild(value: object, allowed: Collection[str]) -> str:
         raise InvalidCommand("投稿先は許可済みサーバーから指定してください。")
     return guild
 
+
 def message_target(options: Mapping[str, Any], context: CommandContext) -> str:
     """メッセージメニューの対象IDを検証する。"""
     if not context.message_menu:
@@ -41,14 +51,20 @@ def message_target(options: Mapping[str, Any], context: CommandContext) -> str:
     option_names(options, {"message_id"})
     return DiscordId(options["message_id"]).value
 
+
 def text_channel(reader: WorkReader, channel_id: str, guild_id: str) -> ChannelInfo:
     """対象サーバーのテキストチャンネルかを検証する。"""
     channel = reader.channel(channel_id)
     if channel.guild_id != guild_id or not channel.is_text:
-        raise InvalidCommand("対象サーバーのテキストチャンネルを指定してください。スレッドは対象外です。")
+        raise InvalidCommand(
+            "対象サーバーのテキストチャンネルを指定してください。スレッドは対象外です。"
+        )
     return channel
+
 
 def require_applied(applied: bool) -> None:
     """管理操作が適用されたことを確認する。"""
     if not applied:
-        raise InvalidCommand("より新しい管理操作が反映済みのため、この操作は適用しませんでした。")
+        raise InvalidCommand(
+            "より新しい管理操作が反映済みのため、この操作は適用しませんでした。"
+        )

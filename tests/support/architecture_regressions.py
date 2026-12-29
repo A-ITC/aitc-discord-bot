@@ -1,4 +1,5 @@
 """Shared fixtures for architecture regressions tests."""
+
 import unittest
 import tests.support.gatcha as fixtures
 

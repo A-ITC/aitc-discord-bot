@@ -1,4 +1,5 @@
 """問い合わせの保存とDiscord通信の境界を定義する。"""
+
 from typing import Protocol
 
 from domain.value_objects.mail import Inquiry, MailDestination

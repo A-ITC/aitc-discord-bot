@@ -12,6 +12,7 @@ class Config:
     """署名検証と実行先の制限に使う、秘密情報を含まない設定を保持する。
     環境変数から生成する際にApplication ID・公開鍵・許可ギルドを検証する。
     生成した設定は不変とし、HTTP受付処理へまとめて渡す。"""
+
     application_id: str
     public_key: bytes
     guild_ids: frozenset[str]
@@ -19,7 +20,7 @@ class Config:
     @classmethod
     def from_environment(cls, env: Mapping[str, str] | None = None) -> "Config":
         """環境変数から設定を生成する。
-        
+
         Args:
             env: 環境変数の辞書。Noneならos.environを使う。
         Returns:
@@ -36,8 +37,4 @@ class Config:
         guild_ids = [item.strip() for item in guild_ids]
         if not all(DiscordId.is_valid(item) for item in guild_ids):
             raise ValueError("Invalid ALLOWED_GUILD_IDS")
-        return cls(
-            application_id, 
-            bytes.fromhex(public_key), 
-            frozenset(guild_ids)
-        )
+        return cls(application_id, bytes.fromhex(public_key), frozenset(guild_ids))

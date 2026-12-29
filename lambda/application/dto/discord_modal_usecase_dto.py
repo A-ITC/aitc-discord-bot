@@ -1,4 +1,5 @@
 """MODAL_SUBMITを扱うUsecaseの入出力を定義する。"""
+
 from dataclasses import dataclass, field
 from typing import Literal
 

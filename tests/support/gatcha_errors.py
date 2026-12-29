@@ -1,4 +1,5 @@
 """Shared fixtures for gatcha errors tests."""
+
 import unittest
 import tests.support.gatcha as fixtures
 from tests.support.gatcha import add_work

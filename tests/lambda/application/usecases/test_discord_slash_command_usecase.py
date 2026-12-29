@@ -1,7 +1,11 @@
 """APPLICATION_COMMANDの受付と実行を検証する。"""
+
 from dataclasses import replace
 from unittest.mock import Mock
-from application.dto.discord_slash_command_usecase_dto import DiscordSlashCommandUseCaseInput, MailCommandRequest
+from application.dto.discord_slash_command_usecase_dto import (
+    DiscordSlashCommandUseCaseInput,
+    MailCommandRequest,
+)
 from domain.errors import InvalidCommand, Retryable
 from domain.value_objects.mail import MailDestination
 from tests.support.application_usecases import DiscordSlashCommandUseCaseFixture
@@ -16,6 +20,7 @@ class DiscordSlashCommandUseCaseTests(DiscordSlashCommandUseCaseFixture):
     def test_manages_acknowledgement_receipt_execution_and_final_notification(self):
         from tests.support.application_usecases import CommandExecutorFixture
         from domain.value_objects.history_status import HistoryStatus
+
         executor = CommandExecutorFixture()
         executor.setUp()
         executor.events = self.events
@@ -24,8 +29,10 @@ class DiscordSlashCommandUseCaseTests(DiscordSlashCommandUseCaseFixture):
 
         output = self.usecase.execute(self.request)
 
-        self.assertEqual(self.events, ['ack', 'history', 'receive', 'claim', 'operation', 'notify'])
-        self.assertEqual(output.status, 'completed')
+        self.assertEqual(
+            self.events, ["ack", "history", "receive", "claim", "operation", "notify"]
+        )
+        self.assertEqual(output.status, "completed")
         self.assertIs(executor.execution.record.status, HistoryStatus.SUCCESS)
         executor.operation.assert_called_once()
         executor.notifier.send.assert_called_once()
@@ -34,7 +41,9 @@ class DiscordSlashCommandUseCaseTests(DiscordSlashCommandUseCaseFixture):
         output = self.usecase.execute(self.request)
         self.assertEqual(self.events, ["ack", "history", "receive", "execute"])
         self.assertEqual(output.status, "completed")
-        self.service.execute.assert_called_once_with(self.request.command.command, retry_unexpected=False)
+        self.service.execute.assert_called_once_with(
+            self.request.command.command, retry_unexpected=False
+        )
         self.assertNotIn("private-token", repr(self.request))
 
     def test_callback_failure_does_not_resolve_dependencies(self):
@@ -45,8 +54,15 @@ class DiscordSlashCommandUseCaseTests(DiscordSlashCommandUseCaseFixture):
         self.service.execute.assert_not_called()
 
     def test_message_menu_keeps_private_acknowledgement(self):
-        self.usecase.execute(replace(self.request, command=replace(self.request.command, public_reply=False)))
-        self.assertEqual(self.responder.acknowledge.call_args.args[1], {"type": 5, "data": {"flags": 64}})
+        self.usecase.execute(
+            replace(
+                self.request, command=replace(self.request.command, public_reply=False)
+            )
+        )
+        self.assertEqual(
+            self.responder.acknowledge.call_args.args[1],
+            {"type": 5, "data": {"flags": 64}},
+        )
 
     def test_receipt_failure_never_executes(self):
         self.history.receive.side_effect = RuntimeError("storage")
@@ -83,7 +99,9 @@ class DiscordSlashCommandUseCaseTests(DiscordSlashCommandUseCaseFixture):
 
     def test_ambiguous_failure_is_never_retried_or_reported_as_known_failure(self):
         self.service.execute.side_effect = RuntimeError("private-token")
-        with self.assertLogs("application.usecases.discord_slash_command_usecase", "ERROR") as logs:
+        with self.assertLogs(
+            "application.usecases.discord_slash_command_usecase", "ERROR"
+        ) as logs:
             self.assertEqual(self.usecase.execute(self.request).status, "incomplete")
         self.assertNotIn("private-token", str(logs.output))
         self.service.execute.assert_called_once()
@@ -96,21 +114,30 @@ class DiscordSlashCommandUseCaseTests(DiscordSlashCommandUseCaseFixture):
 
     def test_rate_limit_wait_is_respected(self):
         from unittest.mock import Mock
+
         self.usecase.sleep = Mock()
-        self.service.execute.side_effect = [Retryable("rate_limit", retry_after=1), None]
+        self.service.execute.side_effect = [
+            Retryable("rate_limit", retry_after=1),
+            None,
+        ]
         self.assertEqual(self.usecase.execute(self.request).status, "completed")
         self.usecase.sleep.assert_called_once_with(1)
 
     def test_last_rate_limit_does_not_send_immediate_failure_notification(self):
-        self.service.execute.side_effect = [Retryable('read'), Retryable('read'),
-                                           Retryable('rate_limit', retry_after=1)]
-        self.assertEqual(self.usecase.execute(self.request).status, 'incomplete')
+        self.service.execute.side_effect = [
+            Retryable("read"),
+            Retryable("read"),
+            Retryable("rate_limit", retry_after=1),
+        ]
+        self.assertEqual(self.usecase.execute(self.request).status, "incomplete")
         self.assertEqual(self.service.execute.call_count, 3)
 
     def test_low_remaining_time_skips_business_operation(self):
         self.usecase.remaining_millis = lambda: 8000
         self.assertEqual(self.usecase.execute(self.request).status, "completed")
-        self.service.execute.assert_called_once_with(self.request.command.command, exhausted=True, retry_unexpected=False)
+        self.service.execute.assert_called_once_with(
+            self.request.command.command, exhausted=True, retry_unexpected=False
+        )
 
     def test_no_remaining_time_leaves_history_for_recovery(self):
         self.usecase.remaining_millis = lambda: 1000
@@ -125,7 +152,9 @@ class MailCommandTests(DiscordSlashCommandUseCaseFixture):
         """問い合わせ先設定と表示要求用の依存を用意する。"""
         super().setUp()
         self.mail_service = Mock()
-        self.mail_factory = Mock(side_effect=lambda: self.events.append("mail") or self.mail_service)
+        self.mail_factory = Mock(
+            side_effect=lambda: self.events.append("mail") or self.mail_service
+        )
         self.usecase.mail_command = self.mail_factory
         message = self.request.command.message
         self.mail = MailCommandRequest(
@@ -146,7 +175,8 @@ class MailCommandTests(DiscordSlashCommandUseCaseFixture):
         self.assertIs(output.response, self.mail_service.open_modal.return_value)
         self.assertEqual(self.events, ["mail"])
         self.mail_service.open_modal.assert_called_once_with(
-            self.mail.user_id, self.mail.guild_id, self.mail.channel_id)
+            self.mail.user_id, self.mail.guild_id, self.mail.channel_id
+        )
         self.responder.acknowledge.assert_not_called()
         self.factory.assert_not_called()
         self.service.execute.assert_not_called()
@@ -162,22 +192,31 @@ class MailCommandTests(DiscordSlashCommandUseCaseFixture):
     def test_configuration_acknowledges_before_resolving_mail_service(self):
         """本人限定の仮応答後に設定し、元返信で結果を通知する。"""
         destination = MailDestination(self.mail.guild_id, self.mail.channel_id)
-        request = replace(self.mail, open_modal=False, destination=destination, roles=["admin"])
+        request = replace(
+            self.mail, open_modal=False, destination=destination, roles=["admin"]
+        )
         self.mail_service.configure.return_value = "設定しました"
         output = self.usecase.execute(DiscordSlashCommandUseCaseInput(request))
         self.assertEqual(self.events, ["ack", "mail"])
         self.assertEqual(output.status, "completed")
         self.mail_service.configure.assert_called_once_with(
-            request.guild_id, ["admin"], destination, request.target["id"])
-        self.assertEqual(self.responder.acknowledge.call_args.args[1]["data"]["flags"], 64)
-        self.assertEqual(self.responder.reply.call_args.args[1]["content"], "設定しました")
+            request.guild_id, ["admin"], destination, request.target["id"]
+        )
+        self.assertEqual(
+            self.responder.acknowledge.call_args.args[1]["data"]["flags"], 64
+        )
+        self.assertEqual(
+            self.responder.reply.call_args.args[1]["content"], "設定しました"
+        )
         self.factory.assert_not_called()
 
     def test_duplicate_configuration_does_not_resolve_service(self):
         """初回応答済みの設定操作を再適用しない。"""
         self.responder.acknowledge.side_effect = None
         self.responder.acknowledge.return_value = False
-        output = self.usecase.execute(DiscordSlashCommandUseCaseInput(replace(self.mail, open_modal=False)))
+        output = self.usecase.execute(
+            DiscordSlashCommandUseCaseInput(replace(self.mail, open_modal=False))
+        )
         self.assertEqual(output.status, "already_acknowledged")
         self.mail_factory.assert_not_called()
         self.responder.reply.assert_not_called()
@@ -187,7 +226,9 @@ class MailCommandTests(DiscordSlashCommandUseCaseFixture):
         request = replace(self.mail, open_modal=False, failure="引数が不正です")
         self.usecase.execute(DiscordSlashCommandUseCaseInput(request))
         self.assertEqual(self.events, ["ack"])
-        self.assertEqual(self.responder.reply.call_args.args[1]["content"], "引数が不正です")
+        self.assertEqual(
+            self.responder.reply.call_args.args[1]["content"], "引数が不正です"
+        )
         self.mail_factory.assert_not_called()
 
 
@@ -196,14 +237,23 @@ class UseCaseDependencyTests(unittest.TestCase):
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]); "
             "from application.usecases.discord_slash_command_usecase import DiscordSlashCommandUseCase; "
-            ''
+            ""
             "assert not any(name.split('.')[0] in "
             "{'boto3', 'botocore', 'cryptography', 'adapters', 'discord_bot', 'composition'} "
             "for name in sys.modules)"
         )
-        subprocess.run([sys.executable, "-c", code, str(LAMBDA)], check=True, capture_output=True, text=True)
+        subprocess.run(
+            [sys.executable, "-c", code, str(LAMBDA)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_imports_only_inward_dependencies(self):
-        assert_inward_dependencies(self, 'application/usecases/discord_slash_command_usecase.py', {'adapters', 'botocore', 'boto3', 'composition'})
+        assert_inward_dependencies(
+            self,
+            "application/usecases/discord_slash_command_usecase.py",
+            {"adapters", "botocore", "boto3", "composition"},
+        )

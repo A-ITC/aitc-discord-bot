@@ -1,4 +1,5 @@
 """定時コマンドのSchedulerイベントを受け付けるLambda境界。"""
+
 from __future__ import annotations
 
 import logging
@@ -14,14 +15,19 @@ from composition import scheduler_usecase
 
 LOGGER = logging.getLogger(__name__)
 
+
 def lambda_handler(event: dict[str, Any], context: object) -> dict[str, int | str]:
     """Schedulerイベントを解析し、自動投稿ジョブを投入する。"""
     try:
         # 1. 登録元サーバー ID と Web プロフィール URL の設定を検証する。
         runtime.settings()
         # 2. 予定時刻を日時へ変換し、正時判定とジョブ投入をUseCaseへ委ねる。
-        request = CommandSchedulerUseCaseInput(scheduled_timestamp(event.get("scheduled_time")))
-        result = scheduler_usecase(os.environ["ALLOWED_GUILD_IDS"].split(","), clock=time.time).execute(request)
+        request = CommandSchedulerUseCaseInput(
+            scheduled_timestamp(event.get("scheduled_time"))
+        )
+        result = scheduler_usecase(
+            os.environ["ALLOWED_GUILD_IDS"].split(","), clock=time.time
+        ).execute(request)
     except Exception:
         # 初期化・入力解析・投入処理の失敗は例外を記録して再送出し、再試行に委ねる。
         LOGGER.exception("Scheduled posting failed")

@@ -1,4 +1,5 @@
 """Register a selected message through repository and reader ports."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
     from typing import Any
     from domain.value_objects.command import CommandContext
     from ports.execution import CommandExecution
+
 
 @dataclass
 class GatchaRegisterStrategy:
@@ -31,11 +33,19 @@ class GatchaRegisterStrategy:
             roles=context.roles,
             management_guild_id=source,
         )
-        return CommandArguments({
-            "message_id": message_target(options, context),
-        }, source)
+        return CommandArguments(
+            {
+                "message_id": message_target(options, context),
+            },
+            source,
+        )
 
-    def execute(self, arguments: CommandArguments, context: CommandContext, execution: CommandExecution):
+    def execute(
+        self,
+        arguments: CommandArguments,
+        context: CommandContext,
+        execution: CommandExecution,
+    ):
         """検証済みの入力に従って処理を実行する。"""
         register_work(
             sources=self.sources,

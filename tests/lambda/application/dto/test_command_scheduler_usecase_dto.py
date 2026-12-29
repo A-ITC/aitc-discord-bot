@@ -1,4 +1,5 @@
 """定時コマンドUsecaseのDTOを検証する。"""
+
 from datetime import datetime, timezone
 import unittest
 from application.dto.command_scheduler_usecase_dto import CommandSchedulerUseCaseInput
@@ -16,4 +17,8 @@ class CommandSchedulerUseCaseDtoTests(unittest.TestCase):
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_imports_only_inward_dependencies(self):
-        assert_inward_dependencies(self, 'application/dto/command_scheduler_usecase_dto.py', {'adapters', 'botocore', 'boto3', 'composition'})
+        assert_inward_dependencies(
+            self,
+            "application/dto/command_scheduler_usecase_dto.py",
+            {"adapters", "botocore", "boto3", "composition"},
+        )

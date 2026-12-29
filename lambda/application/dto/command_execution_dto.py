@@ -1,4 +1,5 @@
 """HTTP・SQS共通の検証済み入力、Strategyコンテキスト、実行計画と結果。"""
+
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Required, TypedDict

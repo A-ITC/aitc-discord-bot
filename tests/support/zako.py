@@ -1,4 +1,5 @@
 """Small image assets for isolated zako tests; no production assets required."""
+
 import base64
 from pathlib import Path
 

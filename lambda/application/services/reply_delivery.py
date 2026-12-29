@@ -1,4 +1,5 @@
 """Bind a manual draw's reply credentials outside the domain strategy."""
+
 from dataclasses import dataclass, field
 
 from application.dto.reply_target import ReplyTarget

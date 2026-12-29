@@ -8,6 +8,7 @@ class JobHistory:
     """各種履歴で共通する識別情報と実行状態の不変の値。
     実行先・登録元・リース・処理結果・通知の確定先を保持する。
     Repositoryからの取得結果として返し、保存中の状態を読み取り側へ伝える。"""
+
     job_id: str
     timestamp: int
     guild_id: str

@@ -1,4 +1,5 @@
 """メッセージの互換性・不変性とJSON境界を検証する。"""
+
 import json
 import subprocess
 import sys
@@ -37,9 +38,16 @@ class CommandMessageTests(unittest.TestCase):
 
     def test_creation_and_json_round_trip_preserve_the_existing_contract(self):
         """生成した本文が既存形式と一致し、JSONから復元できる。"""
-        message = CommandMessage.create(id=self.body["id"], guild_id=self.body["guild_id"],
-            channel_id=self.body["channel_id"], application_id=self.body["application_id"],
-            token=self.body["token"], roles=[], data=self.body["data"], created_at=self.body["created_at"])
+        message = CommandMessage.create(
+            id=self.body["id"],
+            guild_id=self.body["guild_id"],
+            channel_id=self.body["channel_id"],
+            application_id=self.body["application_id"],
+            token=self.body["token"],
+            roles=[],
+            data=self.body["data"],
+            created_at=self.body["created_at"],
+        )
         self.assertEqual(message.to_mapping(), self.body)
         self.assertEqual(json.loads(message.to_json()), self.body)
         self.assertEqual(CommandMessage.from_json(message.to_json().encode()), message)
@@ -47,9 +55,16 @@ class CommandMessageTests(unittest.TestCase):
 
     def test_creation_limits_deadline_by_interaction_timestamp(self):
         """受付が遅れてもInteractionの生成時刻による期限を維持する。"""
-        message = CommandMessage.create(id=self.body["id"], guild_id=self.body["guild_id"],
-            channel_id=self.body["channel_id"], application_id=self.body["application_id"],
-            token=self.body["token"], roles=[], data=self.body["data"], created_at=self.body["created_at"] + 900)
+        message = CommandMessage.create(
+            id=self.body["id"],
+            guild_id=self.body["guild_id"],
+            channel_id=self.body["channel_id"],
+            application_id=self.body["application_id"],
+            token=self.body["token"],
+            roles=[],
+            data=self.body["data"],
+            created_at=self.body["created_at"] + 900,
+        )
         self.assertEqual(message.deadline, self.body["deadline"])
         self.assertEqual(CommandMessage.from_mapping(message.to_mapping()), message)
 
@@ -87,18 +102,24 @@ class CommandMessageTests(unittest.TestCase):
             "options": {},
             "target_id": "444444444444444444",
         }
-        self.assertEqual(CommandMessage.from_json(json.dumps(self.body)).to_mapping(), self.body)
+        self.assertEqual(
+            CommandMessage.from_json(json.dumps(self.body)).to_mapping(), self.body
+        )
 
     def test_missing_or_extra_attributes_are_rejected(self):
         """全必須属性の欠落と未定義属性を拒否する。"""
         for name in self.body:
             with self.subTest(missing=name), self.assertRaises(ValueError):
-                CommandMessage.from_mapping({key: value for key, value in self.body.items() if key != name})
+                CommandMessage.from_mapping(
+                    {key: value for key, value in self.body.items() if key != name}
+                )
         with self.assertRaises(ValueError):
-            CommandMessage.from_mapping({
-                **self.body,
-                "version": 1,
-            })
+            CommandMessage.from_mapping(
+                {
+                    **self.body,
+                    "version": 1,
+                }
+            )
 
     def test_invalid_values_are_rejected_by_mapping_and_direct_construction(self):
         """直接生成でも型・ID・時刻・平坦な引数の検証を省略しない。"""
@@ -148,19 +169,25 @@ class CommandMessageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     CommandMessage.from_mapping(value)
                 with self.assertRaises(ValueError):
-                    CommandMessage(**{key: item for key, item in value.items() if key != "kind"})
+                    CommandMessage(
+                        **{key: item for key, item in value.items() if key != "kind"}
+                    )
         with self.assertRaises(ValueError):
-            CommandMessage.from_mapping({
-                **self.body,
-                "roles": (),
-            })
+            CommandMessage.from_mapping(
+                {
+                    **self.body,
+                    "roles": (),
+                }
+            )
 
     def test_json_rejects_nested_duplicates_and_nonfinite_numbers(self):
         """入れ子の重複キーや非有限値を解析時に拒否する。"""
         body = json.dumps(self.body)
         invalid = [body.replace('"options": {}', '"options": {"x": 1, "x": 2}')]
-        invalid += [body.replace('"options": {}', f'"options": {{"x": {value}}}')
-                    for value in ("NaN", "Infinity", "-Infinity")]
+        invalid += [
+            body.replace('"options": {}', f'"options": {{"x": {value}}}')
+            for value in ("NaN", "Infinity", "-Infinity")
+        ]
         for value in invalid:
             with self.subTest(body=value), self.assertRaises(ValueError):
                 CommandMessage.from_json(value)
@@ -189,12 +216,18 @@ class ScheduledMessageTests(unittest.TestCase):
 
     def test_creation_and_json_round_trip_preserve_the_existing_contract(self):
         """既存のID・時刻・期限・操作名で生成し、JSONから復元できる。"""
-        message = ScheduledMessage.create(guild_id=self.body["guild_id"], channel_id=self.body["channel_id"],
-            source_guild_id=self.body["source_guild_id"], scheduled_at=self.body["created_at"],
-            timer_version=self.body["timer_version"])
+        message = ScheduledMessage.create(
+            guild_id=self.body["guild_id"],
+            channel_id=self.body["channel_id"],
+            source_guild_id=self.body["source_guild_id"],
+            scheduled_at=self.body["created_at"],
+            timer_version=self.body["timer_version"],
+        )
         self.assertEqual(message.to_mapping(), self.body)
         self.assertEqual(message.action, CommandAction("gatcha", "auto"))
-        self.assertEqual(ScheduledMessage.from_json(message.to_json().encode()), message)
+        self.assertEqual(
+            ScheduledMessage.from_json(message.to_json().encode()), message
+        )
         self.assertEqual(json.loads(message.to_json()), self.body)
 
     def test_message_and_fixed_action_cannot_be_changed(self):
@@ -224,13 +257,17 @@ class ScheduledMessageTests(unittest.TestCase):
         """全必須属性の欠落と返信用属性の混入を拒否する。"""
         for name in self.body:
             with self.subTest(missing=name), self.assertRaises(ValueError):
-                ScheduledMessage.from_mapping({key: value for key, value in self.body.items() if key != name})
+                ScheduledMessage.from_mapping(
+                    {key: value for key, value in self.body.items() if key != name}
+                )
         for name in ("token", "application_id", "roles", "data", "args", "version"):
             with self.subTest(extra=name), self.assertRaises(ValueError):
-                ScheduledMessage.from_mapping({
-                    **self.body,
-                    name: "extra",
-                })
+                ScheduledMessage.from_mapping(
+                    {
+                        **self.body,
+                        name: "extra",
+                    }
+                )
 
     def test_invalid_ids_times_versions_and_actions_are_rejected(self):
         """属性の型・期限の範囲・固定操作の不正を拒否する。"""
@@ -262,23 +299,40 @@ class ScheduledMessageTests(unittest.TestCase):
 
     def test_direct_construction_also_checks_time_constraints(self):
         """直接生成と生成ファクトリーでも不正な時刻を拒否する。"""
-        values = {key: value for key, value in self.body.items() if key not in ("kind", "action")}
+        values = {
+            key: value
+            for key, value in self.body.items()
+            if key not in ("kind", "action")
+        }
         with self.assertRaises(ValueError):
-            ScheduledMessage(**{
-                **values,
-                "deadline": True,
-            })
+            ScheduledMessage(
+                **{
+                    **values,
+                    "deadline": True,
+                }
+            )
         for stamp in (True, -1, 1.0, "1797033600"):
             with self.subTest(stamp=stamp), self.assertRaises(ValueError):
-                ScheduledMessage.create(guild_id=self.body["guild_id"], channel_id=self.body["channel_id"],
-                    source_guild_id=self.body["source_guild_id"], scheduled_at=stamp, timer_version="v1")
+                ScheduledMessage.create(
+                    guild_id=self.body["guild_id"],
+                    channel_id=self.body["channel_id"],
+                    source_guild_id=self.body["source_guild_id"],
+                    scheduled_at=stamp,
+                    timer_version="v1",
+                )
 
     def test_json_rejects_duplicate_fields_and_nonfinite_numbers(self):
         """JSON解析で重複属性と非有限値を拒否する。"""
         body = json.dumps(self.body)
-        invalid = [body.replace('"kind": "scheduled"', '"kind": "scheduled", "kind": "scheduled"')]
-        invalid += [body.replace('"timestamp": 1797033600000', f'"timestamp": {value}')
-                    for value in ("NaN", "Infinity", "-Infinity")]
+        invalid = [
+            body.replace(
+                '"kind": "scheduled"', '"kind": "scheduled", "kind": "scheduled"'
+            )
+        ]
+        invalid += [
+            body.replace('"timestamp": 1797033600000', f'"timestamp": {value}')
+            for value in ("NaN", "Infinity", "-Infinity")
+        ]
         for value in invalid:
             with self.subTest(body=value), self.assertRaises(ValueError):
                 ScheduledMessage.from_json(value)
@@ -296,13 +350,30 @@ class MessageDependencyTests(unittest.TestCase):
             "assert not any(name.split('.')[0] in "
             "{'boto3', 'botocore', 'adapters', 'composition', 'cryptography'} for name in sys.modules)"
         )
-        subprocess.run([sys.executable, "-c", code, str(LAMBDA)], check=True, capture_output=True, text=True)
+        subprocess.run(
+            [sys.executable, "-c", code, str(LAMBDA)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
     def test_imports_only_inward_dependencies(self):
         """メッセージとValueObjectの依存方向を保つ。"""
-        for path in ("application/messages/command_message.py", "application/messages/scheduled_message.py",
-                     "application/messages/json_body.py"):
-            assert_inward_dependencies(self, path, {"adapters", "boto3", "botocore", "composition"})
-        for path in ("domain/value_objects/discord_id.py", "domain/value_objects/application_command_type.py",
-                     "domain/value_objects/integer_type.py"):
-            assert_inward_dependencies(self, path, {"application", "adapters", "boto3", "botocore", "composition"})
+        for path in (
+            "application/messages/command_message.py",
+            "application/messages/scheduled_message.py",
+            "application/messages/json_body.py",
+        ):
+            assert_inward_dependencies(
+                self, path, {"adapters", "boto3", "botocore", "composition"}
+            )
+        for path in (
+            "domain/value_objects/discord_id.py",
+            "domain/value_objects/application_command_type.py",
+            "domain/value_objects/integer_type.py",
+        ):
+            assert_inward_dependencies(
+                self,
+                path,
+                {"application", "adapters", "boto3", "botocore", "composition"},
+            )

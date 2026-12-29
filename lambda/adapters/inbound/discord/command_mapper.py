@@ -1,11 +1,14 @@
 """Normalize Discord commands at intake and map flat commands in the worker."""
+
 from dataclasses import dataclass, field
 from typing import Any
 
 from application.dto.command_request import CommandData
 from application.messages.command_message import CommandMessage
 from adapters.inbound.discord.interaction_types import command_data
-from adapters.shared.discord.application_command_type import ApplicationCommandType as Type
+from domain.value_objects.application_command_type import (
+    ApplicationCommandType as Type,
+)
 from adapters.shared.discord.command_option_type import CommandOptionType as Option
 from domain.errors import InvalidCommand, UnsupportedCommand
 from domain.value_objects.command import Command
@@ -43,7 +46,10 @@ def flatten_command_data(value: object) -> CommandData:
     if kind == Type.CHAT_INPUT:
         _segment(name)
         for _ in range(2):
-            if not any(item["type"] in (Option.SUB_COMMAND, Option.SUB_COMMAND_GROUP) for item in options):
+            if not any(
+                item["type"] in (Option.SUB_COMMAND, Option.SUB_COMMAND_GROUP)
+                for item in options
+            ):
                 break
             if len(options) != 1:
                 raise InvalidCommand("コマンドの階層が不正です。")
@@ -53,7 +59,11 @@ def flatten_command_data(value: object) -> CommandData:
             path.append(_segment(selected.get("name")))
             branches.append(selected["type"])
             options = _option_list(selected.get("options", []))
-        if tuple(branches) not in ((), (Option.SUB_COMMAND,), (Option.SUB_COMMAND_GROUP, Option.SUB_COMMAND)):
+        if tuple(branches) not in (
+            (),
+            (Option.SUB_COMMAND,),
+            (Option.SUB_COMMAND_GROUP, Option.SUB_COMMAND),
+        ):
             raise InvalidCommand("コマンドの階層が不正です。")
     # 3. Discordの引数種別ごとに、受け付けるPythonの値型を定義する。
     expected = {
@@ -72,7 +82,12 @@ def flatten_command_data(value: object) -> CommandData:
     for option in options:
         argument = _segment(option.get("name"))
         option_type = option["type"]
-        if argument in arguments or "options" in option or "value" not in option or option_type not in expected:
+        if (
+            argument in arguments
+            or "options" in option
+            or "value" not in option
+            or option_type not in expected
+        ):
             raise InvalidCommand("コマンド引数が不正です。")
         value = _option_value(option["value"])
         if type(value) not in expected[option_type]:
@@ -100,6 +115,7 @@ def flat_command_data(value: object) -> CommandData:
 @dataclass(frozen=True)
 class CommandMapping:
     """不正な業務引数でも、値を含まない監査用の操作情報は返す。"""
+
     action: CommandAction
     command: Command | None = field(default=None, repr=False)
     failure: InvalidCommand | None = field(default=None, repr=False)
@@ -111,7 +127,9 @@ def command_action(data: CommandData) -> CommandAction:
     # 1. Slash Commandとgatchaのメニュー名は、先頭の名前と残りの階層へ分ける。
     name = data["name"]
     if Type(data["type"]) == Type.CHAT_INPUT or (
-            Type(data["type"]) == Type.MESSAGE and name in ("gatcha register", "gatcha remove")):
+        Type(data["type"]) == Type.MESSAGE
+        and name in ("gatcha register", "gatcha remove")
+    ):
         command, _, sub_command = name.partition(" ")
         return CommandAction(command, sub_command)
     # 2. その他のメニューは、名前全体を一つの監査用コマンド名として扱う。

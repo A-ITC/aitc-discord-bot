@@ -12,7 +12,9 @@ class ZakoStrategyTests(unittest.TestCase):
         strategy = ZakoStrategy()
         arguments = strategy.validate({}, no_io)
         self.assertFalse(strategy.posting)
-        with patch("domain.strategies.zako_strategy.draw", return_value="ざぁこ❤️") as draw:
+        with patch(
+            "domain.strategies.zako_strategy.draw", return_value="ざぁこ❤️"
+        ) as draw:
             self.assertEqual(strategy.execute(arguments, no_io, no_io), "ざぁこ❤️")
         draw.assert_called_once_with()
         no_io.assert_not_called()
@@ -22,5 +24,8 @@ class ZakoStrategyTests(unittest.TestCase):
             ZakoStrategy().validate({"type": "typeB"}, Mock())
 
     def test_dependency_direction(self):
-        assert_inward_dependencies(self, "domain/strategies/zako_strategy.py",
-                                   {"adapters", "application", "boto3", "botocore", "composition"})
+        assert_inward_dependencies(
+            self,
+            "domain/strategies/zako_strategy.py",
+            {"adapters", "application", "boto3", "botocore", "composition"},
+        )

@@ -1,7 +1,9 @@
 """コマンドの実行に必要な入力と検証済みの引数を定義する。"""
+
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
 
 @dataclass(frozen=True, slots=True)
 class Command:

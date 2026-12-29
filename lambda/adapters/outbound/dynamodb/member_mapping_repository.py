@@ -1,4 +1,5 @@
 """Read and write the bot's master data without depending on the Web API."""
+
 from collections.abc import Mapping
 from domain.value_objects.member_mapping import MemberMapping
 from adapters.outbound.dynamodb.dynamo_repository import DynamoRepository
@@ -9,6 +10,7 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
     """Bot所有の対応表でDiscord IDとWebメンバーIDを結び付ける。
     強い整合性の取得と、管理用の保存・削除を提供する。
     未登録と不正データ・保存先の障害を区別し、Web APIへは依存しない。"""
+
     @staticmethod
     def _data(item: Mapping[str, object]) -> MemberMapping:
         return MemberMapping(
@@ -38,11 +40,13 @@ class MemberMappingRepository(DynamoRepository[MemberMapping]):
         return mapping.member_id if mapping is not None else None
 
     def save(self, mapping: MemberMapping) -> None:
-        self._table.put_item(Item={
-            **self._key(mapping.discord_id),
-            "discordId": mapping.discord_id,
-            "memberId": mapping.member_id,
-        })
+        self._table.put_item(
+            Item={
+                **self._key(mapping.discord_id),
+                "discordId": mapping.discord_id,
+                "memberId": mapping.member_id,
+            }
+        )
 
     def delete(self, discord_id: str) -> None:
         """指定した対応表のデータを削除する。"""

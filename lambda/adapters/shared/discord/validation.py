@@ -1,4 +1,5 @@
 """Protocol-specific identifier and token checks."""
+
 import re
 from application.messages.command_message import CommandMessage
 

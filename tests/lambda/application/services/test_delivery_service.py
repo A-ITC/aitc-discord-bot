@@ -1,4 +1,5 @@
 """Tests for lambda/application/services/delivery_service.py."""
+
 from unittest.mock import Mock
 from application.dto.prepared_work import PreparedWork
 from domain.entities.work import Work
@@ -16,9 +17,15 @@ class ConsumerContractTests(ConsumerContractFixture):
         fixture = self.delivery()
         execution = Mock(spec_set=DeliveryExecution)
         fixture.service.deliver(job(), execution)
-        execution.sending.assert_called_once_with(source_channel_id=CHANNEL, message_id="first", source_url="source-url")
-        self.assertEqual(execution.delivered.call_args.kwargs["posted_message_id"], SENT)
-        fixture.locks.acquire.assert_called_once_with(DEST, SOURCE, "MANUAL", "job1", NOW)
+        execution.sending.assert_called_once_with(
+            source_channel_id=CHANNEL, message_id="first", source_url="source-url"
+        )
+        self.assertEqual(
+            execution.delivered.call_args.kwargs["posted_message_id"], SENT
+        )
+        fixture.locks.acquire.assert_called_once_with(
+            DEST, SOURCE, "MANUAL", "job1", NOW
+        )
         fixture.locks.release.assert_called_once_with(DEST, SOURCE, "MANUAL", "job1")
 
     def test_semantic_unavailability_skips_and_disables_only_confirmed_deletions(self):
@@ -26,19 +33,37 @@ class ConsumerContractTests(ConsumerContractFixture):
             for deleted in (False, True):
                 with self.subTest(stage=stage, deleted=deleted):
                     fixture = self.delivery()
-                    first, second = Work(CHANNEL, "first", True), Work(CHANNEL, "second", True)
+                    first, second = (
+                        Work(CHANNEL, "first", True),
+                        Work(CHANNEL, "second", True),
+                    )
                     fixture.works.list_by_channel.return_value = [first, second]
-                    fixture.preparer.prepare.side_effect = lambda work, *_: PreparedWork(
-                        work.channel_id, work.message_id, "source-url", {}, [])
-                    operation = fixture.preparer.prepare if stage == "prepare" else fixture.publisher.reply
-                    operation.side_effect = [WorkUnavailable(deleted=deleted),
-                        PreparedWork(CHANNEL, "second", "source-url", {}, []) if stage == "prepare" else PublishedMessage(SENT)]
+                    fixture.preparer.prepare.side_effect = lambda work, *_: (
+                        PreparedWork(
+                            work.channel_id, work.message_id, "source-url", {}, []
+                        )
+                    )
+                    operation = (
+                        fixture.preparer.prepare
+                        if stage == "prepare"
+                        else fixture.publisher.reply
+                    )
+                    operation.side_effect = [
+                        WorkUnavailable(deleted=deleted),
+                        PreparedWork(CHANNEL, "second", "source-url", {}, [])
+                        if stage == "prepare"
+                        else PublishedMessage(SENT),
+                    ]
                     execution = Mock(spec_set=DeliveryExecution)
                     fixture.service.deliver(job(), execution)
                     self.assertEqual(fixture.works.disable.call_count, int(deleted))
                     if deleted:
-                        fixture.works.disable.assert_called_once_with(SOURCE, CHANNEL, "first")
-                    self.assertEqual(execution.prepare_again.call_count, int(stage == "post"))
+                        fixture.works.disable.assert_called_once_with(
+                            SOURCE, CHANNEL, "first"
+                        )
+                    self.assertEqual(
+                        execution.prepare_again.call_count, int(stage == "post")
+                    )
                     self.assertEqual(fixture.preparer.prepare.call_args.args[0], second)
                     execution.delivered.assert_called_once()
                     fixture.locks.release.assert_called_once()
@@ -55,4 +80,8 @@ class ConsumerContractTests(ConsumerContractFixture):
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_imports_only_inward_dependencies(self):
-        assert_inward_dependencies(self, 'application/services/delivery_service.py', {'adapters', 'botocore', 'boto3', 'composition'})
+        assert_inward_dependencies(
+            self,
+            "application/services/delivery_service.py",
+            {"adapters", "botocore", "boto3", "composition"},
+        )

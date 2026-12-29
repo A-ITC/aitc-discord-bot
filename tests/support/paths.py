@@ -1,4 +1,5 @@
 """Repository paths independent of a test module's nesting depth."""
+
 from pathlib import Path
 
 

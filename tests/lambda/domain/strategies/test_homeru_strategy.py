@@ -11,7 +11,9 @@ class HomeruStrategyTests(unittest.TestCase):
         strategy = HomeruStrategy()
         arguments = strategy.validate({}, no_io)
         self.assertFalse(strategy.posting)
-        with patch("domain.strategies.homeru_strategy.draw", return_value="えらい！") as draw:
+        with patch(
+            "domain.strategies.homeru_strategy.draw", return_value="えらい！"
+        ) as draw:
             self.assertEqual(strategy.execute(arguments, no_io, no_io), "えらい！")
         draw.assert_called_once_with()
         no_io.assert_not_called()

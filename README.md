@@ -66,6 +66,15 @@ PowerShell 7.4 以降、uv、Python 3.13 を使います。AWS CLI v2 はデプ�
 uv run --no-project --python 3.13 python .\tests\scripts\check_artifact.py <ZIPのパス>
 ```
 
+Python の静的チェックと整形チェックは `scripts/test.ps1` で実行します。リポジトリ直下で次のコマンドを実行すると、個別にチェックできます。
+
+```powershell
+uv run --no-project --python 3.13 --with-requirements requirements-dev.txt ruff check .
+uv run --no-project --python 3.13 --with-requirements requirements-dev.txt ruff format --check .
+```
+
+Python ファイルを整形するときは、`ruff format --check .` の `--check` を外して実行します。
+
 ## 本番の設定
 
 `config/prod.example.json` を `config/prod.json` にコピーし、値を設定します。実値ファイルは Git の対象外です。Application ID、公開鍵、Guild ID は Developer Portal と Discord から取得します。ID は JSON の文字列として入力してください。

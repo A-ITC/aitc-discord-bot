@@ -1,4 +1,5 @@
 """通常コマンドの検証済み入力と返信先の共通契約を定義する。"""
+
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Required, TypedDict
 from domain.value_objects.history_identity import HistoryIdentity

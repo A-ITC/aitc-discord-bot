@@ -1,4 +1,5 @@
 """Shared DynamoDB operations; concrete repositories own keys and item schemas."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -13,13 +14,17 @@ if TYPE_CHECKING:
 
 def conditional(error: BaseException) -> bool:
     """条件付き更新の競合による例外かを判定する。"""
-    return isinstance(error, ClientError) and error.response["Error"]["Code"] == "ConditionalCheckFailedException"
+    return (
+        isinstance(error, ClientError)
+        and error.response["Error"]["Code"] == "ConditionalCheckFailedException"
+    )
 
 
 class DynamoRepository[T]:
     """DynamoDBを利用するRepositoryの共通操作を提供する。
     強い整合性の取得・ページング付きQuery・世代付き保存を扱う。
     具体的なキーと値への変換は派生Repositoryが担当する。"""
+
     def __init__(self, *, table: Any) -> None:
         """処理に必要な依存関係と設定を保持する。"""
         self._table = table
@@ -30,14 +35,24 @@ class DynamoRepository[T]:
 
     def _get(self, pk: str, sk: str) -> T | None:
         bounded_timeout(5)
-        item = self._table.get_item(Key={
-            "PK": pk,
-            "SK": sk,
-        }, ConsistentRead=True).get("Item")
+        item = self._table.get_item(
+            Key={
+                "PK": pk,
+                "SK": sk,
+            },
+            ConsistentRead=True,
+        ).get("Item")
         bounded_timeout(5)
         return self._data(item) if item is not None else None
 
-    def _query(self, pk: str, *, prefix: str | None = None, latest: int | None = None, status: str | None = None) -> list[T]:
+    def _query(
+        self,
+        pk: str,
+        *,
+        prefix: str | None = None,
+        latest: int | None = None,
+        status: str | None = None,
+    ) -> list[T]:
         """条件に一致するアイテムをページ単位で取得する。"""
         kwargs = {
             "KeyConditionExpression": "PK = :pk",
@@ -48,7 +63,10 @@ class DynamoRepository[T]:
             kwargs["KeyConditionExpression"] += " AND begins_with(SK, :prefix)"
             kwargs["ExpressionAttributeValues"][":prefix"] = prefix
         if status is not None:
-            kwargs.update(FilterExpression="#status = :status", ExpressionAttributeNames={"#status": "status"})
+            kwargs.update(
+                FilterExpression="#status = :status",
+                ExpressionAttributeNames={"#status": "status"},
+            )
             kwargs["ExpressionAttributeValues"][":status"] = status
         if latest is not None:
             kwargs.update(ScanIndexForward=False, Limit=latest)
@@ -71,15 +89,17 @@ class DynamoRepository[T]:
         """古い世代による上書きを防いで保存する。"""
         revision = str(revision).zfill(20)
         try:
-            self._table.put_item(Item={
-                "PK": pk,
-                "SK": sk,
-                **values,
-                "revision": revision,
-            },
-                                 ConditionExpression="attribute_not_exists(#revision) OR #revision <= :revision",
-                                 ExpressionAttributeNames={"#revision": "revision"},
-                                 ExpressionAttributeValues={":revision": revision})
+            self._table.put_item(
+                Item={
+                    "PK": pk,
+                    "SK": sk,
+                    **values,
+                    "revision": revision,
+                },
+                ConditionExpression="attribute_not_exists(#revision) OR #revision <= :revision",
+                ExpressionAttributeNames={"#revision": "revision"},
+                ExpressionAttributeValues={":revision": revision},
+            )
             return True
         except ClientError as error:
             if conditional(error):

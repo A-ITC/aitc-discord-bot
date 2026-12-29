@@ -1,4 +1,5 @@
 """Select, prepare and publish works using independently injected collaborators."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -12,7 +13,11 @@ from ports.gatcha import SourceStore, WorkStore, TimerStore, WorkPublisher
 from ports.delivery import DeliveryHistory, DeliveryLocks
 from ports.execution import DeliveryExecution
 from application.services.work_preparer import WorkPreparer
-from application.services.work_selection_service import exclude_work, load_selection, select_work
+from application.services.work_selection_service import (
+    exclude_work,
+    load_selection,
+    select_work,
+)
 from application.dto.command_execution_dto import ExecutionJob, ScheduledMessageBody
 
 if TYPE_CHECKING:
@@ -24,6 +29,7 @@ class DeliveryService:
     """作品の抽選から公開送信と配信履歴の確定までを調整する。
     設定の再確認・配信ロック・時間予算を管理する。
     抽選候補の管理・投稿内容の準備・状態遷移を各処理へ委ねる。"""
+
     def __init__(
         self,
         *,
@@ -49,10 +55,17 @@ class DeliveryService:
     def timer_matches(self, job: ScheduledMessageBody) -> bool:
         """定時投稿の条件が現在のタイマー設定と一致するかを確認する。"""
         timer = self.timers.find_by_guild(job["guild_id"])
-        return (timer is not None and timer.active and timer.version == job["timer_version"]
-                and timer.channel_id == job["channel_id"] and timer.source_guild_id == job["source_guild_id"])
+        return (
+            timer is not None
+            and timer.active
+            and timer.version == job["timer_version"]
+            and timer.channel_id == job["channel_id"]
+            and timer.source_guild_id == job["source_guild_id"]
+        )
 
-    def deliver(self, job: ExecutionJob | ScheduledMessageBody, execution: DeliveryExecution) -> None:
+    def deliver(
+        self, job: ExecutionJob | ScheduledMessageBody, execution: DeliveryExecution
+    ) -> None:
         """抽選した作品を配信し、結果を実行履歴に記録する。"""
         automatic = job["action"]["sub_command"] == "auto"
         mode = "AUTO" if automatic else "MANUAL"
@@ -90,8 +103,15 @@ class DeliveryService:
 
                     # 準備中の登録解除や自動投稿設定の変更を送信前に確認する。
                     channel = self.sources.find_by_id(source, work.channel_id)
-                    current = self.works.find_by_id(source, work.channel_id, work.message_id)
-                    if channel is None or not channel.active or current is None or not current.active:
+                    current = self.works.find_by_id(
+                        source, work.channel_id, work.message_id
+                    )
+                    if (
+                        channel is None
+                        or not channel.active
+                        or current is None
+                        or not current.active
+                    ):
                         exclude_work(selection, work, store=self.works)
                         continue
                     if automatic and not self.timer_matches(job):
@@ -101,10 +121,15 @@ class DeliveryService:
                         execution.expire()
                         return
                     budget.check()
-                    execution.sending(source_channel_id=prepared.source_channel_id, message_id=prepared.message_id,
-                                      source_url=prepared.original_url)
+                    execution.sending(
+                        source_channel_id=prepared.source_channel_id,
+                        message_id=prepared.message_id,
+                        source_url=prepared.original_url,
+                    )
                     try:
-                        publish = self.publisher.post if automatic else self.publisher.reply
+                        publish = (
+                            self.publisher.post if automatic else self.publisher.reply
+                        )
                         sent = publish(job, prepared.payload, prepared.files)
                     except (WorkUnavailable, TooLarge) as error:
                         # 送信開始後は実行状態を準備中へ戻してから引き直す。
@@ -112,8 +137,13 @@ class DeliveryService:
                         exclude_work(selection, work, store=self.works, error=error)
                         continue
                     posted_at = self.clock()
-                    execution.delivered(posted_message_id=sent.id, posted_timestamp_ms=int(posted_at * 1000),
-                        posted_at=datetime.fromtimestamp(posted_at, timezone.utc).isoformat())
+                    execution.delivered(
+                        posted_message_id=sent.id,
+                        posted_timestamp_ms=int(posted_at * 1000),
+                        posted_at=datetime.fromtimestamp(
+                            posted_at, timezone.utc
+                        ).isoformat(),
+                    )
                     return
         finally:
             self.locks.release(guild, source, mode, job_id)

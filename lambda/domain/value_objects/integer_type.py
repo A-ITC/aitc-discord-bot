@@ -1,4 +1,5 @@
 """整数だけから生成できる数値種別を定義する。"""
+
 from enum import Enum, EnumType
 
 

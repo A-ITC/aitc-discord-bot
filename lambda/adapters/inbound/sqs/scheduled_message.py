@@ -1,4 +1,5 @@
 """Validate the Scheduler message selected by kind."""
+
 from application.dto.command_execution_dto import ScheduledMessageBody
 from application.messages.scheduled_message import ScheduledMessage
 

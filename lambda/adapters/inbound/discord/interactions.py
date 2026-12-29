@@ -1,12 +1,12 @@
 from dataclasses import asdict
 from typing import Any
 
-from application.messages.json_body import load_body, unique_object as _unique_object, reject_constant as _reject_constant
+from application.messages.json_body import load_body
 
 from adapters.inbound.discord.history import history_job
 from adapters.config import Config
 from adapters.inbound.discord.interaction_types import interaction_types
-from adapters.shared.discord.application_command_type import ApplicationCommandType
+from domain.value_objects.application_command_type import ApplicationCommandType
 from adapters.shared.discord.interaction_type import InteractionType
 from adapters.inbound.discord.dependencies import InteractionDependencies
 from adapters.inbound.http.responses import RequestError
@@ -34,7 +34,9 @@ def _typed_interaction(interaction: object) -> dict[str, Any]:
         raise RequestError(400, "invalid_options") from None
 
 
-def dispatch(interaction: dict, config: Config, dependencies: InteractionDependencies) -> dict | None:
+def dispatch(
+    interaction: dict, config: Config, dependencies: InteractionDependencies
+) -> dict | None:
     """Interactionの種別と実行元を検証し、対応するUsecaseの入口へ渡す。"""
     # 1. 未変換の入力では種別をEnumへ変換し、振り分けに使うInteraction Typeを取得する。
     if not isinstance(interaction.get("type"), InteractionType):
@@ -44,23 +46,30 @@ def dispatch(interaction: dict, config: Config, dependencies: InteractionDepende
     if kind == InteractionType.PING:
         from application.dto.discord_ping_usecase_dto import DiscordPingUseCaseInput
         from application.usecases.discord_ping_usecase import DiscordPingUseCase
+
         return asdict(DiscordPingUseCase().execute(DiscordPingUseCaseInput()))
     # 3. 未対応のTypeを拒否し、モーダルはmail用の識別子を持つものだけを受け付ける。
     if kind not in (InteractionType.APPLICATION_COMMAND, InteractionType.MODAL_SUBMIT):
         raise RequestError(400, "unsupported_interaction")
     if kind == InteractionType.MODAL_SUBMIT:
         modal_data = interaction.get("data")
-        if (not isinstance(modal_data, dict) or not isinstance(modal_data.get("custom_id"), str)
-                or not modal_data["custom_id"].startswith("mail:")):
+        if (
+            not isinstance(modal_data, dict)
+            or not isinstance(modal_data.get("custom_id"), str)
+            or not modal_data["custom_id"].startswith("mail:")
+        ):
             raise RequestError(400, "unsupported_interaction")
     # 4. Application ID・許可サーバー・実行者情報・実行コンテキストを照合する。
     application_id = interaction.get("application_id")
     guild_id = interaction.get("guild_id")
     if not isinstance(application_id, str) or not isinstance(guild_id, str):
         raise RequestError(403, "forbidden_context")
-    if (application_id != config.application_id or guild_id not in config.guild_ids
-            or not isinstance(interaction.get("member"), dict)
-            or interaction.get("context", 0) != 0):
+    if (
+        application_id != config.application_id
+        or guild_id not in config.guild_ids
+        or not isinstance(interaction.get("member"), dict)
+        or interaction.get("context", 0) != 0
+    ):
         raise RequestError(403, "forbidden_context")
     # 5. 処理対象のdataが辞書であることを確認する。
     data = interaction.get("data")
@@ -68,19 +77,33 @@ def dispatch(interaction: dict, config: Config, dependencies: InteractionDepende
         raise RequestError(400, "invalid_command")
     # 6. mail用の依存があれば、コマンド受付またはモーダル受付の入力変換へ渡す。
     if kind == InteractionType.MODAL_SUBMIT or data.get("name") == "mail":
-        if ((kind == InteractionType.MODAL_SUBMIT and dependencies.send_mail is None)
-                or (kind == InteractionType.APPLICATION_COMMAND and dependencies.mail_command is None)):
+        if (
+            kind == InteractionType.MODAL_SUBMIT and dependencies.send_mail is None
+        ) or (
+            kind == InteractionType.APPLICATION_COMMAND
+            and dependencies.mail_command is None
+        ):
             raise RequestError(400, "unsupported_interaction")
         from adapters.inbound.discord.mail import accept_mail_command, accept_modal
+
         if kind == InteractionType.MODAL_SUBMIT:
             return accept_modal(interaction, dependencies)
         return accept_mail_command(interaction, dependencies)
     # 7. 通常コマンドでは、対応するコマンド種別と名前の形式を確認する。
-    if (data["type"] not in (ApplicationCommandType.CHAT_INPUT, ApplicationCommandType.USER, ApplicationCommandType.MESSAGE)
-            or not isinstance(data.get("name"), str)
-            or not data["name"] or len(data["name"]) > 32):
+    if (
+        data["type"]
+        not in (
+            ApplicationCommandType.CHAT_INPUT,
+            ApplicationCommandType.USER,
+            ApplicationCommandType.MESSAGE,
+        )
+        or not isinstance(data.get("name"), str)
+        or not data["name"]
+        or len(data["name"]) > 32
+    ):
         raise RequestError(400, "invalid_command")
     # 8. 履歴用データを作り、仮応答から最終返信までを行う受付処理へ渡す。
     from adapters.inbound.discord.intake import accept
+
     job = history_job(interaction)
     return accept(interaction, config, job, dependencies.intake)

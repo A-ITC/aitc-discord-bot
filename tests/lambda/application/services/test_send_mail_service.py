@@ -1,4 +1,5 @@
 """問い合わせ送信サービスの送信と重複防止を検証する。"""
+
 import unittest
 from unittest.mock import Mock
 
@@ -24,8 +25,16 @@ class SendMailServiceTests(unittest.TestCase):
         self.gateway = Mock()
         self.gateway.send.return_value = "777777777777777777"
         self.service = SendMailService(self.store, self.gateway, [GUILD])
-        self.inquiry = Inquiry("444444444444444444", "555555555555555555", "送信者", GUILD,
-                               CHANNEL, 123456, MailCategory.OTHER, "秘密の問い合わせ本文")
+        self.inquiry = Inquiry(
+            "444444444444444444",
+            "555555555555555555",
+            "送信者",
+            GUILD,
+            CHANNEL,
+            123456,
+            MailCategory.OTHER,
+            "秘密の問い合わせ本文",
+        )
 
     def test_success_is_not_repeated_and_body_is_not_saved(self):
         """同じイベントの再処理で再送せず、本文を保存しない。"""
@@ -80,13 +89,17 @@ class SendMailServiceTests(unittest.TestCase):
         for destination in [None, MailDestination(CHANNEL, CHANNEL)]:
             self.service.store = Mock()
             self.service.store.destination.return_value = destination
-            with self.subTest(destination=destination), self.assertRaises(InvalidCommand):
+            with (
+                self.subTest(destination=destination),
+                self.assertRaises(InvalidCommand),
+            ):
                 self.service.send(self.inquiry)
         self.gateway.send.assert_not_called()
 
     def test_body_validation(self):
         """空白だけの本文や上限超過を拒否する。"""
         from dataclasses import replace
+
         for body in ["", " \n\t", "あ" * 4001, None]:
             with self.subTest(body_type=type(body)), self.assertRaises(InvalidCommand):
                 replace(self.inquiry, body=body)

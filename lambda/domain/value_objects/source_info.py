@@ -1,4 +1,5 @@
 """作品の登録・配信で受け渡すDiscordの取得結果と投稿結果を定義する。"""
+
 from dataclasses import dataclass
 
 from .original_post import OriginalPost
@@ -26,7 +27,9 @@ class SourceMessage:
     @property
     def has_content(self) -> bool:
         """元投稿に本文または添付ファイルがあるかを判定する。"""
-        return self.post is not None and bool(self.post.content or self.post.attachments)
+        return self.post is not None and bool(
+            self.post.content or self.post.attachments
+        )
 
 
 @dataclass(frozen=True, slots=True)

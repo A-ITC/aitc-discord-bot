@@ -1,4 +1,5 @@
 """CommandSchedulerUseCaseの入力日時と投入結果を定義する。"""
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal

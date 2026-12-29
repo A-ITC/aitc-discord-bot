@@ -1,4 +1,5 @@
 """Schedulerイベントの日時文字列を解析する。"""
+
 from datetime import datetime
 from domain.errors import InvalidCommand
 
