@@ -1,0 +1,8 @@
+{
+  "name": "omikuji",
+  "type": 1,
+  "description": "おみくじを引きます",
+  "options": [],
+  "default_member_permissions": null,
+  "nsfw": false
+}

@@ -6,6 +6,7 @@ $testRoot = Join-Path $testParent ('tmp-' + [guid]::NewGuid().ToString('N'))
 $fixtureScripts = Join-Path $testRoot 'scripts'
 $typeA = Join-Path $testRoot 'image/zako/typeA'
 $typeB = Join-Path $testRoot 'image/zako/typeB'
+$omikuji = Join-Path $testRoot 'image/omikuji'
 $global:aitcBuildTestFail = $false
 $global:aitcBuildTestCalls = 0
 function uv {
@@ -39,9 +40,15 @@ try {
     Assert-BuildFails 'Missing zako image'
     [IO.File]::WriteAllBytes((Join-Path $typeB 'thumbnail.png'), [byte[]]@())
     Assert-BuildFails 'Empty zako image'
-    if ($global:aitcBuildTestCalls -ne 0) { throw 'Missing assets must fail before installing dependencies' }
     [IO.File]::WriteAllBytes((Join-Path $typeB 'thumbnail.png'), $png)
     [IO.File]::WriteAllBytes((Join-Path $typeB 'unused.png'), $png)
+    Assert-BuildFails 'Missing omikuji image'
+    New-Item -ItemType Directory -Path $omikuji -Force | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $omikuji 'om0.png'), [byte[]]@())
+    Assert-BuildFails 'Empty omikuji image'
+    if ($global:aitcBuildTestCalls -ne 0) { throw 'Missing assets must fail before installing dependencies' }
+    foreach ($index in 0..5) { [IO.File]::WriteAllBytes((Join-Path $omikuji "om$index.png"), $png) }
+    [IO.File]::WriteAllBytes((Join-Path $omikuji 'unused.png'), $png)
     $artifact = & (Join-Path $fixtureScripts 'build.ps1')
     $archive = [IO.Compression.ZipFile]::OpenRead($artifact)
     try {
@@ -49,12 +56,16 @@ try {
         foreach ($required in 'composition.py','adapters/inbound/command_intake_handler.py','adapters/inbound/command_worker_handler.py','adapters/inbound/command_scheduler_handler.py','domain/strategies/command_dispatcher.py','dependency.so','image/zako/typeA/one.png','image/zako/typeA/two.PNG','image/zako/typeB/thumbnail.png') {
             if ($required -cnotin $names) { throw "Missing ZIP entry: $required" }
         }
+        foreach ($index in 0..5) {
+            $required = "image/omikuji/om$index.png"
+            if ($required -cnotin $names) { throw "Missing ZIP entry: $required" }
+        }
         $sourceRoot = Join-Path $root 'lambda'
         foreach ($source in (Get-ChildItem -LiteralPath $sourceRoot -File -Filter '*.py' -Recurse)) {
             $required = [IO.Path]::GetRelativePath($sourceRoot, $source.FullName).Replace('\','/')
             if ($required -notin $names) { throw "Missing project module in ZIP: $required" }
         }
-        if (@($names | Where-Object { $_ -like 'image/*' }).Count -ne 3) { throw 'ZIP must include only selected zako assets' }
+        if (@($names | Where-Object { $_ -like 'image/*' }).Count -ne 9) { throw 'ZIP must include only selected zako and omikuji assets' }
         if (@($names | Where-Object { $_ -like 'discord_bot/*' -or $_ -match '(branch|leaf|group)_strategy.py$' }).Count) { throw 'ZIP includes obsolete strategy hierarchy' }
         if ('adapters/inbound/sqs/jobs.py' -in $names) { throw 'ZIP includes the obsolete SQS decoder' }
         if (@($names | Where-Object { $_ -match '\\|\.pyc$|^config/|^scripts/|^tests/' }).Count) { throw 'ZIP includes unexpected files' }
@@ -63,7 +74,7 @@ try {
     if ([IO.Path]::GetFileName($artifact) -cne "lambda-$hash.zip") { throw 'Artifact key must include its content hash' }
     $global:aitcBuildTestFail = $true
     Assert-BuildFails 'dependency installation failed'
-    Write-Host 'Build tests passed: ZIP layout, zako assets, missing/empty images, target platform, immutable key, dependency failure'
+    Write-Host 'Build tests passed: ZIP layout, zako and omikuji assets, missing/empty images, target platform, immutable key, dependency failure'
 } finally {
     Remove-Variable -Name aitcBuildTestFail,aitcBuildTestCalls -Scope Global -ErrorAction SilentlyContinue
     $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)

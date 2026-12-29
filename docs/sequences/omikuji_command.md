@@ -23,9 +23,12 @@ sequenceDiagram
         User->>D: 「引き直す」を押す
         D->>H: MESSAGE_COMPONENT（Type 3）
     end
-    H->>H: 署名・Application ID・許可サーバー・実行者情報を検証
+    H->>H: Discordの署名を検証
     opt ボタンからの実行
         H->>H: ボタンの種別とcustom_id（omikuji:redraw）を検証
+    end
+    H->>H: Application ID・許可サーバー・実行者情報を検証
+    opt ボタンからの実行
         H->>H: 押下した人の情報と押下時のID・トークンで引数なしのomikuji入力に変換
     end
     H->>U: 公開返信のコマンド入力を渡す
