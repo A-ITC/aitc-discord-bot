@@ -38,16 +38,21 @@ class OmikujiInteractionTests(unittest.TestCase):
         self,
     ) -> None:
         """押下時の返信先を使い、再試行と同じ操作の再送で再抽選しない。"""
-        base_id = (time.time_ns() // 1_000_000 - DISCORD_EPOCH_MS) << TIMESTAMP_SHIFT
+        slash_time_ms = time.time_ns() // 1_000_000 - 10_000
+        button_time_ms = slash_time_ms + 2_000
+        slash_id = (slash_time_ms - DISCORD_EPOCH_MS) << TIMESTAMP_SHIFT
+        button_id = (button_time_ms - DISCORD_EPOCH_MS) << TIMESTAMP_SHIFT
         slash = interaction(name="omikuji")
-        slash.update(id=str(base_id), token="slash-token")
+        slash.update(id=str(slash_id), token="slash-token")
         slash["member"]["user"] = {
             "id": AUTHOR,
+            "username": "slash.user",
         }
         button = self._button()
-        button.update(id=str(base_id + 1), token="button-token")
+        button.update(id=str(button_id), token="button-token")
         button["member"]["user"] = {
             "id": "555555555555555556",
+            "username": "button.user",
         }
         button["message"] = {
             "id": "888888888888888888",
@@ -102,6 +107,20 @@ class OmikujiInteractionTests(unittest.TestCase):
             )
         first_card, first_files = decode_request(*calls[3].args[3:5])
         retried_card, retried_files = decode_request(*calls[4].args[3:5])
+        slash_card, _ = decode_request(*calls[1].args[3:5])
+        for card, actor, timestamp_ms in (
+            (slash_card, slash["member"], slash_time_ms),
+            (first_card, button["member"], button_time_ms),
+        ):
+            user = actor["user"]
+            header, _, _, date, row = card["components"][0]["components"]
+            name = user["username"].replace(".", r"\.")
+            lines = header["components"][1]["content"].splitlines()
+            self.assertEqual(lines[0], f"{name}さん (<@{user['id']}>)")
+            self.assertTrue(lines[1].startswith("あなたの今日の運勢は..."))
+            self.assertEqual(card["allowed_mentions"]["parse"], [])
+            self.assertEqual(date["content"], f"<t:{timestamp_ms // 1000}:d>")
+            self.assertEqual(row["components"][0]["label"], "おみくじを引く")
         self.assertEqual(retried_card, first_card)
         self.assertEqual(retried_card["flags"], 32768)
         self.assertEqual(len(first_files), 1)
@@ -141,7 +160,7 @@ class OmikujiInteractionTests(unittest.TestCase):
 
     @staticmethod
     def _button() -> dict:
-        """引き直しボタンのクリック入力を作る。"""
+        """おみくじボタンのクリック入力を作る。"""
         request = interaction(name="omikuji")
         request["type"] = 3
         request["data"] = {

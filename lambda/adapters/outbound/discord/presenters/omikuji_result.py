@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from adapters.outbound.discord.presenters.user_display import format_display_name
 from adapters.shared.discord.component_type import ComponentType
 from adapters.shared.discord.omikuji import OMIKUJI_REDRAW_ID
 from domain.value_objects.omikuji import Fortune, OmikujiResult
@@ -32,16 +33,28 @@ def prepare_omikuji_reply(
     if not image:
         raise ValueError(f"Empty omikuji image: {filename}")
 
-    # カード上部に運勢を表示し、区切り線の後に個別評価とボタンを並べる。
+    # Sectionの三つのテキスト枠に収めるため、実行者と運勢を同じ枠の別の行に置く。
+    fortune = f"あなたの今日の運勢は...{emoji}{result.fortune}{emoji}"
+    if result.actor is not None:
+        name = format_display_name(result.actor.username)
+        fortune = f"{name}さん (<@{result.actor.user_id}>)\n{fortune}"
     summary = (
         "## おみくじ",
-        f"あなたの今日の運勢は...{emoji}{result.fortune}{emoji}",
+        fortune,
         f"**ラッキーアイテム** : {result.item}",
     )
     details = "\n".join(
         f"**{detail.category}（{detail.rating}）** {detail.text}"
         for detail in result.details
     )
+    date = []
+    if result.timestamp is not None:
+        date.append(
+            {
+                "type": ComponentType.TEXT_DISPLAY,
+                "content": f"<t:{result.timestamp}:d>",
+            }
+        )
     payload = {
         "flags": 32768,
         "allowed_mentions": {
@@ -75,6 +88,7 @@ def prepare_omikuji_reply(
                         "type": ComponentType.TEXT_DISPLAY,
                         "content": details,
                     },
+                    *date,
                     {
                         "type": ComponentType.ACTION_ROW,
                         "components": [
@@ -82,7 +96,7 @@ def prepare_omikuji_reply(
                                 "type": ComponentType.BUTTON,
                                 "style": 1,
                                 "custom_id": OMIKUJI_REDRAW_ID,
-                                "label": "引き直す",
+                                "label": "おみくじを引く",
                             },
                         ],
                     },

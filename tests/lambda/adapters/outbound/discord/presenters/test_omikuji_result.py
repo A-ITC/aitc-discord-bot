@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from adapters.outbound.discord.presenters.omikuji_result import prepare_omikuji_reply
 from adapters.shared.discord.component_type import ComponentType
+from domain.value_objects.command import CommandActor
 from domain.value_objects.omikuji import (
     DetailCategory,
     Fortune,
@@ -39,18 +40,25 @@ class OmikujiResultTests(unittest.TestCase):
                 self.subTest(fortune=fortune),
                 patch.dict("os.environ", LAMBDA_TASK_ROOT=str(ROOT)),
             ):
-                result = OmikujiResult(fortune, "リンゴ", details)
+                result = OmikujiResult(
+                    fortune,
+                    "リンゴ",
+                    details,
+                    actor=CommandActor("123456789012345678", "example_user"),
+                    timestamp=1798556400,
+                )
                 payload, files = prepare_omikuji_reply(result.to_json())
                 self.assertEqual(payload["flags"], 32768)
                 (container,) = payload["components"]
                 self.assertEqual(container["type"], ComponentType.CONTAINER)
                 self.assertEqual(container["accent_color"], color)
-                section, separator, detail, row = container["components"]
+                section, separator, detail, date, row = container["components"]
                 self.assertEqual(section["type"], ComponentType.SECTION)
                 self.assertEqual(
                     [entry["content"] for entry in section["components"]],
                     [
                         "## おみくじ",
+                        "example\\_userさん (<@123456789012345678>)\n"
                         f"あなたの今日の運勢は...{emoji}{fortune}{emoji}",
                         "**ラッキーアイテム** : リンゴ",
                     ],
@@ -70,12 +78,29 @@ class OmikujiResultTests(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(row["type"], ComponentType.ACTION_ROW)
+                self.assertEqual(date["type"], ComponentType.TEXT_DISPLAY)
+                self.assertEqual(date["content"], "<t:1798556400:d>")
                 (button,) = row["components"]
                 self.assertEqual(button["type"], ComponentType.BUTTON)
-                self.assertEqual(button["label"], "引き直す")
+                self.assertEqual(button["label"], "おみくじを引く")
                 self.assertEqual(button["custom_id"], "omikuji:redraw")
                 (file,) = files
                 self.assertEqual(file["filename"], filename)
                 self.assertEqual(
                     file["data"], (ROOT / "image" / "omikuji" / filename).read_bytes()
                 )
+
+    def test_saved_result_without_actor_or_date_can_still_be_replied(self) -> None:
+        """実行者や日時を保存する前の抽選結果も通知できることを確認する。"""
+        saved = (
+            '{"fortune":"吉","item":"無","details":['
+            '{"category":"学業","rating":"可","text":"問題なし"}]}'
+        )
+        with patch.dict("os.environ", LAMBDA_TASK_ROOT=str(ROOT)):
+            payload, _ = prepare_omikuji_reply(saved)
+        section, _, detail, row = payload["components"][0]["components"]
+        self.assertEqual(
+            section["components"][1]["content"], "あなたの今日の運勢は...🟧吉🟧"
+        )
+        self.assertEqual(detail["content"], "**学業（可）** 問題なし")
+        self.assertEqual(row["components"][0]["custom_id"], "omikuji:redraw")

@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 from enum import StrEnum
 import json
 
+from domain.value_objects.command import CommandActor
+
 
 class Fortune(StrEnum):
     """全体の運勢を表す。"""
@@ -51,6 +53,8 @@ class OmikujiResult:
     fortune: Fortune
     item: str
     details: tuple[OmikujiDetail, ...]
+    actor: CommandActor | None = None
+    timestamp: int | None = None
 
     def to_json(self) -> str:
         """通知を再開できるように抽選済みの結果を文字列にする。"""
@@ -60,6 +64,7 @@ class OmikujiResult:
     def from_json(cls, text: str) -> OmikujiResult:
         """履歴の文字列から抽選済みの結果を復元する。"""
         saved = json.loads(text)
+        actor = saved.get("actor")
         return cls(
             fortune=Fortune(saved["fortune"]),
             item=saved["item"],
@@ -71,4 +76,6 @@ class OmikujiResult:
                 )
                 for detail in saved["details"]
             ),
+            actor=CommandActor(**actor) if actor is not None else None,
+            timestamp=saved.get("timestamp"),
         )

@@ -81,6 +81,7 @@ class CommandExecutor:
                         request.command,
                         request.action,
                         message_menu=request.message_menu,
+                        actor=request.actor,
                     )
                 )
             except InvalidCommand as error:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from domain.services.command_validation import option_names
@@ -35,4 +36,6 @@ class OmikujiStrategy:
         execution: CommandExecution,
     ) -> str:
         """おみくじを一回引いて保存用の結果を返す。"""
-        return draw().to_json()
+        return replace(
+            draw(), actor=context.actor, timestamp=context.timestamp // 1000
+        ).to_json()
