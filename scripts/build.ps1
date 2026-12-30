@@ -14,6 +14,14 @@ if (-not (Test-Path -LiteralPath $thumbnail -PathType Leaf)) { throw 'Missing za
 foreach ($image in @($typeAImages) + @(Get-Item -LiteralPath $thumbnail)) {
     if ($image.Length -eq 0) { throw "Empty zako image: $($image.Name)" }
 }
+$omikujiImages = @(foreach ($index in 0..5) {
+    $relativeImage = "image/omikuji/om$index.png"
+    $sourceImage = Join-Path $projectRoot $relativeImage
+    if (-not (Test-Path -LiteralPath $sourceImage -PathType Leaf)) { throw "Missing omikuji image: $relativeImage" }
+    $image = Get-Item -LiteralPath $sourceImage
+    if ($image.Length -eq 0) { throw "Empty omikuji image: $relativeImage" }
+    $image
+})
 $dist = Join-Path $projectRoot 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $dist = (Resolve-Path -LiteralPath $dist).ProviderPath
@@ -31,9 +39,11 @@ try {
     }
     $typeATarget = Join-Path $package 'image/zako/typeA'
     $typeBTarget = Join-Path $package 'image/zako/typeB'
-    New-Item -ItemType Directory -Path $typeATarget,$typeBTarget -Force | Out-Null
+    $omikujiTarget = Join-Path $package 'image/omikuji'
+    New-Item -ItemType Directory -Path $typeATarget,$typeBTarget,$omikujiTarget -Force | Out-Null
     foreach ($image in $typeAImages) { Copy-Item -LiteralPath $image.FullName -Destination $typeATarget }
     Copy-Item -LiteralPath $thumbnail -Destination (Join-Path $typeBTarget 'thumbnail.png')
+    foreach ($image in $omikujiImages) { Copy-Item -LiteralPath $image.FullName -Destination $omikujiTarget }
     $zipPath = Join-Path $buildRoot 'lambda.zip'
     $archive = [IO.Compression.ZipFile]::Open($zipPath, [IO.Compression.ZipArchiveMode]::Create)
     try {

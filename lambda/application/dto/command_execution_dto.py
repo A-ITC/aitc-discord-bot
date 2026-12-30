@@ -6,7 +6,7 @@ from typing import Required, TypedDict
 
 from .command_request import CommandMessageBody
 from domain.errors import InvalidCommand
-from domain.value_objects.command import Command
+from domain.value_objects.command import Command, CommandActor
 from domain.value_objects.command_action import CommandAction
 from ports.execution import CommandExecution
 
@@ -56,6 +56,7 @@ class CommandExecutionInput:
     failure: InvalidCommand | None = field(default=None, repr=False)
     message_menu: bool = False
     action: CommandAction | None = None
+    actor: CommandActor | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +75,7 @@ class CommandContext:
     command: Command
     action: CommandAction
     message_menu: bool = False
+    actor: CommandActor | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

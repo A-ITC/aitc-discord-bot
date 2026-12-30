@@ -136,6 +136,9 @@ def build_service(
     from application.services.command_planner import CommandPlanner
     from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
+    from adapters.outbound.discord.presenters.omikuji_result import (
+        prepare_omikuji_reply,
+    )
     from adapters.outbound.discord.presenters.zako_result import prepare_zako_reply
 
     delivery = build_delivery(
@@ -168,7 +171,10 @@ def build_service(
         ),
         notifier=ResultNotifier(
             DiscordInteractionResponder(discord),
-            renderers={"zako": prepare_zako_reply},
+            renderers={
+                "zako": prepare_zako_reply,
+                "omikuji": prepare_omikuji_reply,
+            },
             clock=clock,
         ),
         command_history=repositories.slash_commands_history,
@@ -250,6 +256,7 @@ def command_dispatcher(
     from domain.strategies.ping_strategy import PingStrategy
     from domain.strategies.zako_strategy import ZakoStrategy
     from domain.strategies.homeru_strategy import HomeruStrategy
+    from domain.strategies.omikuji_strategy import OmikujiStrategy
     from domain.strategies.gatcha_draw_strategy import GatchaDrawStrategy
     from domain.strategies.gatcha_channel_add_strategy import GatchaChannelAddStrategy
     from domain.strategies.gatcha_channel_remove_strategy import (
@@ -272,6 +279,7 @@ def command_dispatcher(
             "ping": PingStrategy(),
             "zako": ZakoStrategy(),
             "homeru": HomeruStrategy(),
+            "omikuji": OmikujiStrategy(),
             SCHEDULED_POST: ScheduledPostStrategy(
                 DiscordAnnouncementPublisher(discord), source_guild, clock
             ),
@@ -313,6 +321,9 @@ def execution_service(
     from application.services.reply_delivery import ReplyDelivery
     from adapters.outbound.discord.transport import Discord
     from adapters.outbound.discord.gateway import DiscordInteractionResponder
+    from adapters.outbound.discord.presenters.omikuji_result import (
+        prepare_omikuji_reply,
+    )
     from adapters.outbound.discord.presenters.zako_result import prepare_zako_reply
 
     def bot_discord():
@@ -356,7 +367,10 @@ def execution_service(
         ),
         notifier=ResultNotifier(
             DiscordInteractionResponder(Discord("")),
-            renderers={"zako": prepare_zako_reply},
+            renderers={
+                "zako": prepare_zako_reply,
+                "omikuji": prepare_omikuji_reply,
+            },
             clock=clock,
         ),
         command_history=repositories.slash_commands_history,

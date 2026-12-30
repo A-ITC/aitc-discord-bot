@@ -16,6 +16,14 @@ class Command:
 
 
 @dataclass(frozen=True, slots=True)
+class CommandActor:
+    """コマンドを実行したDiscordユーザーを識別する。"""
+
+    user_id: str
+    username: str
+
+
+@dataclass(frozen=True, slots=True)
 class CommandContext:
     """各Strategyが引数の検証と実行に使うジョブの情報を保持する。"""
 
@@ -32,6 +40,7 @@ class CommandContext:
     message_menu: bool = False
     # Scheduler以外の入口では、実行者の権限を検証する。
     scheduled: bool = False
+    actor: CommandActor | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

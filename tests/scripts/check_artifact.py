@@ -76,6 +76,10 @@ def check(path):
         assert images, "No zako typeA images in ZIP"
         for name in (*images, "image/zako/typeB/thumbnail.png"):
             assert archive.getinfo(name).file_size > 0, f"Empty zako image: {name}"
+        for index in range(6):
+            name = f"image/omikuji/om{index}.png"
+            assert name in names, f"Missing ZIP entry: {name}"
+            assert archive.getinfo(name).file_size > 0, f"Empty omikuji image: {name}"
         assert not any(name.startswith("discord_bot/") for name in names)
         assert "adapters/inbound/sqs/jobs.py" not in names
         assert "application/usecases/command_intake_usecase.py" not in names

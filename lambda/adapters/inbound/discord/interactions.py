@@ -7,7 +7,9 @@ from adapters.inbound.discord.history import history_job
 from adapters.config import Config
 from adapters.inbound.discord.interaction_types import interaction_types
 from domain.value_objects.application_command_type import ApplicationCommandType
+from adapters.shared.discord.component_type import ComponentType
 from adapters.shared.discord.interaction_type import InteractionType
+from adapters.shared.discord.omikuji import OMIKUJI_REDRAW_ID
 from adapters.inbound.discord.dependencies import InteractionDependencies
 from adapters.inbound.http.responses import RequestError
 
@@ -48,17 +50,28 @@ def dispatch(
         from application.usecases.discord_ping_usecase import DiscordPingUseCase
 
         return asdict(DiscordPingUseCase().execute(DiscordPingUseCaseInput()))
-    # 3. 未対応のTypeを拒否し、モーダルはmail用の識別子を持つものだけを受け付ける。
-    if kind not in (InteractionType.APPLICATION_COMMAND, InteractionType.MODAL_SUBMIT):
+    # 3. 対応する種別と、ボタン・モーダルの識別子を確認する。
+    if kind not in (
+        InteractionType.APPLICATION_COMMAND,
+        InteractionType.MESSAGE_COMPONENT,
+        InteractionType.MODAL_SUBMIT,
+    ):
         raise RequestError(400, "unsupported_interaction")
+    data = interaction.get("data")
     if kind == InteractionType.MODAL_SUBMIT:
-        modal_data = interaction.get("data")
         if (
-            not isinstance(modal_data, dict)
-            or not isinstance(modal_data.get("custom_id"), str)
-            or not modal_data["custom_id"].startswith("mail:")
+            not isinstance(data, dict)
+            or not isinstance(data.get("custom_id"), str)
+            or not data["custom_id"].startswith("mail:")
         ):
             raise RequestError(400, "unsupported_interaction")
+    elif kind == InteractionType.MESSAGE_COMPONENT and (
+        not isinstance(data, dict)
+        or data.get("custom_id") != OMIKUJI_REDRAW_ID
+        or type(data.get("component_type")) is not int
+        or data["component_type"] != ComponentType.BUTTON.value
+    ):
+        raise RequestError(400, "unsupported_interaction")
     # 4. Application ID・許可サーバー・実行者情報・実行コンテキストを照合する。
     application_id = interaction.get("application_id")
     guild_id = interaction.get("guild_id")
@@ -71,9 +84,18 @@ def dispatch(
         or interaction.get("context", 0) != 0
     ):
         raise RequestError(403, "forbidden_context")
-    # 5. 処理対象のdataが辞書であることを確認する。
-    data = interaction.get("data")
-    if not isinstance(data, dict):
+    # 5. おみくじのボタンは、押下時の返信先を保って通常コマンドへ変換する。
+    if kind == InteractionType.MESSAGE_COMPONENT:
+        data = {
+            "type": ApplicationCommandType.CHAT_INPUT,
+            "name": "omikuji",
+        }
+        interaction = {
+            **interaction,
+            "type": InteractionType.APPLICATION_COMMAND,
+            "data": data,
+        }
+    elif not isinstance(data, dict):
         raise RequestError(400, "invalid_command")
     # 6. mail用の依存があれば、コマンド受付またはモーダル受付の入力変換へ渡す。
     if kind == InteractionType.MODAL_SUBMIT or data.get("name") == "mail":

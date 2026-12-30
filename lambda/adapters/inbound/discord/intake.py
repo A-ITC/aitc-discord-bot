@@ -40,7 +40,7 @@ def accept(
             message["data"]["type"] == ApplicationCommandType.CHAT_INPUT.value
             and message["data"]["name"] != SCHEDULED_POST
         ),
-        command=command_input(message),
+        command=command_input(message, member=interaction["member"]),
     )
     # 3. 専用DTOでUsecaseへ渡し、Callback経由で応答するため同期応答の本文は返さない。
     slash_command_usecase(dependencies).execute(

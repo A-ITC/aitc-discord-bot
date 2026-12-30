@@ -91,8 +91,8 @@ class InteractionRoutingTests(unittest.TestCase):
                     kind == ApplicationCommandType.CHAT_INPUT,
                 )
 
-    def test_components_and_autocomplete_remain_unsupported(self):
-        """Type 3・4は実行処理へ渡さず、従来どおりHTTP 400にする。"""
+    def test_unrecognized_components_and_autocomplete_remain_unsupported(self):
+        """未対応のコンポーネントと入力候補要求をHTTP 400にする。"""
         for kind in (
             InteractionType.MESSAGE_COMPONENT,
             InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE,
